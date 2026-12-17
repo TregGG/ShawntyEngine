@@ -101,6 +101,8 @@ public:
 
     // Category queries
     EntityCategory GetCategory(EntityID entity) const;
+    void SetCategoryName(EntityID entity, const std::string& categoryName);
+    const std::string& GetCategoryName(EntityID entity) const;
 
     std::string_view GetName(EntityID entity) const {
         std::uint32_t index = EntityIndex(entity);
@@ -219,6 +221,7 @@ private:
         std::uint32_t generation = 0;
         bool alive = false;
         EntityCategory category = EntityCategory::Environment;
+        std::string categoryName;
         std::string name;
         std::string registeredBy;
         std::string editorId;   // Stable ID for editor/scene file round-tripping

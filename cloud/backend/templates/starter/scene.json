@@ -1,9 +1,18 @@
 {
+  "camera": {
+    "position": [
+      0,
+      0
+    ],
+    "scale": 1,
+    "followPlayer": true,
+    "smoothness": 8
+  },
   "entities": [
     {
       "editorId": "floor",
       "name": "Floor",
-      "category": "Environment",
+      "category": "Ground",
       "components": {
         "transform": {
           "position": [
@@ -33,7 +42,7 @@
     {
       "editorId": "platform",
       "name": "Moving Platform",
-      "category": "Environment",
+      "category": "Ground",
       "components": {
         "transform": {
           "position": [

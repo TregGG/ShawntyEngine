@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "prefab": {
+    "name": "Bullet",
+    "category": "Projectile",
+    "components": {
+      "transform": {
+        "position": [
+          0,
+          0
+        ],
+        "size": [
+          0.3,
+          0.3
+        ],
+        "rotation": 0
+      },
+      "sprite": {
+        "objectId": "player_box",
+        "frameIndex": 0,
+        "layer": "Foreground"
+      },
+      "collider": {
+        "autoBounds": true,
+        "isTrigger": true
+      },
+      "rigidbody": {
+        "bodyType": "Kinematic",
+        "useGravity": false
+      }
+    }
+  }
+}

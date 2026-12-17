@@ -23,7 +23,7 @@ app.use(helmet({
     }
   }
 }));
-app.use(cors({ origin: config.corsOrigins }));
+app.use(cors({ origin: config.corsOrigins, credentials: true }));
 app.use(express.json({ limit: '2mb' }));
 
 app.get('/api/health', (req, res) => {
@@ -53,7 +53,7 @@ app.use((err, req, res, next) => {
 });
 
 const io = new Server(server, {
-  cors: { origin: config.corsOrigins, methods: ['GET', 'POST'] },
+  cors: { origin: config.corsOrigins, methods: ['GET', 'POST'], credentials: true },
   maxHttpBufferSize: 2e6
 });
 require('./socket/editor')(io);

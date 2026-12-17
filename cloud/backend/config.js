@@ -1,4 +1,5 @@
 const path = require('path');
+const fs = require('fs');
 const crypto = require('crypto');
 require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
 
@@ -12,16 +13,25 @@ function int(name, fallback) {
   return value;
 }
 
+const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : __dirname;
+
 let jwtSecret = process.env.JWT_SECRET;
 if (isProduction && (!jwtSecret || jwtSecret.length < 32)) {
   throw new Error('JWT_SECRET must be set to at least 32 characters in production');
 }
 if (!jwtSecret) {
-  jwtSecret = crypto.randomBytes(32).toString('hex');
-  console.warn('JWT_SECRET is not set: using a random one, so logins reset on restart.');
+  const devSecretPath = path.join(dataDir, '.dev-jwt-secret');
+  try {
+    jwtSecret = fs.readFileSync(devSecretPath, 'utf8').trim();
+  } catch {
+    jwtSecret = crypto.randomBytes(32).toString('hex');
+    try {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(devSecretPath, jwtSecret + '\n', { mode: 0o600 });
+    } catch { /* fallback to in-memory secret */ }
+  }
 }
 
-const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : __dirname;
 const frameworkRoot = path.resolve(__dirname, '..', '..');
 
 module.exports = {

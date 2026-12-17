@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const db = require('../db');
-const { verifyToken } = require('../middleware/auth');
-const { unwrapScene } = require('../lib/validate');
+const { verifyToken, getSessionTokenFromHeader } = require('../middleware/auth');
+const { isSafeName, unwrapScene } = require('../lib/validate');
 const serverManager = require('../services/serverManager');
 
 function sameToken(a, b) {
@@ -23,7 +23,10 @@ module.exports = function(io) {
         const access = new Map();
 
         socket.on('join_project', (projectId, token) => {
-            if (typeof projectId !== 'string' || typeof token !== 'string') {
+            const resolvedToken = (typeof token === 'string' && token)
+                ? token
+                : getSessionTokenFromHeader(socket.handshake?.headers?.cookie);
+            if (typeof projectId !== 'string' || typeof resolvedToken !== 'string' || !resolvedToken) {
                 return socket.emit('error', { message: 'Unauthorized' });
             }
             try {
@@ -31,11 +34,11 @@ module.exports = function(io) {
                 if (!project) return socket.emit('error', { message: 'Unauthorized' });
 
                 let grant = null;
-                if (sameToken(token, project.server_token)) {
+                if (sameToken(resolvedToken, project.server_token)) {
                     grant = { editor: false, expires: null }; // Game client: may listen, not edit
                 } else {
                     try {
-                        const user = verifyToken(token);
+                        const user = verifyToken(resolvedToken);
                         if (user.id === project.owner_id) grant = { editor: true, expires: user.exp };
                     } catch { /* invalid JWT */ }
                 }
@@ -71,8 +74,15 @@ module.exports = function(io) {
             if (update.action === 'save_scene') {
                 const scene = unwrapScene(update.scene);
                 if (!scene) return reply({ ok: false, error: 'Invalid scene' });
+                const sceneName = typeof update.sceneName === 'string' && update.sceneName ? update.sceneName : 'main';
+                if (!isSafeName(sceneName)) return reply({ ok: false, error: 'Invalid scene name' });
                 try {
-                    db.prepare('UPDATE projects SET scene_data = ? WHERE id = ?').run(JSON.stringify(scene), projectId);
+                    if (sceneName === 'main') {
+                        db.prepare('UPDATE projects SET scene_data = ? WHERE id = ?').run(JSON.stringify(scene), projectId);
+                    } else {
+                        db.prepare('INSERT INTO project_scenes (project_id, name, scene_data) VALUES (?, ?, ?) ON CONFLICT(project_id, name) DO UPDATE SET scene_data = excluded.scene_data')
+                            .run(projectId, sceneName, JSON.stringify(scene));
+                    }
                 } catch (err) {
                     console.error('Failed to save scene:', err);
                     return reply({ ok: false, error: 'Failed to save scene' });

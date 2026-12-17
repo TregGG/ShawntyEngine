@@ -487,7 +487,7 @@ static bool RayIntersectAABB(glm::vec2 start, glm::vec2 dir, float length, const
     return true;
 }
 
-bool PhysicsSystem::Raycast(const glm::vec2& start, const glm::vec2& dir, float length, RaycastHit& outHit, uint32_t layerMask, EntityID ignoreEntity, bool hitTriggers) const {
+bool PhysicsSystem::Raycast(const glm::vec2& start, const glm::vec2& dir, float length, RaycastHit& outHit, uint32_t layerMask, EntityID ignoreEntity, bool hitTriggers, const std::vector<std::string>* allowedCategories) const {
     outHit.hit = false;
     outHit.distance = length;
 
@@ -506,6 +506,13 @@ bool PhysicsSystem::Raycast(const glm::vec2& start, const glm::vec2& dir, float 
         const auto& trans = m_Registry->GetComponent<TransformComponent>(e);
 
         if (!hitTriggers && col.IsTrigger()) continue;
+
+        if (allowedCategories && !allowedCategories->empty()) {
+            const std::string& catName = m_Registry->GetCategoryName(e);
+            if (std::find(allowedCategories->begin(), allowedCategories->end(), catName) == allowedCategories->end()) {
+                continue;
+            }
+        }
 
         Layer layer = Layer::Foreground;
         if (m_Registry->HasComponent<SpriteComponent2D>(e)) layer = m_Registry->GetComponent<SpriteComponent2D>(e).layer;

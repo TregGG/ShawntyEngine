@@ -390,6 +390,7 @@ void NetworkControl::OnNetSpawn(const NetSpawn& spawn, uint32_t tick) {
         if (remote.entity == 0) return;
     } else {
         remote.entity = m_Scene->CreateEntity(static_cast<EntityCategory>(spawn.category), spawn.name);
+        if (!spawn.categoryName.empty()) registry.SetCategoryName(remote.entity, spawn.categoryName);
         registry.AddComponent<TransformComponent>(remote.entity);
         if (look.flags & NetLook::kSprite) registry.AddComponent<SpriteComponent2D>(remote.entity);
         if (look.flags & NetLook::kAnimator) registry.AddComponent<AnimatorComponent>(remote.entity);
@@ -451,6 +452,22 @@ void NetworkControl::OnNetLook(uint32_t netId, const NetLook& look) {
         c.type = static_cast<ControllerComponent::Type>(look.controller);
         c.speed = look.speed / 64.0f;
         c.jump = look.jump / 64.0f;
+        c.acceleration = look.acceleration / 64.0f;
+        c.turnSpeed = look.turnSpeed / 64.0f;
+        c.grip = look.grip / 64.0f;
+        c.groundCategories.clear();
+        if (!look.groundCategories.empty()) {
+            size_t start = 0;
+            while (start <= look.groundCategories.size()) {
+                size_t comma = look.groundCategories.find(',', start);
+                std::string part = comma == std::string::npos
+                    ? look.groundCategories.substr(start)
+                    : look.groundCategories.substr(start, comma - start);
+                if (!part.empty()) c.groundCategories.push_back(std::move(part));
+                if (comma == std::string::npos) break;
+                start = comma + 1;
+            }
+        }
         registry.AddComponent<ControllerComponent>(e, c);
         if (e == m_MyLocalPlayerID) ApplyOwnController();
     }

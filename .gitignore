@@ -31,5 +31,6 @@ cloud/frontend/dist/
 cloud/backend/database.sqlite*
 cloud/backend/runtime/
 cloud/backend/uploads/
+cloud/backend/.dev-jwt-secret
 release/
 asan/

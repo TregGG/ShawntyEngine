@@ -39,6 +39,16 @@ db.exec(`
     UNIQUE(project_id, type, name)
   );
 
+  CREATE TABLE IF NOT EXISTS project_scenes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    scene_data TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(project_id) REFERENCES projects(id),
+    UNIQUE(project_id, name)
+  );
+
   CREATE INDEX IF NOT EXISTS idx_projects_server_token ON projects(server_token);
 `);
 
@@ -48,6 +58,10 @@ if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'token_ve
 
 if (!db.prepare('PRAGMA table_info(projects)').all().some(c => c.name === 'join_code')) {
   db.exec('ALTER TABLE projects ADD COLUMN join_code TEXT');
+}
+
+if (!db.prepare('PRAGMA table_info(projects)').all().some(c => c.name === 'settings')) {
+  db.exec("ALTER TABLE projects ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'");
 }
 
 // Players type this to join. No 0/O or 1/I.

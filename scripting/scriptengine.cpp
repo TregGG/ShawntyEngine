@@ -34,7 +34,7 @@ struct __attribute__((visibility("hidden"))) ScriptInstance {
 };
 
 struct __attribute__((visibility("hidden"))) ScriptEngineImpl {
-    std::unordered_map<EntityID, ScriptInstance> scripts;
+    std::unordered_map<EntityID, std::vector<ScriptInstance>> scripts;
     std::set<EntityID> tried; // including scripts that failed to load
 
     struct Timer { uint64_t id; double remaining; double interval; EntityID owner; py::function callback; };
@@ -133,112 +133,105 @@ bool ScriptEngine::CheckScript(const std::string& path, const std::string& class
 void ScriptEngine::AttachScript(EntityID entity, const ScriptComponent& scriptComp)
 {
     if (!m_Initialized) return;
-    if (scriptComp.scriptPath.empty() || scriptComp.className.empty()) {
-        ENGINE_WARN("AttachScript: empty scriptPath or className for entity %u", entity);
-        return;
-    }
+    if (scriptComp.scripts.empty()) return;
 
     // Check if already attached
     if (m_Impl->scripts.find(entity) != m_Impl->scripts.end()) {
-        ENGINE_WARN("AttachScript: entity %u already has a script attached", entity);
+        ENGINE_WARN("AttachScript: entity %u already has scripts attached", entity);
         return;
     }
 
-    try {
-        ScriptWatchdog watchdog;
-        // Use importlib.util to load module from file path
-        py::module_ importlib_util = py::module_::import("importlib.util");
-
-        // Create a unique module name from the file path
-        std::string moduleName = scriptComp.scriptPath;
-        // Remove .py extension
-        if (moduleName.size() > 3 && moduleName.substr(moduleName.size() - 3) == ".py") {
-            moduleName = moduleName.substr(0, moduleName.size() - 3);
+    std::vector<ScriptInstance> attached;
+    for (size_t idx = 0; idx < scriptComp.scripts.size(); ++idx) {
+        const ScriptEntry& entry = scriptComp.scripts[idx];
+        if (entry.scriptPath.empty() || entry.className.empty()) {
+            ENGINE_WARN("AttachScript: empty scriptPath or className for entity %u (index %zu)", entity, idx);
+            continue;
         }
-        // Replace path separators with underscores for module name
-        std::replace(moduleName.begin(), moduleName.end(), '/', '_');
-        std::replace(moduleName.begin(), moduleName.end(), '\\', '_');
 
-        // Make module name unique per entity to allow multiple instances of same script
-        moduleName += "_ent" + std::to_string(entity);
-
-        // Force eviction of previous cached module from Python's sys.modules if it exists
         try {
-            py::module_ sys = py::module_::import("sys");
-            py::dict modules = sys.attr("modules");
-            if (modules.contains(moduleName)) {
-                modules.attr("pop")(moduleName);
+            ScriptWatchdog watchdog;
+            py::module_ importlib_util = py::module_::import("importlib.util");
+
+            std::string moduleName = entry.scriptPath;
+            if (moduleName.size() > 3 && moduleName.substr(moduleName.size() - 3) == ".py") {
+                moduleName = moduleName.substr(0, moduleName.size() - 3);
             }
-        } catch (...) {
-            // Ignore any cache eviction failures
-        }
+            std::replace(moduleName.begin(), moduleName.end(), '/', '_');
+            std::replace(moduleName.begin(), moduleName.end(), '\\', '_');
+            moduleName += "_ent" + std::to_string(entity) + "_" + std::to_string(idx);
 
-        // Resolve to absolute path for importlib
-        std::string absPath = ProjectPaths::Resolve(scriptComp.scriptPath);
-        if (!std::filesystem::path(absPath).is_absolute()) {
-            absPath = std::filesystem::absolute(absPath).string();
-        }
+            try {
+                py::module_ sys = py::module_::import("sys");
+                py::dict modules = sys.attr("modules");
+                if (modules.contains(moduleName)) {
+                    modules.attr("pop")(moduleName);
+                }
+            } catch (...) {
+            }
 
-        // Check file exists
-        if (!std::filesystem::exists(absPath)) {
-            ENGINE_ERROR("Script file not found: %s", absPath.c_str());
-            DevEvents::ScriptError(scriptComp.scriptPath, "file not found");
-            return;
-        }
+            std::string absPath = ProjectPaths::Resolve(entry.scriptPath);
+            if (!std::filesystem::path(absPath).is_absolute()) {
+                absPath = std::filesystem::absolute(absPath).string();
+            }
 
-        // Load the module
-        py::object spec = importlib_util.attr("spec_from_file_location")(moduleName, absPath);
-        if (spec.is_none()) {
-            ENGINE_ERROR("Failed to create module spec for: %s", absPath.c_str());
-            return;
-        }
+            if (!std::filesystem::exists(absPath)) {
+                ENGINE_ERROR("Script file not found: %s", absPath.c_str());
+                DevEvents::ScriptError(entry.scriptPath, "file not found");
+                continue;
+            }
 
-        py::object module = importlib_util.attr("module_from_spec")(spec);
-        spec.attr("loader").attr("exec_module")(module);
+            py::object spec = importlib_util.attr("spec_from_file_location")(moduleName, absPath);
+            if (spec.is_none()) {
+                ENGINE_ERROR("Failed to create module spec for: %s", absPath.c_str());
+                continue;
+            }
 
-        // Get the class
-        if (!py::hasattr(module, scriptComp.className.c_str())) {
-            ENGINE_ERROR("Class '%s' not found in script '%s'",
-                         scriptComp.className.c_str(), scriptComp.scriptPath.c_str());
-            return;
-        }
+            py::object module = importlib_util.attr("module_from_spec")(spec);
+            spec.attr("loader").attr("exec_module")(module);
 
-        py::object cls = module.attr(scriptComp.className.c_str());
+            if (!py::hasattr(module, entry.className.c_str())) {
+                ENGINE_ERROR("Class '%s' not found in script '%s'",
+                             entry.className.c_str(), entry.scriptPath.c_str());
+                DevEvents::ScriptError(entry.scriptPath, "class '" + entry.className + "' not found");
+                continue;
+            }
 
-        // Create instance
-        py::object instance = cls();
+            py::object cls = module.attr(entry.className.c_str());
+            py::object instance = cls();
 
-        // Set properties from the scene JSON (key-value pairs)
-        if (!scriptComp.properties.empty()) {
-            py::module_ json_mod = py::module_::import("json");
-            for (const auto& [key, value] : scriptComp.properties) {
-                try {
-                    // Try to parse as JSON (handles numbers, bools, strings, etc.)
-                    py::object parsed = json_mod.attr("loads")(value);
-                    py::setattr(instance, key.c_str(), parsed);
-                } catch (...) {
-                    // If JSON parsing fails, set as raw string
-                    py::setattr(instance, key.c_str(), py::cast(value));
+            if (!entry.properties.empty()) {
+                py::module_ json_mod = py::module_::import("json");
+                for (const auto& [key, value] : entry.properties) {
+                    try {
+                        py::object parsed = json_mod.attr("loads")(value);
+                        py::setattr(instance, key.c_str(), parsed);
+                    } catch (...) {
+                        py::setattr(instance, key.c_str(), py::cast(value));
+                    }
                 }
             }
+
+            ScriptInstance si;
+            si.pyInstance = std::move(instance);
+            si.started = false;
+            si.entityId = entity;
+            si.scriptPath = entry.scriptPath;
+            si.className = entry.className;
+            attached.push_back(std::move(si));
+
+            ENGINE_LOG("Script attached: %s.%s -> entity %u",
+                       entry.scriptPath.c_str(), entry.className.c_str(), entity);
+
+        } catch (const std::exception& e) {
+            ENGINE_ERROR("Python error loading script '%s': %s",
+                         entry.scriptPath.c_str(), e.what());
+            DevEvents::ScriptError(entry.scriptPath, e.what());
         }
+    }
 
-        // Store the script instance
-        ScriptInstance si;
-        si.pyInstance = std::move(instance);
-        si.started = false;
-        si.entityId = entity;
-        si.scriptPath = scriptComp.scriptPath;
-        si.className = scriptComp.className;
-        m_Impl->scripts[entity] = std::move(si);
-
-        ENGINE_LOG("Script attached: %s.%s -> entity %u",
-                   scriptComp.scriptPath.c_str(), scriptComp.className.c_str(), entity);
-
-    } catch (const std::exception& e) {
-        ENGINE_ERROR("Python error loading script '%s': %s",
-                     scriptComp.scriptPath.c_str(), e.what());
-        DevEvents::ScriptError(scriptComp.scriptPath, e.what());
+    if (!attached.empty()) {
+        m_Impl->scripts[entity] = std::move(attached);
     }
 }
 
@@ -291,9 +284,13 @@ void ScriptEngine::DetachScript(EntityID entity)
 {
     auto it = m_Impl->scripts.find(entity);
     if (it == m_Impl->scripts.end()) return;
-    const ScriptInstance script = it->second;
+    const std::vector<ScriptInstance> list = std::move(it->second);
     m_Impl->scripts.erase(it);
-    if (script.started && m_Registry) Invoke(*m_Impl, script, "OnDestroy", EntityHandle{m_Registry, entity});
+    if (m_Registry) {
+        for (const ScriptInstance& script : list) {
+            if (script.started) Invoke(*m_Impl, script, "OnDestroy", EntityHandle{m_Registry, entity});
+        }
+    }
 }
 
 void ScriptEngine::DetachAll()
@@ -326,10 +323,18 @@ void ScriptEngine::StartPendingScripts()
     if (!m_Initialized || !m_Registry) return;
     for (const EntityID id : ScriptedEntities(*m_Impl)) {
         const auto it = m_Impl->scripts.find(id);
-        if (it == m_Impl->scripts.end() || it->second.started || !m_Registry->IsAlive(id)) continue;
-        it->second.started = true;
-        const ScriptInstance script = it->second;
-        Invoke(*m_Impl, script, "OnStart", EntityHandle{m_Registry, id}, InputProxy{m_Input, id});
+        if (it == m_Impl->scripts.end() || !m_Registry->IsAlive(id)) continue;
+        std::vector<ScriptInstance> pending;
+        for (ScriptInstance& script : it->second) {
+            if (!script.started) {
+                script.started = true;
+                pending.push_back(script);
+            }
+        }
+        for (const ScriptInstance& script : pending) {
+            if (!m_Registry->IsAlive(id)) break;
+            Invoke(*m_Impl, script, "OnStart", EntityHandle{m_Registry, id}, InputProxy{m_Input, id});
+        }
     }
 }
 
@@ -341,9 +346,12 @@ void ScriptEngine::UpdateAll(float deltaTime)
     if (!m_Initialized || !m_Registry) return;
     for (const EntityID id : ScriptedEntities(*m_Impl)) {
         const auto it = m_Impl->scripts.find(id);
-        if (it == m_Impl->scripts.end() || !it->second.started || !m_Registry->IsAlive(id)) continue;
-        const ScriptInstance script = it->second;
-        Invoke(*m_Impl, script, "OnUpdate", EntityHandle{m_Registry, id}, deltaTime, InputProxy{m_Input, id});
+        if (it == m_Impl->scripts.end() || !m_Registry->IsAlive(id)) continue;
+        const std::vector<ScriptInstance> list = it->second;
+        for (const ScriptInstance& script : list) {
+            if (!script.started || !m_Registry->IsAlive(id)) continue;
+            Invoke(*m_Impl, script, "OnUpdate", EntityHandle{m_Registry, id}, deltaTime, InputProxy{m_Input, id});
+        }
     }
 }
 
@@ -357,9 +365,12 @@ void ScriptEngine::CallContact(const char* event, EntityID self, EntityID other)
 {
     if (!m_Initialized || !m_Registry) return;
     const auto it = m_Impl->scripts.find(self);
-    if (it == m_Impl->scripts.end() || !it->second.started) return;
-    const ScriptInstance script = it->second;
-    Invoke(*m_Impl, script, event, EntityHandle{m_Registry, self}, EntityHandle{m_Registry, other}, InputProxy{m_Input, self});
+    if (it == m_Impl->scripts.end()) return;
+    const std::vector<ScriptInstance> list = it->second;
+    for (const ScriptInstance& script : list) {
+        if (!script.started || !m_Registry->IsAlive(self)) continue;
+        Invoke(*m_Impl, script, event, EntityHandle{m_Registry, self}, EntityHandle{m_Registry, other}, InputProxy{m_Input, self});
+    }
 }
 
 void ScriptEngine::CallPlayerEvent(const char* event, EntityID player)
@@ -367,9 +378,12 @@ void ScriptEngine::CallPlayerEvent(const char* event, EntityID player)
     if (!m_Initialized || !m_Registry) return;
     for (const EntityID id : ScriptedEntities(*m_Impl)) {
         const auto it = m_Impl->scripts.find(id);
-        if (it == m_Impl->scripts.end() || !it->second.started || !m_Registry->IsAlive(id)) continue;
-        const ScriptInstance script = it->second;
-        Invoke(*m_Impl, script, event, EntityHandle{m_Registry, id}, EntityHandle{m_Registry, player});
+        if (it == m_Impl->scripts.end() || !m_Registry->IsAlive(id)) continue;
+        const std::vector<ScriptInstance> list = it->second;
+        for (const ScriptInstance& script : list) {
+            if (!script.started || !m_Registry->IsAlive(id)) continue;
+            Invoke(*m_Impl, script, event, EntityHandle{m_Registry, id}, EntityHandle{m_Registry, player});
+        }
     }
 }
 
@@ -404,11 +418,27 @@ void ScriptEngine::RunTimers(float deltaTime)
     }
 }
 
-py::object GetScriptInstance(ScriptEngine& engine, EntityID entity)
+py::object GetScriptInstance(ScriptEngine& engine, EntityID entity, const std::string& className)
 {
     const auto& scripts = engine.GetImpl()->scripts;
     const auto it = scripts.find(entity);
-    return it == scripts.end() ? py::object(py::none()) : it->second.pyInstance;
+    if (it == scripts.end() || it->second.empty()) return py::none();
+    if (className.empty()) return it->second.front().pyInstance;
+    for (const ScriptInstance& si : it->second) {
+        if (si.className == className) return si.pyInstance;
+    }
+    return py::none();
+}
+
+py::list GetScriptInstances(ScriptEngine& engine, EntityID entity)
+{
+    py::list out;
+    const auto& scripts = engine.GetImpl()->scripts;
+    const auto it = scripts.find(entity);
+    if (it != scripts.end()) {
+        for (const ScriptInstance& si : it->second) out.append(si.pyInstance);
+    }
+    return out;
 }
 
 uint64_t AddScriptTimer(ScriptEngine& engine, double delay, bool repeat, py::function callback)

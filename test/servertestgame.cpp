@@ -94,11 +94,18 @@ bool ServerTestGame::PrepareReload(const std::string& scenePath)
         const auto scene = nlohmann::json::parse(file).at("scene");
         std::set<std::pair<std::string, std::string>> scripts;
         if (scene.contains("entities")) {
-            for (const auto& entity : scene["entities"]) {
-                if (!entity.contains("components") || !entity["components"].contains("script")) continue;
-                const auto& script = entity["components"]["script"];
+            auto collectScript = [&](const nlohmann::json& script) {
+                if (!script.is_object()) return;
                 const std::string path = script.value("path", ""), cls = script.value("class", "");
                 if (!path.empty() && !cls.empty()) scripts.insert({path, cls});
+            };
+            for (const auto& entity : scene["entities"]) {
+                if (!entity.contains("components") || !entity["components"].is_object()) continue;
+                const auto& comps = entity["components"];
+                if (comps.contains("script")) collectScript(comps["script"]);
+                if (comps.contains("scripts") && comps["scripts"].is_array()) {
+                    for (const auto& s : comps["scripts"]) collectScript(s);
+                }
             }
         }
         for (const auto& [path, cls] : scripts) {

@@ -412,3 +412,69 @@ test('production refuses to start without a strong JWT_SECRET', () => {
   assert.notEqual(run.status, 0);
   assert.match(String(run.stderr), /JWT_SECRET/);
 });
+
+test('workspace, multi-scene CRUD, settings, script metadata and asset deletion work', async () => {
+  const p = (await api('POST', '/projects', { token: alice, body: { name: 'EditorApi' } })).json;
+  const ws = await api('GET', `/projects/${p.id}/workspace`, { token: alice });
+  assert.equal(ws.status, 200);
+  assert.deepEqual(ws.json.scenes, ['main']);
+  assert.ok(ws.json.assets.prefabs.includes('player'));
+  assert.ok(ws.json.assets.scripts.includes('player.py'));
+  assert.ok(ws.json.assets.textures.includes('player_box'));
+
+  // Script metadata parses class name, typed Prefab export, and properties
+  const scr = await api('GET', `/projects/${p.id}/scripts/player.py`, { token: alice });
+  assert.equal(scr.status, 200);
+  assert.equal(scr.json.classes[0].name, 'Player');
+  const prefabProp = scr.json.classes[0].properties.find(pr => pr.name === 'bullet_prefab');
+  const speedProp = scr.json.classes[0].properties.find(pr => pr.name === 'bullet_speed');
+  assert.equal(prefabProp?.type, 'prefab');
+  assert.equal(prefabProp?.default, 'bullet');
+  assert.equal(speedProp?.type, 'number');
+
+  // Multi-scene CRUD
+  const created = await api('POST', `/projects/${p.id}/scenes`, { token: alice, body: { name: 'level_2' } });
+  assert.equal(created.status, 200);
+  const scenes = await api('GET', `/projects/${p.id}/scenes`, { token: alice });
+  assert.deepEqual(scenes.json, ['main', 'level_2']);
+
+  // Project settings persist into bundle project.json and manifest.json
+  const saved = await api('PUT', `/projects/${p.id}/settings`, { token: alice, body: { defaultPlayerPrefab: 'player', initialScene: 'level_2' } });
+  assert.equal(saved.status, 200);
+  const bundle = await api('GET', `/projects/by-token/${p.serverToken}/bundle`);
+  const zip = new AdmZip(bundle.buf);
+  assert.equal(JSON.parse(zip.readAsText('manifest.json')).initialScene, 'scenes/level_2.scene');
+  assert.equal(JSON.parse(zip.readAsText('project.json')).defaultPlayerPrefab, 'player');
+  assert.ok(zip.getEntry('scenes/level_2.scene'));
+
+  // Delete extra scene & asset
+  assert.equal((await api('DELETE', `/projects/${p.id}/scenes/main`, { token: alice })).status, 400);
+  assert.equal((await api('DELETE', `/projects/${p.id}/scenes/level_2`, { token: alice })).status, 200);
+  assert.equal((await api('DELETE', `/projects/${p.id}/scripts/mover.py`, { token: alice })).status, 200);
+  assert.equal((await api('GET', `/projects/${p.id}/scripts/mover.py`, { token: alice })).status, 404);
+});
+
+test('multiple scripts per entity and modular car controller run on a real server', { skip: !canHost }, async () => {
+  const p = (await api('POST', '/projects', { token: alice, body: { name: 'MultiScriptCar' } })).json;
+  const put = (type, name, content) => db.prepare('INSERT INTO assets_text (project_id, type, name, content) VALUES (?,?,?,?) ON CONFLICT(project_id, type, name) DO UPDATE SET content = excluded.content').run(p.id, type, name, content);
+  put('scripts', 'alpha.py', 'class Alpha:\n    tag = "A"\n    def OnStart(self, entity, input):\n        print("ALPHA", self.tag, flush=True)\n');
+  put('scripts', 'beta.py', 'class Beta:\n    def OnStart(self, entity, input):\n        a = entity.get_script("Alpha")\n        c = entity.get_controller()\n        ok = (a is not None and a.tag == "custom" and len(entity.get_scripts()) == 2 and c is not None and c.type == "car" and abs(c.acceleration - 20.0) < 0.01 and abs(c.grip - 4.5) < 0.01)\n        print("MULTI_CAR_OK" if ok else "MULTI_CAR_FAIL", flush=True)\n');
+  const player = JSON.parse(db.prepare("SELECT content FROM assets_text WHERE project_id = ? AND name = 'player'").get(p.id).content);
+  delete player.prefab.components.script;
+  player.prefab.components.scripts = [
+    { path: 'scripts/alpha.py', class: 'Alpha', properties: { tag: 'custom' } },
+    { path: 'scripts/beta.py', class: 'Beta', properties: {} },
+  ];
+  player.prefab.components.controller = { type: 'car', speed: 12, acceleration: 20, turnSpeed: 3.5, grip: 4.5 };
+  put('prefabs', 'player', JSON.stringify(player));
+
+  gameLog = '';
+  const info = serverManager.startServer(p.id);
+  await waitForLog('info: Game server ready');
+  const address = `127.0.0.1:${info.port}/${serverManager.getJoinAddress(p.id).split('/')[1]}`;
+  const child = spawn(config.engineBin, ['--probe', address, '--seconds', '2'], { env: { ...process.env, XDG_CACHE_HOME: path.join(dataDir, 'cmulti') } });
+  await new Promise(r => child.on('exit', r));
+  serverManager.stopServer(p.id);
+  assert.match(gameLog, /log: ALPHA custom/);
+  assert.match(gameLog, /log: MULTI_CAR_OK/);
+});

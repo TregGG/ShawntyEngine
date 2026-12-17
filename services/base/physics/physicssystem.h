@@ -53,7 +53,7 @@ public:
     bool IsColliding(EntityID a, EntityID b) const;
     
     // Explicit Ray query
-    bool Raycast(const glm::vec2& start, const glm::vec2& dir, float length, RaycastHit& outHit, uint32_t layerMask = 0xFFFFFFFF, EntityID ignoreEntity = 0, bool hitTriggers = false) const;
+    bool Raycast(const glm::vec2& start, const glm::vec2& dir, float length, RaycastHit& outHit, uint32_t layerMask = 0xFFFFFFFF, EntityID ignoreEntity = 0, bool hitTriggers = false, const std::vector<std::string>* allowedCategories = nullptr) const;
     
     // Shape Casts
     bool CircleCast(const glm::vec2& start, const glm::vec2& end, float radius, RaycastHit& outHit, uint32_t layerMask = 0xFFFFFFFF, EntityID ignoreEntity = 0, bool hitTriggers = false) const;

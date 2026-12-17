@@ -74,23 +74,13 @@ namespace
             throw std::runtime_error("too many entities (" + std::to_string(kMaxEntities) + ")");
     }
 
-    std::string CategoryName(EntityCategory c)
-    {
-        switch (c) {
-            case EntityCategory::Player: return "Player";
-            case EntityCategory::Environment: return "Environment";
-            case EntityCategory::Enemy: return "Enemy";
-            case EntityCategory::Projectile: return "Projectile";
-            case EntityCategory::UI: return "UI";
-            default: return "Unknown";
-        }
-    }
-
     EntityCategory CategoryFrom(const std::string& name)
     {
-        for (const EntityCategory c : {EntityCategory::Environment, EntityCategory::Enemy, EntityCategory::Projectile})
-            if (CategoryName(c) == name) return c;
-        throw py::value_error("category must be Environment, Enemy or Projectile");
+        if (name.empty() || name.size() > 60) throw py::value_error("category name must be 1 to 60 characters");
+        if (name == "Player" || name == "UI") throw py::value_error("category cannot be Player or UI");
+        if (name == "Enemy") return EntityCategory::Enemy;
+        if (name == "Projectile") return EntityCategory::Projectile;
+        return EntityCategory::Environment;
     }
 
     Layer LayerFrom(const std::string& name)
@@ -412,6 +402,8 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
                 switch (p.registry->GetComponent<ControllerComponent>(p.entityId).type) {
                     case ControllerComponent::Type::TopDown: return "topdown";
                     case ControllerComponent::Type::None: return "none";
+                    case ControllerComponent::Type::Car: return "car";
+                    case ControllerComponent::Type::Spaceship: return "spaceship";
                     default: return "platformer";
                 }
             },
@@ -421,14 +413,37 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
                 if (type == "platformer") c.type = ControllerComponent::Type::Platformer;
                 else if (type == "topdown") c.type = ControllerComponent::Type::TopDown;
                 else if (type == "none") c.type = ControllerComponent::Type::None;
-                else throw py::value_error("type must be platformer, topdown or none");
+                else if (type == "car") c.type = ControllerComponent::Type::Car;
+                else if (type == "spaceship") c.type = ControllerComponent::Type::Spaceship;
+                else throw py::value_error("type must be platformer, topdown, car, spaceship or none");
             })
         .def_property("speed",
             [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).speed; },
             [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).speed = Finite(v); })
         .def_property("jump",
             [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).jump; },
-            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).jump = Finite(v); });
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).jump = Finite(v); })
+        .def_property("acceleration",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).acceleration; },
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).acceleration = Finite(v); })
+        .def_property("turn_speed",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).turnSpeed; },
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).turnSpeed = Finite(v); })
+        .def_property("grip",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).grip; },
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).grip = Finite(v); })
+        .def_property("ground_categories",
+            [](const ControllerProxy& p) {
+                py::list out;
+                if (p.registry->HasComponent<ControllerComponent>(p.entityId)) {
+                    for (const auto& s : p.registry->GetComponent<ControllerComponent>(p.entityId).groundCategories) out.append(s);
+                }
+                return out;
+            },
+            [](ControllerProxy& p, const std::vector<std::string>& cats) {
+                if (!p.registry->HasComponent<ControllerComponent>(p.entityId)) return;
+                p.registry->GetComponent<ControllerComponent>(p.entityId).groundCategories = cats;
+            });
 
     // ========================================
     // RaycastHit
@@ -455,13 +470,7 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         })
         .def("get_category", [](const EntityHandle& e) -> std::string {
             if (!e.registry || !e.registry->IsAlive(e.entityId)) return "Unknown";
-            EntityCategory cat = e.registry->GetCategory(e.entityId);
-            if (cat == EntityCategory::Player) return "Player";
-            if (cat == EntityCategory::Environment) return "Environment";
-            if (cat == EntityCategory::Enemy) return "Enemy";
-            if (cat == EntityCategory::Projectile) return "Projectile";
-            if (cat == EntityCategory::UI) return "UI";
-            return "Unknown";
+            return e.registry->GetCategoryName(e.entityId);
         })
         .def("get_transform", [](const EntityHandle& e) -> py::object {
             if (!e.registry || !e.registry->HasComponent<TransformComponent>(e.entityId))
@@ -491,10 +500,14 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             if (!e.registry || !e.registry->HasComponent<ControllerComponent>(e.entityId)) return py::none();
             return py::cast(ControllerProxy{e.registry, e.entityId});
         })
-        // The Python object attached to this entity
-        .def("get_script", [](const EntityHandle& e) -> py::object {
+        // Python object(s) attached to this entity
+        .def("get_script", [](const EntityHandle& e, const std::string& className) -> py::object {
             if (!e.registry || !e.registry->IsAlive(e.entityId)) return py::none();
-            return GetScriptInstance(CurrentScene().GetScriptEngine(), e.entityId);
+            return GetScriptInstance(CurrentScene().GetScriptEngine(), e.entityId, className);
+        }, py::arg("class_name") = "")
+        .def("get_scripts", [](const EntityHandle& e) -> py::list {
+            if (!e.registry || !e.registry->IsAlive(e.entityId)) return py::list();
+            return GetScriptInstances(CurrentScene().GetScriptEngine(), e.entityId);
         })
         // A player's input
         .def("get_input", [](const EntityHandle& e) { return InputProxy{nullptr, e.entityId}; })
@@ -559,6 +572,11 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
     m.attr("MOUSE_RIGHT") = GLFW_MOUSE_BUTTON_RIGHT;
     m.attr("MOUSE_MIDDLE") = GLFW_MOUSE_BUTTON_MIDDLE;
 
+    // Type aliases for Unity-style Inspector-exposed asset fields (e.g. bullet_prefab: shawnty.Prefab = "bullet")
+    py::object strType = py::module_::import("builtins").attr("str");
+    m.attr("Prefab") = strType;
+    m.attr("Scene") = strType;
+
     // Global Functions
     m.def("is_server", []() -> bool {
         if (s_NetService) {
@@ -617,10 +635,12 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         if (!script.empty() && scriptClass.empty()) throw py::value_error("script needs script_class");
         ScriptComponent sc;
         if (!script.empty()) {
-            sc.scriptPath = ProjectFile("scripts", script, ".py");
-            sc.className = scriptClass;
+            ScriptEntry entry;
+            entry.scriptPath = ProjectFile("scripts", script, ".py");
+            entry.className = scriptClass;
             const py::object dumps = py::module_::import("json").attr("dumps");
-            for (const auto& [key, value] : properties) sc.properties[py::str(key)] = dumps(value).cast<std::string>();
+            for (const auto& [key, value] : properties) entry.properties[py::str(key)] = dumps(value).cast<std::string>();
+            sc.scripts.push_back(std::move(entry));
         }
         if (!sprite.empty()) {
             try { scene.GetAssets()->GetSpriteSheet(sprite); }
@@ -632,6 +652,7 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
 
         auto& registry = scene.registry;
         const EntityID id = scene.CreateEntity(cat, name.substr(0, 60));
+        registry.SetCategoryName(id, category);
         registry.AddComponent<TransformComponent>(id, t);
         SpriteComponent2D spriteComponent;
         spriteComponent.layer = spriteLayer;
@@ -662,7 +683,7 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         registry.ForEachAlive([&](EntityID e) {
             if (!registry.HasComponent<TransformComponent>(e)) return;
             if (!wantName.empty() && registry.GetName(e) != wantName) return;
-            if (!wantCategory.empty() && CategoryName(registry.GetCategory(e)) != wantCategory) return;
+            if (!wantCategory.empty() && registry.GetCategoryName(e) != wantCategory) return;
             result.append(Handle(e));
         });
         return result;

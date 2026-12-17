@@ -14,7 +14,7 @@ export function useSocket(onSceneUpdate, { onAddress, onGameLog, onError } = {})
   }, [onSceneUpdate, onAddress, onGameLog, onError]);
 
   useEffect(() => {
-    const socket = io(API_URL || undefined);
+    const socket = io(API_URL || undefined, { withCredentials: true });
     socketRef.current = socket;
 
     socket.on('connect', () => setConnected(true));

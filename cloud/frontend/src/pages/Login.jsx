@@ -1,5 +1,5 @@
 import { API_URL } from '../api';
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 const Login = () => {
@@ -11,6 +11,19 @@ const Login = () => {
 
   const [error, setError] = useState(null);
 
+  // If already signed in via HttpOnly session cookie, go straight to Dashboard
+  useEffect(() => {
+    fetch(`${API_URL}/api/auth/me`, { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.user) {
+          localStorage.setItem('user', JSON.stringify(data.user));
+          navigate('/dashboard', { replace: true });
+        }
+      })
+      .catch(() => {});
+  }, [navigate]);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
@@ -18,6 +31,7 @@ const Login = () => {
       const endpoint = isLogin ? '/api/auth/login' : '/api/auth/register';
       const res = await fetch(`${API_URL}${endpoint}`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password })
       });
@@ -27,26 +41,12 @@ const Login = () => {
         setError(data.error || "Authentication failed");
         return;
       }
-      
-      if (!isLogin) {
-        // Auto-login after register
-        const loginRes = await fetch(`${API_URL}/api/auth/login`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password })
-        });
-        const loginData = await loginRes.json();
-        if (loginRes.ok) {
-           document.cookie = `token=${loginData.token}; path=/; max-age=${7 * 24 * 60 * 60}; SameSite=Strict${window.location.protocol === 'https:' ? '; Secure' : ''}`;
-           localStorage.setItem('user', JSON.stringify(loginData.user));
-           navigate('/dashboard');
-        }
-      } else {
-        document.cookie = `token=${data.token}; path=/; max-age=${7 * 24 * 60 * 60}; SameSite=Strict${window.location.protocol === 'https:' ? '; Secure' : ''}`;
+
+      if (data.user) {
         localStorage.setItem('user', JSON.stringify(data.user));
-        navigate('/dashboard');
       }
-    } catch (err) {
+      navigate('/dashboard');
+    } catch {
       setError("Network error. Is the backend running?");
     }
   };

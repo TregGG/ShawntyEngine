@@ -147,7 +147,15 @@ namespace
         o.Value(l.layer);
         o.Signed(l.width);
         o.Signed(l.height);
-        if (l.flags & NetLook::kController) { o.Value(l.controller); o.Signed(l.speed); o.Signed(l.jump); }
+        if (l.flags & NetLook::kController) {
+            o.Value(l.controller);
+            o.Signed(l.speed);
+            o.Signed(l.jump);
+            o.Signed(l.acceleration);
+            o.Signed(l.turnSpeed);
+            o.Signed(l.grip);
+            o.String(l.groundCategories);
+        }
         if (l.flags & NetLook::kSprite) { o.String(l.sprite); o.Signed(l.frame); }
         if (l.flags & NetLook::kAnimator) {
             o.Value(l.animCommand);
@@ -169,7 +177,11 @@ namespace
             l.controller = in.Value<uint8_t>();
             l.speed = in.Signed();
             l.jump = in.Signed();
-            if (l.controller > 2) in.Fail();
+            l.acceleration = in.Signed();
+            l.turnSpeed = in.Signed();
+            l.grip = in.Signed();
+            l.groundCategories = in.String();
+            if (l.controller > 4) in.Fail();
         }
         if (l.flags & NetLook::kSprite) { l.sprite = in.String(); l.frame = in.Signed(); }
         if (l.flags & NetLook::kAnimator) {
@@ -187,6 +199,7 @@ namespace
         o.Value(s.kind);
         o.Value(s.category);
         o.String(s.name);
+        o.String(s.categoryName);
         Write(o, s.state.motion);
         Write(o, s.state.look);
         if (s.state.look.flags & NetLook::kCollider) {
@@ -207,6 +220,7 @@ namespace
         s.category = in.Value<uint8_t>();
         if (s.kind > NetSpawn::kGeneric || s.category >= static_cast<uint8_t>(EntityCategory::Count)) in.Fail();
         s.name = in.String();
+        s.categoryName = in.String();
         s.state.motion = ReadMotion(in);
         s.state.look = ReadLook(in);
         if (s.state.look.flags & NetLook::kCollider) {
@@ -267,6 +281,15 @@ NetState CaptureNetState(const EntityRegistryService& registry, EntityID e, bool
         s.look.controller = static_cast<uint8_t>(c.type);
         s.look.speed = ToFixed(c.speed, 64.0f);
         s.look.jump = ToFixed(c.jump, 64.0f);
+        s.look.acceleration = ToFixed(c.acceleration, 64.0f);
+        s.look.turnSpeed = ToFixed(c.turnSpeed, 64.0f);
+        s.look.grip = ToFixed(c.grip, 64.0f);
+        std::string joined;
+        for (size_t i = 0; i < c.groundCategories.size(); ++i) {
+            if (i > 0) joined += ',';
+            joined += c.groundCategories[i];
+        }
+        s.look.groundCategories = joined.substr(0, kMaxString);
     }
     if (registry.HasComponent<SpriteComponent2D>(e)) {
         const auto& sprite = registry.GetComponent<SpriteComponent2D>(e);
@@ -375,6 +398,7 @@ NetSpawn ReplicationServer::DescribeSpawn(const Entry& entry, uint32_t tick) con
     s.kind = entry.player ? NetSpawn::kPlayer : NetSpawn::kGeneric;
     s.category = static_cast<uint8_t>(m_Registry->GetCategory(entry.entity));
     s.name = std::string(m_Registry->GetName(entry.entity)).substr(0, kMaxString);
+    s.categoryName = m_Registry->GetCategoryName(entry.entity).substr(0, kMaxString);
     s.state = entry.published;
     s.state.motion.SetPosition(entry.published.motion.Position()
         + entry.published.motion.Velocity() * (static_cast<float>(tick - entry.publishedTick) / 60.0f));

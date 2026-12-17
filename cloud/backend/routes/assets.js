@@ -103,7 +103,126 @@ function gridSheet(body, name) {
     return lines.join('\n') + '\n';
 }
 
+function parsePythonScriptMeta(content) {
+    const classes = [];
+    const lines = String(content || '').split(/\r?\n/);
+    let current = null;
+
+    const parseDefault = (valRaw) => {
+        if (/^-?\d+(?:\.\d+)?$/.test(valRaw)) return { type: 'number', value: Number(valRaw) };
+        if (valRaw === 'True' || valRaw === 'False') return { type: 'boolean', value: valRaw === 'True' };
+        if (/^(['"])(.*)\1$/.test(valRaw)) return { type: 'string', value: valRaw.slice(1, -1) };
+        if (valRaw === 'None') return { type: 'string', value: '' };
+        return null;
+    };
+
+    const mapAnnotationType = (rawType) => {
+        const t = String(rawType || '').replace(/^shawnty\./, '').trim();
+        if (t === 'Prefab') return 'prefab';
+        if (t === 'Sprite') return 'sprite';
+        if (t === 'Scene') return 'scene';
+        if (t === 'Entity') return 'entity';
+        if (t === 'int' || t === 'float') return 'number';
+        if (t === 'bool') return 'boolean';
+        if (t === 'str') return 'string';
+        return null;
+    };
+
+    const upsertProp = (cls, prop) => {
+        const idx = cls.properties.findIndex(p => p.name === prop.name);
+        if (idx === -1) cls.properties.push(prop);
+        else cls.properties[idx] = { ...cls.properties[idx], ...prop };
+    };
+
+    for (const rawLine of lines) {
+        const classMatch = rawLine.match(/^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\([^)]*\))?\s*:/);
+        if (classMatch) {
+            current = { name: classMatch[1], properties: [] };
+            classes.push(current);
+            continue;
+        }
+        if (!current) continue;
+        if (rawLine.length > 0 && !/^\s/.test(rawLine) && !rawLine.startsWith('#')) {
+            current = null;
+            continue;
+        }
+
+        // Comment decorators: # @export_prefab var, # @export_sprite var, # @export_scene var, # @export_entity var
+        const exportKindMatch = rawLine.match(/^\s*#\s*@export_(prefab|sprite|scene|entity)\s+([A-Za-z_][A-Za-z0-9_]*)/);
+        if (exportKindMatch) {
+            upsertProp(current, { name: exportKindMatch[2], type: exportKindMatch[1], default: '' });
+            continue;
+        }
+
+        // Comment enum decorator: # @export_enum(Red, Green, Blue) var  OR  # @export_enum(scenes|prefabs|sprites) var
+        const enumMatch = rawLine.match(/^\s*#\s*@export_enum\(([^)]+)\)\s+([A-Za-z_][A-Za-z0-9_]*)/);
+        if (enumMatch) {
+            const options = enumMatch[1].split(',').map(s => s.trim()).filter(Boolean);
+            const name = enumMatch[2];
+            const special = options.length === 1 && ({ scenes: 'scene', prefabs: 'prefab', sprites: 'sprite' }[options[0]]);
+            upsertProp(current, special
+                ? { name, type: special, default: '' }
+                : { name, type: 'enum', options, default: options[0] || '' });
+            continue;
+        }
+
+        // Class-level annotated property: e.g. bullet_prefab: shawnty.Prefab = "bullet"
+        const typedMatch = rawLine.match(/^(?:    |\t)([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(?:=\s*(.+))?$/);
+        if (typedMatch && !rawLine.trim().startsWith('def ')) {
+            const name = typedMatch[1];
+            const mapped = mapAnnotationType(typedMatch[2]);
+            if (mapped) {
+                const valRaw = typedMatch[3] ? typedMatch[3].split('#')[0].trim() : '';
+                const parsed = valRaw ? parseDefault(valRaw) : null;
+                const def = parsed ? parsed.value : (mapped === 'number' ? 0 : mapped === 'boolean' ? false : '');
+                upsertProp(current, { name, type: mapped, default: def });
+                continue;
+            }
+        }
+
+        // Class-level plain property: indented by 4 spaces (or tab), not inside def
+        const propMatch = rawLine.match(/^(?:    |\t)([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/);
+        if (propMatch && !rawLine.trim().startsWith('def ')) {
+            const name = propMatch[1];
+            const valRaw = propMatch[2].split('#')[0].trim();
+            const parsed = parseDefault(valRaw);
+            if (!parsed) continue;
+            const existing = current.properties.find(p => p.name === name);
+            if (existing) {
+                // Keep specialized type from @export_* comment, just fill in its default value
+                existing.default = parsed.value;
+            } else {
+                current.properties.push({ name, type: parsed.type, default: parsed.value });
+            }
+        }
+    }
+    return classes;
+}
+
 // TEXTURES
+router.get('/:projectId/textures', checkProjectOwnership, (req, res) => {
+    const dir = texturesDirFor(req.params.projectId);
+    if (!fs.existsSync(dir)) return res.json([]);
+    const seen = new Set();
+    for (const entry of fs.readdirSync(dir)) {
+        if (entry.toLowerCase().endsWith('.png')) seen.add(entry.slice(0, -4));
+    }
+    res.json([...seen].sort());
+});
+
+router.delete('/:projectId/textures/:name', checkProjectOwnership, (req, res) => {
+    const dir = texturesDirFor(req.params.projectId);
+    const png = path.join(dir, `${req.params.name}.png`);
+    const tga = path.join(dir, `${req.params.name}.tga`);
+    let removed = false;
+    for (const f of [png, tga]) {
+        if (fs.existsSync(f)) { fs.rmSync(f, { force: true }); removed = true; }
+    }
+    if (!removed) return res.status(404).json({ error: "Texture not found" });
+    serverManager.reloadServer(req.params.projectId);
+    res.json({ status: "ok" });
+});
+
 router.post('/:projectId/assets/upload', checkProjectOwnership, upload.single('file'), async (req, res) => {
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
 
@@ -192,6 +311,8 @@ router.get('/:projectId/:type/:name', checkProjectOwnership, (req, res) => {
                 }
             });
             return res.json({ name, ...data });
+        } else if (type === 'scripts') {
+            return res.json({ name, content: row.content, classes: parsePythonScriptMeta(row.content) });
         }
         
         res.json({ name, content: row.content });
@@ -229,8 +350,24 @@ router.post('/:projectId/:type', checkProjectOwnership, (req, res) => {
         content = `spritesheet:${spritesheet}\nanimations:${animations}\n`;
     } else if (type === 'scripts') {
         if (!name.endsWith('.py')) name += '.py';
-        const classname = name.replace('.py', '').replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()).replace(/ /g, '');
-        content = `"""\n${name} — Auto-generated script\n"""\nimport shawnty\n\nclass ${classname}:\n    def OnStart(self, entity, input):\n        pass\n\n    def OnUpdate(self, entity, dt, input):\n        pass\n`;
+        if (!content.trim()) {
+            const classname = name.replace('.py', '').replace(/[^A-Za-z0-9_]/g, '_').replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()).replace(/ /g, '') || 'MyScript';
+            content = `"""\n${name} — ShawntyEngine script\n"""\nimport shawnty\nfrom shawnty import Vec2\n\n\nclass ${classname}:\n    def OnStart(self, entity, input):\n        pass\n\n    def OnUpdate(self, entity, dt, input):\n        pass\n`;
+        }
+    } else if (type === 'prefabs') {
+        if (!content.trim()) {
+            const displayName = name.replace(/\.prefab$/i, '').replace(/[_-]+/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+            content = JSON.stringify({
+                version: 1,
+                prefab: {
+                    name: displayName,
+                    category: 'Environment',
+                    components: {
+                        transform: { position: [0, 0], size: [1, 1], rotation: 0 },
+                    },
+                },
+            }, null, 2);
+        }
     }
 
     try {
@@ -274,6 +411,18 @@ router.put('/:projectId/:type/:name', checkProjectOwnership, (req, res) => {
         if (info.changes === 0) return res.status(404).json({ error: "Asset not found" });
         serverManager.reloadServer(req.params.projectId);
         res.json({ status: "ok", name });
+    } catch (err) {
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+router.delete('/:projectId/:type/:name', checkProjectOwnership, (req, res) => {
+    const { projectId, type, name } = req.params;
+    try {
+        const info = db.prepare('DELETE FROM assets_text WHERE project_id = ? AND type = ? AND name = ?').run(projectId, type, name);
+        if (info.changes === 0) return res.status(404).json({ error: "Asset not found" });
+        serverManager.reloadServer(projectId);
+        res.json({ status: "ok" });
     } catch (err) {
         res.status(500).json({ error: "Server error" });
     }

@@ -64,6 +64,13 @@ public:
     void SetPlayerPrefab(const std::string& prefab) { m_PlayerPrefabOverride = prefab; }
     const std::string& GetPlayerPrefab() const { return m_PlayerPrefabOverride; }
 
+    void SetCameraFollow(bool follow, float smoothness = 8.0f) {
+        m_CameraFollowPlayer = follow;
+        m_CameraSmoothness = smoothness;
+    }
+    bool GetCameraFollow() const { return m_CameraFollowPlayer; }
+    float GetCameraSmoothness() const { return m_CameraSmoothness; }
+
 protected:
     AssetManager* m_Assets = nullptr;
     const Input* m_Input = nullptr;
@@ -73,6 +80,8 @@ protected:
     int m_ViewportWidth = 1280;
     int m_ViewportHeight = 720;
     std::string m_PlayerPrefabOverride;
+    bool m_CameraFollowPlayer = false;
+    float m_CameraSmoothness = 8.0f;
 
 };
 

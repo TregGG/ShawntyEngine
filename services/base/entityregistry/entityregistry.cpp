@@ -5,6 +5,23 @@
 #define ENGINE_CLASS "EntityRegistryService"
 #include "../../../core/enginedebug.h"
 
+namespace {
+    const std::string& DefaultCategoryName(EntityCategory cat) {
+        static const std::string kEnv = "Environment";
+        static const std::string kEnemy = "Enemy";
+        static const std::string kProj = "Projectile";
+        static const std::string kPlayer = "Player";
+        static const std::string kUI = "UI";
+        switch (cat) {
+            case EntityCategory::Enemy: return kEnemy;
+            case EntityCategory::Projectile: return kProj;
+            case EntityCategory::Player: return kPlayer;
+            case EntityCategory::UI: return kUI;
+            default: return kEnv;
+        }
+    }
+}
+
 void EntityRegistryService::Init()
 {
     m_CategoryBuckets.resize(static_cast<size_t>(EntityCategory::Count));
@@ -14,6 +31,7 @@ void EntityRegistryService::Init()
     invalidSlot.generation = 0;
     invalidSlot.alive = false;
     invalidSlot.category = EntityCategory::Environment;
+    invalidSlot.categoryName = "Environment";
     invalidSlot.name = "Invalid";
     invalidSlot.registeredBy = "System";
     m_Slots.push_back(invalidSlot);
@@ -32,6 +50,7 @@ EntityID EntityRegistryService::Create(EntityCategory category, std::string_view
         Slot& slot = m_Slots[index];
         slot.alive = true;
         slot.category = category;
+        slot.categoryName = DefaultCategoryName(category);
         slot.name = std::string(name);
         slot.registeredBy = std::string(registeredBy);
 
@@ -50,6 +69,7 @@ EntityID EntityRegistryService::Create(EntityCategory category, std::string_view
         slot.generation = 0;
         slot.alive = true;
         slot.category = category;
+        slot.categoryName = DefaultCategoryName(category);
         slot.name = std::string(name);
         slot.registeredBy = std::string(registeredBy);
 
@@ -124,6 +144,21 @@ EntityCategory EntityRegistryService::GetCategory(EntityID entity) const
         return EntityCategory::Environment;
 
     return m_Slots[index].category;
+}
+
+void EntityRegistryService::SetCategoryName(EntityID entity, const std::string& categoryName)
+{
+    std::uint32_t index = EntityIndex(entity);
+    if (index >= m_Slots.size() || categoryName.empty()) return;
+    m_Slots[index].categoryName = categoryName;
+}
+
+const std::string& EntityRegistryService::GetCategoryName(EntityID entity) const
+{
+    static const std::string kEnv = "Environment";
+    std::uint32_t index = EntityIndex(entity);
+    if (index >= m_Slots.size() || m_Slots[index].categoryName.empty()) return kEnv;
+    return m_Slots[index].categoryName;
 }
 
 const std::vector<std::uint32_t>&

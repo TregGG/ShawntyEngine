@@ -3,6 +3,7 @@
 #include "../core/input.h"
 #include "../levels/scene.h"
 #include <algorithm>
+#include <cmath>
 #include "testplayer.h"
 #include <chrono>
 #include <iterator>
@@ -125,6 +126,63 @@ void TestNetworkControl::OnApplyInput(EntityID entity, uint32_t inputMask) {
         return;
     }
 
+    if (controller.type == ControllerComponent::Type::Car || controller.type == ControllerComponent::Type::Spaceship) {
+        constexpr float dt = 1.0f / 60.0f;
+        float steer = 0.0f;
+        if (inputMask & PlayerKeys::kA) steer += 1.0f;
+        if (inputMask & PlayerKeys::kD) steer -= 1.0f;
+        float throttle = 0.0f;
+        if (inputMask & PlayerKeys::kW) throttle += 1.0f;
+        if (inputMask & PlayerKeys::kS) throttle -= 1.0f;
+
+        if (!m_Scene->registry.HasComponent<TransformComponent>(entity)) return;
+        auto& trans = m_Scene->registry.GetComponent<TransformComponent>(entity);
+        glm::vec2 vel = rb.GetVelocity();
+
+        if (controller.type == ControllerComponent::Type::Spaceship) {
+            trans.rotation += steer * controller.turnSpeed * dt;
+            const glm::vec2 forward(-std::sin(trans.rotation), std::cos(trans.rotation));
+            const float thrustScale = throttle >= 0.0f ? 1.0f : 0.5f;
+            vel += forward * (throttle * thrustScale * controller.acceleration * dt);
+            const float curSpeed = glm::length(vel);
+            if (curSpeed > controller.speed && curSpeed > 0.0001f) {
+                vel = (vel / curSpeed) * controller.speed;
+            }
+            rb.SetVelocity(vel);
+            return;
+        }
+
+        // 2D Car: steering scales with forward/reverse speed + lateral tire grip/drift
+        glm::vec2 forward(-std::sin(trans.rotation), std::cos(trans.rotation));
+        const float signedForward = glm::dot(vel, forward);
+        const float steerFactor = std::min(1.0f, std::abs(signedForward) / 1.2f);
+        const float steerDir = signedForward >= -0.05f ? 1.0f : -1.0f;
+        trans.rotation += steer * steerDir * steerFactor * controller.turnSpeed * dt;
+
+        forward = glm::vec2(-std::sin(trans.rotation), std::cos(trans.rotation));
+        const glm::vec2 right(std::cos(trans.rotation), std::sin(trans.rotation));
+
+        float fwdSpeed = glm::dot(vel, forward);
+        float sideSpeed = glm::dot(vel, right);
+
+        if (throttle > 0.0f) {
+            fwdSpeed += controller.acceleration * dt;
+        } else if (throttle < 0.0f) {
+            fwdSpeed -= controller.acceleration * (fwdSpeed > 0.1f ? 1.4f : 0.65f) * dt;
+        } else {
+            // Natural rolling resistance
+            const float decel = std::max(2.0f, controller.acceleration * 0.35f) * dt;
+            if (std::abs(fwdSpeed) <= decel) fwdSpeed = 0.0f;
+            else fwdSpeed -= (fwdSpeed > 0.0f ? decel : -decel);
+        }
+
+        fwdSpeed = std::clamp(fwdSpeed, -controller.speed * 0.5f, controller.speed);
+        sideSpeed *= std::exp(-std::max(0.0f, controller.grip) * dt);
+
+        rb.SetVelocity(forward * fwdSpeed + right * sideSpeed);
+        return;
+    }
+
     glm::vec2 vel = rb.GetVelocity();
     
     glm::vec2 moveVel(0.0f);
@@ -147,10 +205,11 @@ void TestNetworkControl::OnApplyInput(EntityID entity, uint32_t inputMask) {
         glm::vec2 topCenter = trans.position + glm::vec2(0.0f, height * 0.5f);
         
         RaycastHit hit;
-        // Ground checks
-        bool hitCenter = physics.Raycast(bottomCenter, glm::vec2(0.0f, -1.0f), 0.15f, hit, 0xFFFFFFFF, entity);
-        bool hitLeft = physics.Raycast(bottomCenter + glm::vec2(-width * 0.5f + 0.05f, 0.0f), glm::normalize(glm::vec2(-0.2f, -1.0f)), 0.2f, hit, 0xFFFFFFFF, entity);
-        bool hitRight = physics.Raycast(bottomCenter + glm::vec2(width * 0.5f - 0.05f, 0.0f), glm::normalize(glm::vec2(0.2f, -1.0f)), 0.2f, hit, 0xFFFFFFFF, entity);
+        const auto* groundFilter = controller.groundCategories.empty() ? nullptr : &controller.groundCategories;
+        // Ground checks (filtered to selected ground categories if specified)
+        bool hitCenter = physics.Raycast(bottomCenter, glm::vec2(0.0f, -1.0f), 0.15f, hit, 0xFFFFFFFF, entity, false, groundFilter);
+        bool hitLeft = physics.Raycast(bottomCenter + glm::vec2(-width * 0.5f + 0.05f, 0.0f), glm::normalize(glm::vec2(-0.2f, -1.0f)), 0.2f, hit, 0xFFFFFFFF, entity, false, groundFilter);
+        bool hitRight = physics.Raycast(bottomCenter + glm::vec2(width * 0.5f - 0.05f, 0.0f), glm::normalize(glm::vec2(0.2f, -1.0f)), 0.2f, hit, 0xFFFFFFFF, entity, false, groundFilter);
         
         isGrounded = hitCenter || hitLeft || hitRight;
         

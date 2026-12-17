@@ -1,79 +1,70 @@
 import { API_URL } from '../api';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
-function getCookie(name) {
-  const value = `; ${document.cookie}`;
-  const parts = value.split(`; ${name}=`);
-  if (parts.length === 2) return parts.pop().split(';').shift();
-  return null;
-}
-
 const Dashboard = () => {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('user')); } catch { return null; }
+  });
   const [projects, setProjects] = useState([]);
-  const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
-  useEffect(() => {
-    const userData = localStorage.getItem('user');
-    const token = getCookie('token') || localStorage.getItem('token');
-    
-    if (userData && token) {
-      setUser(JSON.parse(userData));
-      fetchProjects(token);
-    } else {
-      navigate('/login');
-    }
+  const handleLogout = useCallback(async () => {
+    try {
+      await fetch(`${API_URL}/api/auth/logout`, { method: 'POST', credentials: 'include' });
+    } catch { /* ignore */ }
+    localStorage.removeItem('user');
+    localStorage.removeItem('token');
+    document.cookie = 'token=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
+    navigate('/login');
   }, [navigate]);
 
-  const fetchProjects = async (token) => {
+  const fetchProjects = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/api/projects`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
+      const res = await fetch(`${API_URL}/api/projects`, { credentials: 'include' });
       if (res.ok) {
         const data = await res.json();
         setProjects(data);
-      } else {
-        if (res.status === 401 || res.status === 403) {
-           handleLogout();
-        }
+      } else if (res.status === 401 || res.status === 403) {
+        handleLogout();
       }
     } catch (e) {
       console.error(e);
-    } finally {
-      setLoading(false);
     }
-  };
+  }, [handleLogout]);
+
+  useEffect(() => {
+    fetch(`${API_URL}/api/auth/me`, { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.user) {
+          setUser(data.user);
+          localStorage.setItem('user', JSON.stringify(data.user));
+          fetchProjects();
+        } else {
+          navigate('/login');
+        }
+      })
+      .catch(() => navigate('/login'));
+  }, [navigate, fetchProjects]);
 
   const createProject = async () => {
     const name = prompt("Enter project name:", "New Project");
     if (!name) return;
     
-    const token = getCookie('token') || localStorage.getItem('token');
     try {
       const res = await fetch(`${API_URL}/api/projects`, {
         method: 'POST',
-        headers: { 
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-        },
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name })
       });
       if (res.ok) {
-        fetchProjects(token);
+        fetchProjects();
       }
     } catch (e) {
       console.error(e);
     }
-  };
-
-  const handleLogout = () => {
-    localStorage.removeItem('user');
-    localStorage.removeItem('token');
-    document.cookie = 'token=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
-    navigate('/login');
   };
 
   const copyToClipboard = (token) => {
@@ -91,7 +82,7 @@ const Dashboard = () => {
         
         <div className="dashboard-user">
           {user?.isSuper && <span style={{marginRight: '8px', background: 'var(--accent)', color: 'white', padding: '2px 6px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold'}}>SUPER ADMIN</span>}
-          <span>{user?.name || 'User'}</span>
+          <span>{user?.email || user?.name || 'User'}</span>
           <button className="btn-secondary btn-sm" onClick={handleLogout}>
             Logout
           </button>

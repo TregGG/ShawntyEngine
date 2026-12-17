@@ -31,7 +31,11 @@
       "controller": {
         "type": "platformer",
         "speed": 5,
-        "jump": 18
+        "jump": 18,
+        "groundCategories": [
+          "Ground",
+          "Environment"
+        ]
       },
       "script": {
         "path": "scripts/player.py",

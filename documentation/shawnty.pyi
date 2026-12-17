@@ -1,5 +1,10 @@
 """Type information for editors. Put next to your scripts for autocompletion in VS Code and others."""
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, TypeAlias
+
+Prefab: TypeAlias = str
+"""Expose a prefab picker & drag-drop slot in the Inspector (pass to shawnty.spawn)."""
+Scene: TypeAlias = str
+"""Expose a scene picker slot in the Inspector (pass to shawnty.change_scene)."""
 
 KEY_W: int
 KEY_A: int
@@ -89,9 +94,14 @@ class Sprite:
 
 class Controller:
     type: str
-    """"platformer", "topdown" or "none" (your script moves the player)"""
+    """"platformer", "topdown", "car", "spaceship" or "none" (your script moves the player)"""
     speed: float
     jump: float
+    acceleration: float
+    turn_speed: float
+    grip: float
+    ground_categories: list[str]
+    """Categories that count as ground for Platformer jumping; empty = any solid collider"""
 
 class Input:
     """A player's keys and mouse. Empty for scripts that are not on a player."""
@@ -116,8 +126,10 @@ class Entity:
     def get_animator(self) -> Optional[Animator]: ...
     def get_sprite(self) -> Optional[Sprite]: ...
     def get_controller(self) -> Optional[Controller]: ...
-    def get_script(self) -> Any: ...
-    """The Python object attached to this entity, or None"""
+    def get_script(self, class_name: str = "") -> Any: ...
+    """The Python object attached to this entity (or the one matching class_name), or None"""
+    def get_scripts(self) -> list[Any]: ...
+    """All Python script objects attached to this entity"""
     def get_input(self) -> Input: ...
     def destroy(self) -> None: ...
     """Removes the entity and its children at the end of the frame"""

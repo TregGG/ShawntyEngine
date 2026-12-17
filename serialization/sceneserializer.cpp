@@ -191,25 +191,47 @@ void LoadComponents(const json& compJson, EntityID entityId,
         const std::string type = c.value("type", "platformer");
         if (type == "topdown") cc.type = ControllerComponent::Type::TopDown;
         else if (type == "none") cc.type = ControllerComponent::Type::None;
+        else if (type == "car") cc.type = ControllerComponent::Type::Car;
+        else if (type == "spaceship") cc.type = ControllerComponent::Type::Spaceship;
         cc.speed = c.value("speed", cc.speed);
         cc.jump = c.value("jump", cc.jump);
+        cc.acceleration = c.value("acceleration", cc.acceleration);
+        cc.turnSpeed = c.value("turnSpeed", cc.turnSpeed);
+        cc.grip = c.value("grip", cc.grip);
         cc.freeze = c.value("freeze", false);
+        if (c.contains("groundCategories") && c["groundCategories"].is_array()) {
+            for (const auto& g : c["groundCategories"]) {
+                if (g.is_string() && !g.get<std::string>().empty()) {
+                    cc.groundCategories.push_back(g.get<std::string>());
+                }
+            }
+        }
         registry.AddComponent<ControllerComponent>(entityId, cc);
     }
 
-    // --- Script ---
-    if (compJson.contains("script")) {
-        const auto& sc = compJson["script"];
-        ScriptComponent scriptComp;
-        scriptComp.scriptPath = sc.value("path", "");
-        scriptComp.className = sc.value("class", "");
-
+    // --- Script / Scripts (supports both legacy single "script" object and multi-script "scripts" array) ---
+    auto parseScriptEntry = [](const json& sc) -> ScriptEntry {
+        ScriptEntry entry;
+        entry.scriptPath = sc.value("path", "");
+        entry.className = sc.value("class", "");
         if (sc.contains("properties") && sc["properties"].is_object()) {
             for (auto& [key, val] : sc["properties"].items()) {
-                scriptComp.properties[key] = val.dump();
+                entry.properties[key] = val.dump();
             }
         }
+        return entry;
+    };
 
+    ScriptComponent scriptComp;
+    if (compJson.contains("scripts") && compJson["scripts"].is_array()) {
+        for (const auto& sc : compJson["scripts"]) {
+            if (sc.is_object()) scriptComp.scripts.push_back(parseScriptEntry(sc));
+        }
+    }
+    if (compJson.contains("script") && compJson["script"].is_object()) {
+        scriptComp.scripts.push_back(parseScriptEntry(compJson["script"]));
+    }
+    if (!scriptComp.scripts.empty()) {
         registry.AddComponent<ScriptComponent>(entityId, scriptComp);
     }
 }
@@ -219,9 +241,11 @@ EntityID LoadEntity(const json& entityJson, Scene* scene, AssetManager* assets,
                     std::unordered_map<std::string, EntityID>& editorIdMap) {
 
     std::string name = entityJson.value("name", "Entity");
-    EntityCategory category = ParseCategory(entityJson.value("category", "Environment"));
+    std::string categoryStr = entityJson.value("category", "Environment");
+    EntityCategory category = ParseCategory(categoryStr);
 
     EntityID entityId = scene->CreateEntity(category, name);
+    scene->registry.SetCategoryName(entityId, categoryStr);
 
     // Store editor ID mapping
     if (entityJson.contains("editorId")) {
@@ -349,6 +373,7 @@ SceneSerializer::SceneLoadResult SceneSerializer::LoadScene(
         float camScale = cam.value("scale", 1.0f);
         scene->GetCamera().SetCameraPosition(camPos.x, camPos.y);
         scene->GetCamera().SetScale(camScale);
+        scene->SetCameraFollow(cam.value("followPlayer", false), cam.value("smoothness", 8.0f));
     }
 
     // Scene settings (per-scene overrides)
@@ -525,18 +550,22 @@ bool SceneSerializer::SaveScene(const std::string& filepath, const Scene* scene)
                 comps["animator"] = aj;
             }
 
-            // Script
+            // Scripts
             if (scene->registry.HasComponent<ScriptComponent>(eid)) {
                 const auto& sc = scene->registry.GetComponent<ScriptComponent>(eid);
-                json scj;
-                scj["path"] = sc.scriptPath;
-                scj["class"] = sc.className;
-                json props;
-                for (const auto& [k, v] : sc.properties) {
-                    props[k] = v;
+                if (!sc.scripts.empty()) {
+                    json arr = json::array();
+                    for (const auto& entry : sc.scripts) {
+                        json scj;
+                        scj["path"] = entry.scriptPath;
+                        scj["class"] = entry.className;
+                        json props = json::object();
+                        for (const auto& [k, v] : entry.properties) props[k] = v;
+                        scj["properties"] = props;
+                        arr.push_back(scj);
+                    }
+                    comps["scripts"] = arr;
                 }
-                scj["properties"] = props;
-                comps["script"] = scj;
             }
 
             entityJson["components"] = comps;
@@ -660,12 +689,14 @@ EntityID SceneSerializer::InstantiatePrefab(
 
     // Create or reuse root entity
     EntityID rootId;
+    std::string rootCatStr = prefabData.value("category", "Environment");
     if (existingRootId != 0) {
         rootId = existingRootId;
     } else {
-        EntityCategory category = ParseCategory(prefabData.value("category", "Environment"));
+        EntityCategory category = ParseCategory(rootCatStr);
         rootId = scene->CreateEntity(category, name);
     }
+    scene->registry.SetCategoryName(rootId, rootCatStr);
 
     // Load components
     if (prefabData.contains("components")) {
@@ -690,9 +721,11 @@ EntityID SceneSerializer::InstantiatePrefab(
 
         for (const auto& childJson : prefabData["children"]) {
             std::string childName = childJson.value("name", "Child");
-            EntityCategory childCat = ParseCategory(childJson.value("category", "Environment"));
+            std::string childCatStr = childJson.value("category", "Environment");
+            EntityCategory childCat = ParseCategory(childCatStr);
 
             EntityID childId = scene->CreateEntity(childCat, childName);
+            scene->registry.SetCategoryName(childId, childCatStr);
 
             // Load child components
             if (childJson.contains("components")) {

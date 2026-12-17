@@ -475,6 +475,19 @@ void TestGame::OnUpdate(float deltaTime)
             m_NetControl->Tick(tickInterval);
             m_NetworkTimeAccumulator -= tickInterval;
         }
+
+        // Smooth camera follow for local player when enabled on the scene
+        if (activeScene && activeScene->GetCameraFollow()) {
+            EntityID localPlayer = m_NetControl->GetLocalPlayerID();
+            if (localPlayer != 0 && activeScene->registry.HasComponent<TransformComponent>(localPlayer)) {
+                const glm::vec2 target = activeScene->registry.GetComponent<TransformComponent>(localPlayer).position;
+                const glm::vec2 cur = activeScene->GetCamera().GetCameraPosition();
+                const float smooth = activeScene->GetCameraSmoothness();
+                const float alpha = smooth <= 0.0f ? 1.0f : std::min(1.0f, deltaTime * smooth);
+                const glm::vec2 next = cur + (target - cur) * alpha;
+                activeScene->GetCamera().SetCameraPosition(next.x, next.y);
+            }
+        }
     }
 
     // --- Physics configuration from network settings ---

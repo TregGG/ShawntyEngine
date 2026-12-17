@@ -15,20 +15,38 @@ const EXTENSIONS = {
 
 // Returns Map<relative path, Buffer>, or null if the project doesn't exist.
 function collectProjectFiles(projectId) {
-  const project = db.prepare('SELECT id, name, scene_data FROM projects WHERE id = ?').get(projectId);
+  const project = db.prepare('SELECT id, name, scene_data, settings FROM projects WHERE id = ?').get(projectId);
   if (!project) return null;
+
+  let settings = {};
+  try {
+    settings = JSON.parse(project.settings || '{}') || {};
+  } catch { settings = {}; }
+  const initialSceneName = (typeof settings.initialScene === 'string' && isSafeName(settings.initialScene))
+    ? settings.initialScene : 'main';
+  const defaultPlayerPrefab = (typeof settings.defaultPlayerPrefab === 'string' && isSafeName(settings.defaultPlayerPrefab))
+    ? settings.defaultPlayerPrefab : 'player';
 
   const files = new Map();
   const addJson = (name, value, indent) => files.set(name, Buffer.from(JSON.stringify(value, null, indent), 'utf8'));
 
   // server_token is deliberately left out: scripts and players can read these files.
-  addJson('manifest.json', { id: project.id, name: project.name, initialScene: 'scenes/main.scene' }, 2);
+  addJson('manifest.json', { id: project.id, name: project.name, initialScene: `scenes/${initialSceneName}.scene` }, 2);
+  addJson('project.json', { defaultPlayerPrefab, initialScene: initialSceneName }, 2);
 
   let scene = null;
   try {
     scene = unwrapScene(JSON.parse(project.scene_data));
   } catch { /* handled below */ }
   addJson('scenes/main.scene', { version: 1, scene: scene || { entities: [], relationships: [] } }, 4);
+
+  const extraScenes = db.prepare('SELECT name, scene_data FROM project_scenes WHERE project_id = ?').all(projectId);
+  for (const { name, scene_data } of extraScenes) {
+    if (!isSafeName(name) || name === 'main') continue;
+    let extra = null;
+    try { extra = unwrapScene(JSON.parse(scene_data)); } catch { /* fallback */ }
+    addJson(`scenes/${name}.scene`, { version: 1, scene: extra || { entities: [], relationships: [] } }, 4);
+  }
 
   const assets = db.prepare('SELECT type, name, content FROM assets_text WHERE project_id = ?').all(projectId);
   for (const { type, name, content } of assets) {

@@ -45,6 +45,7 @@ void RenderManager::OnScreenChange(int width, int height)
 
     float baseWorldHeight = 10.0f; // engine-defined world height
     float zoom = m_Camera->GetScale(); // camera-controlled
+    if (zoom <= 0.0f) zoom = 1.0f;
 
     float viewHeight = baseWorldHeight * zoom;
     float viewWidth  = viewHeight * aspect;

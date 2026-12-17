@@ -45,18 +45,20 @@ struct NetLook
 {
     enum Flags : uint8_t { kSprite = 1, kAnimator = 2, kAnimLoop = 4, kAnimStopped = 8, kCollider = 16, kTrigger = 32, kBody = 64, kController = 128 };
     uint8_t controller = 0;
-    int32_t speed = 0, jump = 0; // of the controller, 1/64
+    int32_t speed = 0, jump = 0, acceleration = 0, turnSpeed = 0, grip = 0; // of the controller, 1/64
     uint8_t flags = 0;
     uint8_t layer = 0;
     uint8_t animCommand = 0; // changes with every Play or Stop
     int32_t width = 256, height = 256, frame = 0, animSpeed = 64;
-    std::string sprite, animator, clip;
+    std::string sprite, animator, clip, groundCategories;
 
     bool operator==(const NetLook& o) const
     {
         return flags == o.flags && layer == o.layer && animCommand == o.animCommand && width == o.width
             && height == o.height && frame == o.frame && animSpeed == o.animSpeed
             && controller == o.controller && speed == o.speed && jump == o.jump
+            && acceleration == o.acceleration && turnSpeed == o.turnSpeed && grip == o.grip
+            && groundCategories == o.groundCategories
             && sprite == o.sprite && animator == o.animator && clip == o.clip;
     }
 };
@@ -74,6 +76,7 @@ struct NetSpawn
     uint8_t kind = kGeneric;
     uint8_t category = 0;
     std::string name;
+    std::string categoryName;
     NetState state;
     // Generic entities with a collider
     bool autoBounds = true;

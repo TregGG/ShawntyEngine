@@ -35,6 +35,12 @@ public:
     const std::vector<EntityID>& GetSceneEntities() const { return m_SceneEntities; }
     const std::vector<NetState>& GetSceneBaseline() const { return m_SceneBaseline; }
 
+    AssetManager* GetAssets() const { return m_Assets; }
+    double GetTime() const { return m_Time; }
+
+    // Told to scripts on the next update
+    void NotifyPlayer(EntityID player, bool joined);
+
     // Access physics system for external configuration
     PhysicsSystem& GetPhysics() { return m_Physics; }
     const PhysicsSystem& GetPhysics() const { return m_Physics; }
@@ -65,6 +71,11 @@ private:
     ScriptEngine m_ScriptEngine;
     std::vector<EntityID> m_SceneEntities;
     std::vector<NetState> m_SceneBaseline;
+    void DispatchContacts();
+    void RunScripts(float deltatime);
+    std::vector<std::pair<EntityID, bool>> m_PlayerEvents;
+    uint64_t m_SeenCreated = 0;
+    double m_Time = 0.0;
     float m_TimeAccumulator = 0.0f;
 
     std::unordered_map<std::string, EntityID> m_EditorIdMap;

@@ -269,6 +269,8 @@ void PhysicsSystem::Shutdown() {
     if (m_Quadtree) m_Quadtree->Clear();
     m_Collisions.clear();
     m_PreviousCollisions.clear();
+    m_Begun.clear();
+    m_Ended.clear();
 }
 
 bool PhysicsSystem::CalculateManifold(EntityID a, EntityID b, glm::vec2& outNormal, float& outDepth) {
@@ -302,6 +304,8 @@ bool PhysicsSystem::CalculateManifold(EntityID a, EntityID b, glm::vec2& outNorm
 void PhysicsSystem::CheckCollisions() {
     m_PreviousCollisions = m_Collisions;
     m_Collisions.clear();
+    m_Begun.clear();
+    m_Ended.clear();
     if (!m_Registry) return;
 
     std::vector<EntityID> colliders = m_Registry->ViewPhysicsObjects();
@@ -373,6 +377,7 @@ void PhysicsSystem::DispatchEvents() {
     for (const auto& ev : m_Collisions) {
         auto it = std::find(m_PreviousCollisions.begin(), m_PreviousCollisions.end(), ev);
         if (it == m_PreviousCollisions.end()) {
+            m_Begun.push_back(ev);
             if (m_Registry->HasComponent<ColliderComponent>(ev.a)) {
                 auto& colA = m_Registry->GetComponent<ColliderComponent>(ev.a);
                 if (colA.IsTrigger()) {
@@ -394,6 +399,7 @@ void PhysicsSystem::DispatchEvents() {
     for (const auto& ev : m_PreviousCollisions) {
         auto it = std::find(m_Collisions.begin(), m_Collisions.end(), ev);
         if (it == m_Collisions.end()) {
+            m_Ended.push_back(ev);
             if (m_Registry->HasComponent<ColliderComponent>(ev.a)) {
                 auto& colA = m_Registry->GetComponent<ColliderComponent>(ev.a);
                 if (colA.IsTrigger()) {

@@ -13,6 +13,83 @@ ShawntyEngine supports Python scripting through an embedded Python interpreter p
 
 ---
 
+## Writing game logic
+
+In cloud projects **scripts run only on the server**. Players see the result, because the server
+syncs every entity. Copy `documentation/shawnty.pyi` next to your scripts for autocompletion.
+
+### Events
+
+| Method | Called |
+|---|---|
+| `OnStart(self, entity, input)` | Once, when the entity appears |
+| `OnUpdate(self, entity, dt, input)` | Every frame |
+| `OnTriggerEnter` / `OnTriggerExit(self, entity, other, input)` | A trigger is entered or left |
+| `OnCollisionEnter` / `OnCollisionExit(self, entity, other, input)` | Two solid colliders begin or stop touching |
+| `OnPlayerJoined` / `OnPlayerLeft(self, entity, player)` | On every script, also after a hot reload |
+| `OnDestroy(self, entity)` | The entity is removed |
+
+### Player input
+
+Attach a script to the **player prefab**. Its `input` is that player's; elsewhere use
+`player.get_input()`. The mouse is given as a position in the world:
+
+```python
+class Player:
+    def OnUpdate(self, entity, dt, input):
+        if input.is_mouse_pressed(shawnty.MOUSE_LEFT):
+            direction = (input.get_aim() - entity.position).normalized()
+            bullet = shawnty.create_entity("Bullet", entity.position + direction * 1.2, shawnty.Vec2(0.3, 0.3),
+                                           sprite="player_box", category="Projectile", collider="trigger", body="kinematic")
+            bullet.get_rigidbody().velocity = direction * 15
+            shawnty.after(2, bullet.destroy)
+```
+
+Sent to the server: W A S D Q E R F, Space, Shift, Ctrl, Alt, Enter, Tab, arrows, 1-5 and the three mouse buttons.
+
+### Movement
+
+Clients predict movement so it feels immediate. That needs settings instead of a script; put a
+`controller` into the player prefab:
+
+```json
+"controller": { "type": "platformer", "speed": 5, "jump": 18 }
+```
+
+`platformer` uses A/D and Space, `topdown` uses W/A/S/D. Scripts can change `speed`, `jump` and
+`type` at any time through `entity.get_controller()`. With `"none"` your script moves the player by
+setting `velocity` or `position`; that works for anything, but isn't predicted, so players notice
+their ping. Without a controller, players keep the engine's default platformer controls.
+
+### Creating and finding
+
+```python
+shawnty.spawn("crate", Vec2(0, 5))                       # prefabs/crate.prefab
+shawnty.create_entity("Coin", Vec2(2, 1), sprite="coin", collider="trigger",
+                      script="coin", script_class="Coin", properties={"value": 5})
+shawnty.find("Boss"); shawnty.find_all(category="Enemy"); shawnty.get_players()
+boss.get_script().hp -= 10                               # another entity's script
+entity.destroy()                                         # with its children, at the end of the frame
+```
+
+### Physics and time
+
+```python
+hit = shawnty.raycast(entity.position, Vec2(0, -1), 1.0, ignore=entity)   # None or a RaycastHit
+if hit and hit.entity.get_name() == "Floor": ...
+shawnty.box_cast(start, end, size); shawnty.circle_cast(start, end, radius); shawnty.overlap_box(center, size)
+shawnty.after(1.5, self.explode); timer = shawnty.every(0.5, self.tick); shawnty.cancel(timer)
+```
+
+Timers end with the entity whose script started them.
+
+### Limits
+
+5000 entities, 10000 timers. A call that runs longer than 2 seconds is stopped with a
+`TimeoutError`. Errors and `print` output appear in the editor console.
+
+---
+
 ## Quick Start
 
 ### 1. Create a Python script

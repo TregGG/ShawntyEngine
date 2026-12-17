@@ -14,6 +14,7 @@
 #include "../../../objects/components/rigidbodycomponent.h"
 #include "../../../objects/components/animator.h"
 #include "../../../objects/components/scriptcomponent.h"
+#include "../../../objects/components/controllercomponent.h"
 #include "../../../objects/ui/uiobject.h"
 
 template<typename T>
@@ -94,6 +95,9 @@ public:
     void Destroy(EntityID entity);
     void DestroyRecursive(EntityID entity);
     bool IsAlive(EntityID entity) const;
+    // Grows with every entity created
+    uint64_t GetCreatedCount() const { return m_CreatedCount; }
+    size_t CountAlive() const { size_t n = 0; for (const Slot& s : m_Slots) n += s.alive; return n; }
 
     // Category queries
     EntityCategory GetCategory(EntityID entity) const;
@@ -116,6 +120,7 @@ public:
         else if constexpr (std::is_same_v<T, RigidBodyComponent>) { return m_RigidBodies.Add(e, comp); }
         else if constexpr (std::is_same_v<T, AnimatorComponent>) { return m_Animators.Add(e, comp); }
         else if constexpr (std::is_same_v<T, ScriptComponent>) { return m_Scripts.Add(e, comp); }
+        else if constexpr (std::is_same_v<T, ControllerComponent>) { return m_Controllers.Add(e, comp); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); }
     }
 
@@ -127,6 +132,7 @@ public:
         else if constexpr (std::is_same_v<T, RigidBodyComponent>) { return m_RigidBodies.Get(e); }
         else if constexpr (std::is_same_v<T, AnimatorComponent>) { return m_Animators.Get(e); }
         else if constexpr (std::is_same_v<T, ScriptComponent>) { return m_Scripts.Get(e); }
+        else if constexpr (std::is_same_v<T, ControllerComponent>) { return m_Controllers.Get(e); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); }
     }
 
@@ -138,6 +144,7 @@ public:
         else if constexpr (std::is_same_v<T, RigidBodyComponent>) { return m_RigidBodies.Get(e); }
         else if constexpr (std::is_same_v<T, AnimatorComponent>) { return m_Animators.Get(e); }
         else if constexpr (std::is_same_v<T, ScriptComponent>) { return m_Scripts.Get(e); }
+        else if constexpr (std::is_same_v<T, ControllerComponent>) { return m_Controllers.Get(e); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); }
     }
 
@@ -149,6 +156,7 @@ public:
         else if constexpr (std::is_same_v<T, RigidBodyComponent>) { return m_RigidBodies.Has(e); }
         else if constexpr (std::is_same_v<T, AnimatorComponent>) { return m_Animators.Has(e); }
         else if constexpr (std::is_same_v<T, ScriptComponent>) { return m_Scripts.Has(e); }
+        else if constexpr (std::is_same_v<T, ControllerComponent>) { return m_Controllers.Has(e); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); return false;}
     }
 
@@ -161,6 +169,7 @@ public:
         else if constexpr (std::is_same_v<T, RigidBodyComponent>) { m_RigidBodies.Remove(e); }
         else if constexpr (std::is_same_v<T, AnimatorComponent>) { m_Animators.Remove(e); }
         else if constexpr (std::is_same_v<T, ScriptComponent>) { m_Scripts.Remove(e); }
+        else if constexpr (std::is_same_v<T, ControllerComponent>) { m_Controllers.Remove(e); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); }
     }
 
@@ -194,6 +203,8 @@ private:
     ComponentPool<RigidBodyComponent> m_RigidBodies;
     ComponentPool<AnimatorComponent> m_Animators;
     ComponentPool<ScriptComponent> m_Scripts;
+    ComponentPool<ControllerComponent> m_Controllers;
+    uint64_t m_CreatedCount = 0;
 
     mutable bool m_ViewsDirty = true;
     mutable std::vector<EntityID> m_CachedTransformSprite;

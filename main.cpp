@@ -28,6 +28,7 @@ int main(int argc, char** argv)
     std::string connectTo;
     std::string probe;
     int probeSeconds = 5;
+    unsigned probeKeys = 0;
     int port = 7777;
     int reloadPort = 9090;
     for (int i = 1; i < argc; ++i) {
@@ -41,11 +42,12 @@ int main(int argc, char** argv)
         if (strcmp(argv[i], "--dev-events") == 0) DevEvents::Enabled() = true;
         const bool isConnect = strcmp(argv[i], "--connect") == 0;
         const bool isProbe = strcmp(argv[i], "--probe") == 0;
+        const bool isKeys = strcmp(argv[i], "--keys") == 0;
         const bool isSeconds = strcmp(argv[i], "--seconds") == 0;
         const bool isProjectDir = strcmp(argv[i], "--project-dir") == 0;
         const bool isPort = strcmp(argv[i], "--port") == 0;
         const bool isReloadPort = strcmp(argv[i], "--reload-port") == 0;
-        if (isProjectDir || isPort || isReloadPort || isConnect || isProbe || isSeconds) {
+        if (isProjectDir || isPort || isReloadPort || isConnect || isProbe || isSeconds || isKeys) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "Missing value for %s\n", argv[i]);
                 return 2;
@@ -57,6 +59,8 @@ int main(int argc, char** argv)
                 connectTo = value;
             } else if (isProbe) {
                 probe = value;
+            } else if (isKeys) {
+                probeKeys = static_cast<unsigned>(std::strtoul(value, nullptr, 0));
             } else if (isSeconds) {
                 probeSeconds = std::atoi(value);
             } else if (!ParsePort(value, isPort ? port : reloadPort)) {
@@ -67,7 +71,7 @@ int main(int argc, char** argv)
     }
 
     DataDrivenScene::SetUdpPort(reloadPort);
-    if (!probe.empty()) return RunProbe(probe, probeSeconds);
+    if (!probe.empty()) return RunProbe(probe, probeSeconds, probeKeys);
 
     if (isServer) {
         ServerEngine engine;

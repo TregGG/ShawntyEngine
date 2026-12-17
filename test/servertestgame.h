@@ -30,6 +30,8 @@ private:
 
     // Fixed timestep accumulator for networking ticks
     float m_NetworkTimeAccumulator = 0.0f;
+    std::string m_PendingScene;
+    void ApplyPendingScene();
 
     // Project content sent to clients
     ContentServer m_Content;

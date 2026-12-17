@@ -29,6 +29,11 @@ public:
     void DetachScript(EntityID entity);
     void DetachAll();
 
+    // Attaches scripts of entities that don't have theirs yet
+    void AttachNew();
+    // Detaches scripts of destroyed entities
+    void RemoveDead();
+
     // Frame callbacks — called by DataDrivenScene
     void StartPendingScripts();
     void UpdateAll(float deltaTime);
@@ -36,10 +41,14 @@ public:
     // Trigger callbacks — called by physics trigger dispatch
     void CallOnTriggerEnter(EntityID self, EntityID other);
     void CallOnTriggerExit(EntityID self, EntityID other);
+    void CallContact(const char* event, EntityID self, EntityID other);
+    void CallPlayerEvent(const char* event, EntityID player);
+    void RunTimers(float deltaTime);
 
     // Query
     bool HasScript(EntityID entity) const;
     bool IsInitialized() const { return m_Initialized; }
+    ScriptEngineImpl* GetImpl() { return m_Impl; }
 
 private:
     ScriptEngineImpl* m_Impl = nullptr;

@@ -43,7 +43,9 @@ struct NetMotion
 // What rarely changes.
 struct NetLook
 {
-    enum Flags : uint8_t { kSprite = 1, kAnimator = 2, kAnimLoop = 4, kAnimStopped = 8, kCollider = 16, kTrigger = 32, kBody = 64 };
+    enum Flags : uint8_t { kSprite = 1, kAnimator = 2, kAnimLoop = 4, kAnimStopped = 8, kCollider = 16, kTrigger = 32, kBody = 64, kController = 128 };
+    uint8_t controller = 0;
+    int32_t speed = 0, jump = 0; // of the controller, 1/64
     uint8_t flags = 0;
     uint8_t layer = 0;
     uint8_t animCommand = 0; // changes with every Play or Stop
@@ -54,6 +56,7 @@ struct NetLook
     {
         return flags == o.flags && layer == o.layer && animCommand == o.animCommand && width == o.width
             && height == o.height && frame == o.frame && animSpeed == o.animSpeed
+            && controller == o.controller && speed == o.speed && jump == o.jump
             && sprite == o.sprite && animator == o.animator && clip == o.clip;
     }
 };

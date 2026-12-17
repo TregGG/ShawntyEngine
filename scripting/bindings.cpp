@@ -13,10 +13,19 @@
 #include "../core/input.h"
 #include "../services/networkservice.h"
 #include "../services/networkcontrol.h"
+#include "../assets/assetmanager.h"
+#include "../core/playerinput.h"
+#include "../core/projectpaths.h"
+#include "../levels/datadrivenscene.h"
+#include "../serialization/sceneserializer.h"
+#include "../services/base/raycast.h"
+#include "scriptengine_py.h"
 
 #include <GLFW/glfw3.h>
 #include <string>
 #include <cmath>
+#include <filesystem>
+#include <stdexcept>
 
 namespace py = pybind11;
 
@@ -28,6 +37,113 @@ std::function<void(const std::string&)> g_ChangeSceneCallback;
 void SetNetworkBindings(NetworkService* ns, NetworkControl* nc) {
     s_NetService = ns;
     s_NetControl = nc;
+}
+
+static DataDrivenScene* s_Scene = nullptr;
+void SetScriptScene(DataDrivenScene* scene) { s_Scene = scene; }
+DataDrivenScene* GetScriptScene() { return s_Scene; }
+
+void EndScriptInputFrame()
+{
+    if (s_NetControl) s_NetControl->EndScriptFrame();
+}
+
+namespace
+{
+    constexpr size_t kMaxEntities = 5000;
+
+    DataDrivenScene& CurrentScene()
+    {
+        if (!s_Scene) throw std::runtime_error("no scene is running");
+        return *s_Scene;
+    }
+
+    // NaN or infinity would spread through physics and the network
+    float Finite(float v)
+    {
+        if (!std::isfinite(v)) throw py::value_error("the value must be a finite number");
+        return v;
+    }
+    glm::vec2 Finite(const glm::vec2& v) { return {Finite(v.x), Finite(v.y)}; }
+
+    EntityHandle Handle(EntityID id) { return EntityHandle{&CurrentScene().registry, id}; }
+
+    void CheckRoomForEntity()
+    {
+        if (CurrentScene().registry.CountAlive() >= kMaxEntities)
+            throw std::runtime_error("too many entities (" + std::to_string(kMaxEntities) + ")");
+    }
+
+    std::string CategoryName(EntityCategory c)
+    {
+        switch (c) {
+            case EntityCategory::Player: return "Player";
+            case EntityCategory::Environment: return "Environment";
+            case EntityCategory::Enemy: return "Enemy";
+            case EntityCategory::Projectile: return "Projectile";
+            case EntityCategory::UI: return "UI";
+            default: return "Unknown";
+        }
+    }
+
+    EntityCategory CategoryFrom(const std::string& name)
+    {
+        for (const EntityCategory c : {EntityCategory::Environment, EntityCategory::Enemy, EntityCategory::Projectile})
+            if (CategoryName(c) == name) return c;
+        throw py::value_error("category must be Environment, Enemy or Projectile");
+    }
+
+    Layer LayerFrom(const std::string& name)
+    {
+        if (name == "Player") return Layer::Player;
+        if (name == "Foreground") return Layer::Foreground;
+        if (name == "Background") return Layer::Background;
+        throw py::value_error("layer must be Player, Foreground or Background");
+    }
+
+    std::string LayerName(Layer layer)
+    {
+        return layer == Layer::Player ? "Player" : layer == Layer::Background ? "Background" : layer == Layer::UI ? "UI" : "Foreground";
+    }
+
+    void SetSprite(EntityID entity, const std::string& objectId)
+    {
+        DataDrivenScene& scene = CurrentScene();
+        auto& sprite = scene.registry.GetComponent<SpriteComponent2D>(entity);
+        try {
+            sprite.spriteSheet = scene.GetAssets()->GetSpriteSheet(objectId);
+        } catch (const std::out_of_range&) {
+            throw py::value_error("there is no object called '" + objectId + "'");
+        }
+        sprite.objectId = objectId;
+    }
+
+    // A file inside the project, named without folders
+    std::string ProjectFile(const std::string& folder, std::string name, const std::string& extension)
+    {
+        if (name.size() < extension.size() || name.compare(name.size() - extension.size(), extension.size(), extension) != 0) name += extension;
+        if (name.find_first_of("/\\") != std::string::npos || name.find("..") != std::string::npos)
+            throw py::value_error("'" + name + "' must be a plain name");
+        const std::string path = ProjectPaths::Resolve(ProjectPaths::kDefaultRoot + "/" + folder + "/" + name);
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(path, ec)) throw py::value_error("there is no " + folder + "/" + name);
+        return path;
+    }
+
+    const PlayerInput* InputOf(const InputProxy& p)
+    {
+        return s_NetControl && p.player ? s_NetControl->FindPlayerInput(p.player) : nullptr;
+    }
+
+    py::object HitOrNone(const RaycastHit& hit)
+    {
+        return hit.hit ? py::cast(hit) : py::object(py::none());
+    }
+
+    EntityID IdOrZero(const py::object& entity)
+    {
+        return entity.is_none() ? 0 : entity.cast<EntityHandle>().entityId;
+    }
 }
 
 // ============================================================
@@ -82,7 +198,7 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             },
             [](TransformProxy& t, const glm::vec2& pos) {
                 if (!t.registry->HasComponent<TransformComponent>(t.entityId)) return;
-                t.registry->GetComponent<TransformComponent>(t.entityId).position = pos;
+                t.registry->GetComponent<TransformComponent>(t.entityId).position = Finite(pos);
             })
         .def_property("local_position",
             [](const TransformProxy& t) -> glm::vec2 {
@@ -91,7 +207,7 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             },
             [](TransformProxy& t, const glm::vec2& pos) {
                 if (!t.registry->HasComponent<TransformComponent>(t.entityId)) return;
-                t.registry->GetComponent<TransformComponent>(t.entityId).localPosition = pos;
+                t.registry->GetComponent<TransformComponent>(t.entityId).localPosition = Finite(pos);
             })
         .def_property("size",
             [](const TransformProxy& t) -> glm::vec2 {
@@ -100,7 +216,7 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             },
             [](TransformProxy& t, const glm::vec2& s) {
                 if (!t.registry->HasComponent<TransformComponent>(t.entityId)) return;
-                t.registry->GetComponent<TransformComponent>(t.entityId).size = s;
+                t.registry->GetComponent<TransformComponent>(t.entityId).size = Finite(s);
             })
         .def_property("rotation",
             [](const TransformProxy& t) -> float {
@@ -109,7 +225,7 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             },
             [](TransformProxy& t, float r) {
                 if (!t.registry->HasComponent<TransformComponent>(t.entityId)) return;
-                t.registry->GetComponent<TransformComponent>(t.entityId).rotation = r;
+                t.registry->GetComponent<TransformComponent>(t.entityId).rotation = Finite(r);
             })
         .def("get_world_position", [](const TransformProxy& t) -> glm::vec2 {
             if (!t.registry->HasComponent<TransformComponent>(t.entityId)) return glm::vec2(0.0f);
@@ -133,15 +249,15 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             },
             [](RigidBodyProxy& r, const glm::vec2& v) {
                 if (!r.registry->HasComponent<RigidBodyComponent>(r.entityId)) return;
-                r.registry->GetComponent<RigidBodyComponent>(r.entityId).SetVelocity(v);
+                r.registry->GetComponent<RigidBodyComponent>(r.entityId).SetVelocity(Finite(v));
             })
         .def("add_force", [](RigidBodyProxy& r, const glm::vec2& force) {
             if (!r.registry->HasComponent<RigidBodyComponent>(r.entityId)) return;
-            r.registry->GetComponent<RigidBodyComponent>(r.entityId).AddForce(force);
+            r.registry->GetComponent<RigidBodyComponent>(r.entityId).AddForce(Finite(force));
         })
         .def("apply_impulse", [](RigidBodyProxy& r, const glm::vec2& impulse) {
             if (!r.registry->HasComponent<RigidBodyComponent>(r.entityId)) return;
-            r.registry->GetComponent<RigidBodyComponent>(r.entityId).ApplyLinearImpulse(impulse);
+            r.registry->GetComponent<RigidBodyComponent>(r.entityId).ApplyLinearImpulse(Finite(impulse));
         })
         .def_property("drag",
             [](const RigidBodyProxy& r) -> float {
@@ -150,7 +266,7 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             },
             [](RigidBodyProxy& r, float d) {
                 if (!r.registry->HasComponent<RigidBodyComponent>(r.entityId)) return;
-                r.registry->GetComponent<RigidBodyComponent>(r.entityId).SetDrag(d);
+                r.registry->GetComponent<RigidBodyComponent>(r.entityId).SetDrag(Finite(d));
             })
         .def_property("gravity_scale",
             [](const RigidBodyProxy& r) -> float {
@@ -159,7 +275,7 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             },
             [](RigidBodyProxy& r, float s) {
                 if (!r.registry->HasComponent<RigidBodyComponent>(r.entityId)) return;
-                r.registry->GetComponent<RigidBodyComponent>(r.entityId).SetGravityScale(s);
+                r.registry->GetComponent<RigidBodyComponent>(r.entityId).SetGravityScale(Finite(s));
             })
         .def_property("use_gravity",
             [](const RigidBodyProxy& r) -> bool {
@@ -177,7 +293,7 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             },
             [](RigidBodyProxy& r, float e) {
                 if (!r.registry->HasComponent<RigidBodyComponent>(r.entityId)) return;
-                r.registry->GetComponent<RigidBodyComponent>(r.entityId).SetElasticity(e);
+                r.registry->GetComponent<RigidBodyComponent>(r.entityId).SetElasticity(Finite(e));
             })
         .def_property("mass",
             [](const RigidBodyProxy& r) -> float {
@@ -186,7 +302,7 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             },
             [](RigidBodyProxy& r, float mass) {
                 if (!r.registry->HasComponent<RigidBodyComponent>(r.entityId)) return;
-                r.registry->GetComponent<RigidBodyComponent>(r.entityId).SetMass(mass);
+                r.registry->GetComponent<RigidBodyComponent>(r.entityId).SetMass(Finite(mass));
             });
 
     // ========================================
@@ -234,7 +350,7 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         })
         .def("set_speed", [](AnimatorProxy& a, float speed) {
             if (!a.registry->HasComponent<AnimatorComponent>(a.entityId)) return;
-            a.registry->GetComponent<AnimatorComponent>(a.entityId).SetSpeed(speed);
+            a.registry->GetComponent<AnimatorComponent>(a.entityId).SetSpeed(Finite(speed));
         });
 
     // ========================================
@@ -242,24 +358,29 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
     // ========================================
     py::class_<InputProxy>(m, "Input")
         .def("is_key_down", [](const InputProxy& ip, int key) -> bool {
-            if (!ip.input) return false;
-            return ip.input->IsKeyDown(key);
+            if (const PlayerInput* p = InputOf(ip)) return p->down & PlayerKeys::Bit(key, false);
+            return ip.input && ip.input->IsKeyDown(key);
         })
         .def("is_key_pressed", [](const InputProxy& ip, int key) -> bool {
-            if (!ip.input) return false;
-            return ip.input->IsKeyPressed(key);
+            if (const PlayerInput* p = InputOf(ip)) return p->pressed & PlayerKeys::Bit(key, false);
+            return ip.input && ip.input->IsKeyPressed(key);
         })
         .def("is_key_released", [](const InputProxy& ip, int key) -> bool {
-            if (!ip.input) return false;
-            return ip.input->IsKeyReleased(key);
+            if (const PlayerInput* p = InputOf(ip)) return p->released & PlayerKeys::Bit(key, false);
+            return ip.input && ip.input->IsKeyReleased(key);
         })
         .def("is_mouse_down", [](const InputProxy& ip, int button) -> bool {
-            if (!ip.input) return false;
-            return ip.input->IsMouseButtonDown(button);
+            if (const PlayerInput* p = InputOf(ip)) return p->down & PlayerKeys::Bit(button, true);
+            return ip.input && ip.input->IsMouseButtonDown(button);
         })
         .def("is_mouse_pressed", [](const InputProxy& ip, int button) -> bool {
-            if (!ip.input) return false;
-            return ip.input->IsMouseButtonPressed(button);
+            if (const PlayerInput* p = InputOf(ip)) return p->pressed & PlayerKeys::Bit(button, true);
+            return ip.input && ip.input->IsMouseButtonPressed(button);
+        })
+        // Where the player's mouse points in the world
+        .def("get_aim", [](const InputProxy& ip) -> glm::vec2 {
+            if (const PlayerInput* p = InputOf(ip)) return p->aim;
+            return glm::vec2(0.0f);
         })
         .def("get_mouse_position", [](const InputProxy& ip) -> glm::vec2 {
             if (!ip.input) return glm::vec2(0.0f);
@@ -267,6 +388,56 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             ip.input->GetMousePosition(x, y);
             return glm::vec2(static_cast<float>(x), static_cast<float>(y));
         });
+
+    // ========================================
+    // Sprite
+    // ========================================
+    py::class_<SpriteProxy>(m, "Sprite")
+        .def_property("object_id",
+            [](const SpriteProxy& p) { return p.registry->GetComponent<SpriteComponent2D>(p.entityId).objectId; },
+            [](SpriteProxy& p, const std::string& id) { if (p.registry->HasComponent<SpriteComponent2D>(p.entityId)) SetSprite(p.entityId, id); })
+        .def_property("frame",
+            [](const SpriteProxy& p) { return p.registry->HasComponent<SpriteComponent2D>(p.entityId) ? p.registry->GetComponent<SpriteComponent2D>(p.entityId).frameIndex : 0; },
+            [](SpriteProxy& p, int frame) { if (p.registry->HasComponent<SpriteComponent2D>(p.entityId)) p.registry->GetComponent<SpriteComponent2D>(p.entityId).frameIndex = frame; })
+        .def_property("layer",
+            [](const SpriteProxy& p) { return p.registry->HasComponent<SpriteComponent2D>(p.entityId) ? LayerName(p.registry->GetComponent<SpriteComponent2D>(p.entityId).layer) : std::string(); },
+            [](SpriteProxy& p, const std::string& layer) { if (p.registry->HasComponent<SpriteComponent2D>(p.entityId)) p.registry->GetComponent<SpriteComponent2D>(p.entityId).layer = LayerFrom(layer); });
+
+    // ========================================
+    // Controller — how a player moves
+    // ========================================
+    py::class_<ControllerProxy>(m, "Controller")
+        .def_property("type",
+            [](const ControllerProxy& p) -> std::string {
+                switch (p.registry->GetComponent<ControllerComponent>(p.entityId).type) {
+                    case ControllerComponent::Type::TopDown: return "topdown";
+                    case ControllerComponent::Type::None: return "none";
+                    default: return "platformer";
+                }
+            },
+            [](ControllerProxy& p, const std::string& type) {
+                if (!p.registry->HasComponent<ControllerComponent>(p.entityId)) return;
+                auto& c = p.registry->GetComponent<ControllerComponent>(p.entityId);
+                if (type == "platformer") c.type = ControllerComponent::Type::Platformer;
+                else if (type == "topdown") c.type = ControllerComponent::Type::TopDown;
+                else if (type == "none") c.type = ControllerComponent::Type::None;
+                else throw py::value_error("type must be platformer, topdown or none");
+            })
+        .def_property("speed",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).speed; },
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).speed = Finite(v); })
+        .def_property("jump",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).jump; },
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).jump = Finite(v); });
+
+    // ========================================
+    // RaycastHit
+    // ========================================
+    py::class_<RaycastHit>(m, "RaycastHit")
+        .def_property_readonly("entity", [](const RaycastHit& h) { return Handle(h.entity); })
+        .def_readonly("point", &RaycastHit::point)
+        .def_readonly("normal", &RaycastHit::normal)
+        .def_readonly("distance", &RaycastHit::distance);
 
     // ========================================
     // Entity — handle to an engine entity
@@ -312,9 +483,41 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
                 return py::none();
             return py::cast(AnimatorProxy{e.registry, e.entityId});
         })
+        .def("get_sprite", [](const EntityHandle& e) -> py::object {
+            if (!e.registry || !e.registry->HasComponent<SpriteComponent2D>(e.entityId)) return py::none();
+            return py::cast(SpriteProxy{e.registry, e.entityId});
+        })
+        .def("get_controller", [](const EntityHandle& e) -> py::object {
+            if (!e.registry || !e.registry->HasComponent<ControllerComponent>(e.entityId)) return py::none();
+            return py::cast(ControllerProxy{e.registry, e.entityId});
+        })
+        // The Python object attached to this entity
+        .def("get_script", [](const EntityHandle& e) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId)) return py::none();
+            return GetScriptInstance(CurrentScene().GetScriptEngine(), e.entityId);
+        })
+        // A player's input
+        .def("get_input", [](const EntityHandle& e) { return InputProxy{nullptr, e.entityId}; })
+        .def_property("position",
+            [](const EntityHandle& e) -> glm::vec2 {
+                if (!e.registry || !e.registry->HasComponent<TransformComponent>(e.entityId)) return glm::vec2(0.0f);
+                return e.registry->GetComponent<TransformComponent>(e.entityId).GetWorldPosition();
+            },
+            [](EntityHandle& e, const glm::vec2& p) {
+                if (!e.registry || !e.registry->HasComponent<TransformComponent>(e.entityId)) return;
+                e.registry->GetComponent<TransformComponent>(e.entityId).position = Finite(p);
+            })
+        .def("__eq__", [](const EntityHandle& e, const py::object& other) {
+            if (!py::isinstance<EntityHandle>(other)) return false;
+            const EntityHandle o = other.cast<EntityHandle>();
+            return o.registry == e.registry && o.entityId == e.entityId;
+        })
+        .def("__hash__", [](const EntityHandle& e) { return std::hash<EntityID>()(e.entityId); })
         .def("destroy", [](EntityHandle& e) {
             if (e.registry && e.registry->IsAlive(e.entityId)) {
-                e.registry->Destroy(e.entityId);
+                if (e.registry->GetCategory(e.entityId) == EntityCategory::Player)
+                    throw std::runtime_error("players can't be destroyed; move them instead");
+                e.registry->DestroyRecursive(e.entityId);
             }
         })
         .def("__repr__", [](const EntityHandle& e) -> std::string {
@@ -378,8 +581,155 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
     });
 
     m.def("change_scene", [](const std::string& scenePath) {
+        std::error_code ec;
+        const std::string path = ProjectPaths::Resolve(scenePath);
+        if (path.find("..") != std::string::npos || !std::filesystem::is_regular_file(path, ec))
+            throw py::value_error("there is no scene '" + scenePath + "'");
         if (g_ChangeSceneCallback) {
             g_ChangeSceneCallback(scenePath);
         }
     });
+
+    // ========================================
+    // Creating and finding entities
+    // ========================================
+    m.def("spawn", [](const std::string& prefab, const glm::vec2& position) {
+        CheckRoomForEntity();
+        DataDrivenScene& scene = CurrentScene();
+        const std::string path = ProjectFile("prefabs", prefab, ".prefab");
+        Finite(position);
+        const EntityID id = SceneSerializer::InstantiatePrefab(path, &scene, scene.GetAssets(), position);
+        if (id == 0) throw py::value_error("prefab '" + prefab + "' could not be loaded");
+        return Handle(id);
+    }, py::arg("prefab"), py::arg("position") = glm::vec2(0.0f));
+
+    m.def("create_entity", [](const std::string& name, const glm::vec2& position, const glm::vec2& size, const std::string& sprite,
+                              const std::string& category, const std::string& layer, const std::string& collider,
+                              const std::string& body, bool gravity, const std::string& script, const std::string& scriptClass,
+                              const py::dict& properties) {
+        CheckRoomForEntity();
+        DataDrivenScene& scene = CurrentScene();
+        // Check everything first, so a mistake doesn't leave half an entity behind
+        const EntityCategory cat = CategoryFrom(category);
+        const Layer spriteLayer = LayerFrom(layer);
+        if (!collider.empty() && collider != "solid" && collider != "trigger") throw py::value_error("collider must be solid or trigger");
+        if (!body.empty() && body != "static" && body != "kinematic" && body != "dynamic") throw py::value_error("body must be static, kinematic or dynamic");
+        if (!script.empty() && scriptClass.empty()) throw py::value_error("script needs script_class");
+        ScriptComponent sc;
+        if (!script.empty()) {
+            sc.scriptPath = ProjectFile("scripts", script, ".py");
+            sc.className = scriptClass;
+            const py::object dumps = py::module_::import("json").attr("dumps");
+            for (const auto& [key, value] : properties) sc.properties[py::str(key)] = dumps(value).cast<std::string>();
+        }
+        if (!sprite.empty()) {
+            try { scene.GetAssets()->GetSpriteSheet(sprite); }
+            catch (const std::out_of_range&) { throw py::value_error("there is no object called '" + sprite + "'"); }
+        }
+        TransformComponent t;
+        t.position = Finite(position);
+        t.size = Finite(size);
+
+        auto& registry = scene.registry;
+        const EntityID id = scene.CreateEntity(cat, name.substr(0, 60));
+        registry.AddComponent<TransformComponent>(id, t);
+        SpriteComponent2D spriteComponent;
+        spriteComponent.layer = spriteLayer;
+        registry.AddComponent<SpriteComponent2D>(id, spriteComponent);
+        if (!sprite.empty()) SetSprite(id, sprite);
+        if (!collider.empty()) {
+            ColliderComponent c(glm::vec2(0.0f), glm::vec2(1.0f), collider == "trigger");
+            c.SetAutoBounds(true);
+            registry.AddComponent<ColliderComponent>(id, c);
+        }
+        if (!body.empty()) {
+            RigidBodyComponent rb;
+            rb.SetType(body == "dynamic" ? BodyType::Dynamic : body == "kinematic" ? BodyType::Kinematic : BodyType::Static);
+            rb.SetUseGravity(gravity);
+            registry.AddComponent<RigidBodyComponent>(id, rb);
+        }
+        if (!script.empty()) registry.AddComponent<ScriptComponent>(id, sc);
+        return Handle(id);
+    }, py::arg("name"), py::arg("position") = glm::vec2(0.0f), py::arg("size") = glm::vec2(1.0f), py::arg("sprite") = "",
+       py::arg("category") = "Environment", py::arg("layer") = "Foreground", py::arg("collider") = "", py::arg("body") = "",
+       py::arg("gravity") = false, py::arg("script") = "", py::arg("script_class") = "", py::arg("properties") = py::dict());
+
+    m.def("find_all", [](const py::object& name, const py::object& category) {
+        const std::string wantName = name.is_none() ? "" : name.cast<std::string>();
+        const std::string wantCategory = category.is_none() ? "" : category.cast<std::string>();
+        py::list result;
+        auto& registry = CurrentScene().registry;
+        registry.ForEachAlive([&](EntityID e) {
+            if (!registry.HasComponent<TransformComponent>(e)) return;
+            if (!wantName.empty() && registry.GetName(e) != wantName) return;
+            if (!wantCategory.empty() && CategoryName(registry.GetCategory(e)) != wantCategory) return;
+            result.append(Handle(e));
+        });
+        return result;
+    }, py::arg("name") = py::none(), py::arg("category") = py::none());
+
+    m.def("find", [](const std::string& name) -> py::object {
+        EntityID found = 0;
+        auto& registry = CurrentScene().registry;
+        registry.ForEachAlive([&](EntityID e) {
+            if (found == 0 && registry.GetName(e) == name && registry.HasComponent<TransformComponent>(e)) found = e;
+        });
+        return found ? py::cast(Handle(found)) : py::object(py::none());
+    }, py::arg("name"));
+
+    m.def("get_players", []() {
+        py::list result;
+        if (!s_NetControl) return result;
+        auto& registry = CurrentScene().registry;
+        for (const EntityID id : s_NetControl->GetActivePlayerEntities())
+            if (registry.IsAlive(id)) result.append(Handle(id));
+        return result;
+    });
+
+    // ========================================
+    // Physics queries
+    // ========================================
+    m.def("raycast", [](const glm::vec2& origin, const glm::vec2& direction, float length, const py::object& ignore, bool triggers) {
+        if (glm::length(Finite(direction)) < 1e-6f) throw py::value_error("the direction must not be zero");
+        RaycastHit hit;
+        CurrentScene().GetPhysics().Raycast(Finite(origin), direction, Finite(length), hit, 0xFFFFFFFF, IdOrZero(ignore), triggers);
+        return HitOrNone(hit);
+    }, py::arg("origin"), py::arg("direction"), py::arg("length"), py::arg("ignore") = py::none(), py::arg("hit_triggers") = false);
+
+    m.def("box_cast", [](const glm::vec2& start, const glm::vec2& end, const glm::vec2& size, const py::object& ignore, bool triggers) {
+        RaycastHit hit;
+        CurrentScene().GetPhysics().BoxCast(Finite(start), Finite(end), Finite(size), hit, 0xFFFFFFFF, IdOrZero(ignore), triggers);
+        return HitOrNone(hit);
+    }, py::arg("start"), py::arg("end"), py::arg("size"), py::arg("ignore") = py::none(), py::arg("hit_triggers") = false);
+
+    m.def("circle_cast", [](const glm::vec2& start, const glm::vec2& end, float radius, const py::object& ignore, bool triggers) {
+        RaycastHit hit;
+        CurrentScene().GetPhysics().CircleCast(Finite(start), Finite(end), Finite(radius), hit, 0xFFFFFFFF, IdOrZero(ignore), triggers);
+        return HitOrNone(hit);
+    }, py::arg("start"), py::arg("end"), py::arg("radius"), py::arg("ignore") = py::none(), py::arg("hit_triggers") = false);
+
+    m.def("overlap_box", [](const glm::vec2& center, const glm::vec2& size) {
+        Finite(center);
+        Finite(size);
+        py::list result;
+        auto& registry = CurrentScene().registry;
+        for (const EntityID e : registry.ViewPhysicsObjects()) {
+            const auto b = registry.GetComponent<ColliderComponent>(e).GetBounds(registry.GetComponent<TransformComponent>(e));
+            if (b.maxX > center.x - size.x / 2 && b.minX < center.x + size.x / 2 && b.maxY > center.y - size.y / 2 && b.minY < center.y + size.y / 2)
+                result.append(Handle(e));
+        }
+        return result;
+    }, py::arg("center"), py::arg("size"));
+
+    // ========================================
+    // Time
+    // ========================================
+    m.def("time", []() { return CurrentScene().GetTime(); });
+    m.def("after", [](double seconds, py::function callback) {
+        return AddScriptTimer(CurrentScene().GetScriptEngine(), seconds, false, std::move(callback));
+    }, py::arg("seconds"), py::arg("callback"));
+    m.def("every", [](double seconds, py::function callback) {
+        return AddScriptTimer(CurrentScene().GetScriptEngine(), seconds, true, std::move(callback));
+    }, py::arg("seconds"), py::arg("callback"));
+    m.def("cancel", [](uint64_t timer) { CancelScriptTimer(CurrentScene().GetScriptEngine(), timer); }, py::arg("timer"));
 }

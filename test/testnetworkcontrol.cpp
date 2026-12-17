@@ -5,6 +5,7 @@
 #include <algorithm>
 #include "testplayer.h"
 #include <chrono>
+#include <iterator>
 #include "../objects/components/rigidbodycomponent.h"
 #include "../objects/components/components.h"
 #include <GLFW/glfw3.h>
@@ -44,12 +45,15 @@ void TestNetworkControl::OnDestroyPlayer(EntityID entity) {
         m_ManagedObjects.erase(it, m_ManagedObjects.end());
     }
     
+    m_LastMasks.erase(entity);
+    m_Frozen.erase(entity);
+    m_CoyoteTicks.erase(entity);
     if (m_Scene) {
         m_Scene->registry.DestroyRecursive(entity);
     }
 }
 
-uint16_t TestNetworkControl::OnGenerateInputMask(Input* input) {
+uint32_t TestNetworkControl::OnGenerateInputMask(Input* input) {
     if (std::getenv("ENGINE_BOT")) {
         static auto startTime = std::chrono::steady_clock::now();
         auto now = std::chrono::steady_clock::now();
@@ -61,7 +65,7 @@ uint16_t TestNetworkControl::OnGenerateInputMask(Input* input) {
             EntityID myID = GetLocalPlayerID();
             if (myID != 0 && m_Scene->registry.HasComponent<TransformComponent>(myID)) {
                 auto const& trans = m_Scene->registry.GetComponent<TransformComponent>(myID);
-                uint16_t mask = 0;
+                uint32_t mask = 0;
                 if (trans.position.x < 5.0f) {
                     mask |= 8; // D (Move right)
                 } else if (trans.position.x > 5.2f) {
@@ -73,54 +77,61 @@ uint16_t TestNetworkControl::OnGenerateInputMask(Input* input) {
         return 8; // Default move right
     }
 
-    uint16_t mask = 0;
-    if (input->IsKeyDown(GLFW_KEY_SPACE)) mask |= 1;
-    if (input->IsKeyDown(GLFW_KEY_W))     mask |= 2;
-    if (input->IsKeyDown(GLFW_KEY_A))     mask |= 4;
-    if (input->IsKeyDown(GLFW_KEY_D))     mask |= 8;
-    
-    static bool fWasDown = false;
-    bool fIsDown = input->IsKeyDown(GLFW_KEY_F);
-    if (fIsDown && !fWasDown) {
-        m_IsFrozen = !m_IsFrozen;
+    uint32_t mask = 0;
+    for (size_t i = 0; i < std::size(PlayerKeys::kKeys); ++i) {
+        const PlayerKeys::Key key = PlayerKeys::kKeys[i];
+        if (key.mouse ? input->IsMouseButtonDown(key.code) : input->IsKeyDown(key.code)) mask |= 1u << i;
     }
-    fWasDown = fIsDown;
-    
-    if (m_IsFrozen) {
-        mask |= 16;
-    }
-    
     return mask;
 }
 
 #include "../levels/datadrivenscene.h"
 #include "../services/base/raycast.h"
 
-void TestNetworkControl::OnApplyInput(EntityID entity, uint16_t inputMask) {
+void TestNetworkControl::OnApplyInput(EntityID entity, uint32_t inputMask) {
     if (!m_Scene || !m_Scene->registry.HasComponent<RigidBodyComponent>(entity)) return;
-    
+
+    // Players without a controller keep the original platformer controls
+    ControllerComponent controller;
+    controller.freeze = true;
+    if (m_Scene->registry.HasComponent<ControllerComponent>(entity))
+        controller = m_Scene->registry.GetComponent<ControllerComponent>(entity);
+    const uint32_t pressed = inputMask & ~m_LastMasks[entity];
+    m_LastMasks[entity] = inputMask;
+    if (controller.type == ControllerComponent::Type::None) return;
+
     auto& rb = m_Scene->registry.GetComponent<RigidBodyComponent>(entity);
-    
-    // Freeze Ability: turn into a static platform when F is held
-    if (inputMask & 16) {
+
+    if (controller.freeze && (pressed & PlayerKeys::kF)) m_Frozen[entity] = !m_Frozen[entity];
+    if (controller.freeze && m_Frozen[entity]) {
+        // Freeze ability: turn into a static platform
         rb.SetType(BodyType::Static);
         rb.SetVelocity(glm::vec2(0.0f));
         return;
-    } else {
-        // Only set to dynamic if we are on the server or if this is our local player
-        if (entity == m_MyLocalPlayerID || m_MyLocalPlayerID == 0) { // m_MyLocalPlayerID == 0 means we are the server
-            rb.SetType(BodyType::Dynamic);
-        }
     }
-    
+    // Only set to dynamic if we are on the server or if this is our local player
+    if (entity == m_MyLocalPlayerID || m_MyLocalPlayerID == 0) { // m_MyLocalPlayerID == 0 means we are the server
+        rb.SetType(BodyType::Dynamic);
+    }
+
+    if (controller.type == ControllerComponent::Type::TopDown) {
+        glm::vec2 direction(0.0f);
+        if (inputMask & PlayerKeys::kA) direction.x -= 1.0f;
+        if (inputMask & PlayerKeys::kD) direction.x += 1.0f;
+        if (inputMask & PlayerKeys::kS) direction.y -= 1.0f;
+        if (inputMask & PlayerKeys::kW) direction.y += 1.0f;
+        if (glm::length(direction) > 0.0f) direction = glm::normalize(direction);
+        rb.SetVelocity(direction * controller.speed);
+        return;
+    }
+
     glm::vec2 vel = rb.GetVelocity();
     
     glm::vec2 moveVel(0.0f);
     if (inputMask & 4) moveVel.x -= 1.0f; // A
     if (inputMask & 8) moveVel.x += 1.0f; // D
     
-    float moveSpeed = 5.0f;
-    moveVel *= moveSpeed;
+    moveVel *= controller.speed;
     vel.x = moveVel.x;
     
     bool isGrounded = false;
@@ -156,7 +167,7 @@ void TestNetworkControl::OnApplyInput(EntityID entity, uint16_t inputMask) {
     
     if (inputMask & 1) { // Space
         if (!ceilingHit && m_CoyoteTicks[entity] > 0) {
-            vel.y = 18.0f; // Jump
+            vel.y = controller.jump;
             m_CoyoteTicks[entity] = 0; // Consume the jump
         }
     }
@@ -167,4 +178,7 @@ void TestNetworkControl::OnApplyInput(EntityID entity, uint16_t inputMask) {
 void TestNetworkControl::OnSceneChanged() {
     NetworkControl::OnSceneChanged();
     m_ManagedObjects.clear();
+    m_LastMasks.clear();
+    m_Frozen.clear();
+    m_CoyoteTicks.clear();
 }

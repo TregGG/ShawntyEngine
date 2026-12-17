@@ -1,3 +1,4 @@
+#include <utility>
 #include "testgame.h"
 
 #include "../core/engine.h"
@@ -316,21 +317,7 @@ bool TestGame::OnInit()
     m_FontEngine.LoadFont("assets/comic.ttf", 24);
 
     // Register global change scene callback for Python scripts
-    g_ChangeSceneCallback = [this](const std::string& scenePath) {
-        DataDrivenScene* targetScene = GetOrCreateScene(scenePath);
-        if (targetScene) {
-            if (m_SceneManager.GetActiveScene() == targetScene) {
-                targetScene->Reload();
-            } else {
-                this->SetScene(targetScene);
-                if (m_NetControl) {
-                    m_NetControl->OnSceneChanged();
-                    m_NetControl->BindScene(targetScene, nullptr);
-                    m_NetControl->SpawnLocalPlayer();
-                }
-            }
-        }
-    };
+    g_ChangeSceneCallback = [this](const std::string& scenePath) { m_PendingScene = scenePath; };
 
     // ---- Create Initial Scene from JSON ----
     DataDrivenScene* initialScene = GetOrCreateScene(ProjectPaths::IsDefault()
@@ -447,6 +434,24 @@ void TestGame::OnInput(const Input& input)
 void TestGame::OnUpdate(float deltaTime)
 {
     // Scene update (physics, animators, etc.)
+    if (!m_PendingScene.empty()) {
+        const std::string scenePath = std::exchange(m_PendingScene, {});
+
+        DataDrivenScene* targetScene = GetOrCreateScene(scenePath);
+        if (targetScene) {
+            if (m_SceneManager.GetActiveScene() == targetScene) {
+                targetScene->Reload();
+            } else {
+                this->SetScene(targetScene);
+                if (m_NetControl) {
+                    m_NetControl->OnSceneChanged();
+                    m_NetControl->BindScene(targetScene, nullptr);
+                    m_NetControl->SpawnLocalPlayer();
+                }
+            }
+        }
+    }
+
     if (m_ReturnToMenu) {
         m_ReturnToMenu = false;
         m_Remote = false;

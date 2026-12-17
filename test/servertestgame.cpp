@@ -18,6 +18,7 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <utility>
 #include <nlohmann/json.hpp>
 
 // Forward declaration for asset compilation function if we want to share it
@@ -134,20 +135,7 @@ bool ServerTestGame::OnInit()
     }
 
     // Register global change scene callback for Python scripts
-    g_ChangeSceneCallback = [this](const std::string& scenePath) {
-        ENGINE_LOG("g_ChangeSceneCallback on server: %s", scenePath.c_str());
-        DataDrivenScene* targetScene = GetOrCreateScene(scenePath);
-        if (targetScene) {
-            if (m_NetControl) {
-                m_NetControl->ForgetPlayerPositions();
-                m_NetControl->OnSceneChanged();
-            }
-            m_SceneManager.SetActiveScene(targetScene);
-            if (m_NetControl) {
-                m_NetControl->BindScene(targetScene, nullptr);
-            }
-        }
-    };
+    g_ChangeSceneCallback = [this](const std::string& scenePath) { m_PendingScene = scenePath; };
 
     ReadServerSettings();
     m_LoadedFingerprint = Fingerprint();
@@ -174,8 +162,29 @@ bool ServerTestGame::OnInit()
     return true;
 }
 
+// Scripts ask for a scene change while the current scene is running them, so it waits until they are done
+void ServerTestGame::ApplyPendingScene()
+{
+    if (m_PendingScene.empty()) return;
+    const std::string scenePath = std::exchange(m_PendingScene, {});
+    ENGINE_LOG("Changing scene on server: %s", scenePath.c_str());
+    DataDrivenScene* targetScene = GetOrCreateScene(scenePath);
+    if (m_NetControl) {
+        m_NetControl->ForgetPlayerPositions();
+        m_NetControl->OnSceneChanged();
+    }
+    if (m_SceneManager.GetActiveScene() == targetScene) {
+        targetScene->OnExit(); // the same scene again: start over
+        targetScene->OnEnter();
+    } else {
+        m_SceneManager.SetActiveScene(targetScene);
+    }
+    if (m_NetControl) m_NetControl->BindScene(targetScene, nullptr);
+}
+
 void ServerTestGame::OnUpdate(float deltaTime)
 {
+    ApplyPendingScene();
     if (m_NetControl) {
         float netTickRate = 1.0f / 60.0f; // 60 ticks per second for lower input latency
         m_NetworkTimeAccumulator += deltaTime;
@@ -256,6 +265,8 @@ bool ServerTestGame::RunTransitionTest() {
     ENGINE_LOG("Simulating OnTriggerEnter for mock player on trigger");
     activeDD->GetScriptEngine().CallOnTriggerEnter(triggerId, playerId);
     
+    ApplyPendingScene();
+
     // 5. Verify the scene transition occurred!
     DataDrivenScene* newActiveScene = dynamic_cast<DataDrivenScene*>(m_SceneManager.GetActiveScene());
     if (!newActiveScene) {

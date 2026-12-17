@@ -65,6 +65,10 @@ public:
 
     const std::vector<CollisionEvent>& GetCollisions() const;
 
+    // Contacts that began or ended in the last step
+    const std::vector<CollisionEvent>& GetBegunContacts() const { return m_Begun; }
+    const std::vector<CollisionEvent>& GetEndedContacts() const { return m_Ended; }
+
     bool IsPlayerPlayerPushingPrevented() const { return m_PreventPlayerPlayerPushing; }
     void SetPreventPlayerPlayerPushing(bool prevent) { m_PreventPlayerPlayerPushing = prevent; }
 
@@ -83,6 +87,8 @@ private:
     // Collision results
     std::vector<CollisionEvent> m_PreviousCollisions;
     std::vector<CollisionEvent> m_Collisions;
+    std::vector<CollisionEvent> m_Begun;
+    std::vector<CollisionEvent> m_Ended;
     
     std::unique_ptr<QuadtreeNode> m_Quadtree;
     bool m_PreventPlayerPlayerPushing = true;

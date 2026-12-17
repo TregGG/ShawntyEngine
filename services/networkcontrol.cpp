@@ -11,6 +11,7 @@
 #include "../objects/components/rigidbodycomponent.h"
 #include <algorithm>
 #include <cstdio>
+#include <cmath>
 #include <cstring>
 #include <iterator>
 
@@ -70,7 +71,7 @@ void NetworkControl::Tick(float tickInterval) {
         
         // 1. Process client inputs (SimulateServerTick logic)
         for (auto const& [peer, entID] : m_PeerToEntity) {
-            uint16_t lastInput = m_LastExecutedInputs[peer];
+            uint32_t lastInput = m_LastExecutedInputs[peer];
             auto peerInputsIt = m_BufferedPeerInputs.find(peer);
             
             if (peerInputsIt != m_BufferedPeerInputs.end()) {
@@ -84,6 +85,9 @@ void NetworkControl::Tick(float tickInterval) {
                 }
             }
             
+            PlayerInput& input = m_PlayerInputs[entID];
+            input.Apply(lastInput);
+            input.aim = m_Aims[peer];
             OnApplyInput(entID, lastInput);
             
             // Garbage collect old inputs
@@ -121,18 +125,18 @@ void NetworkControl::Tick(float tickInterval) {
     } else if (m_NetService->GetMode() == NetworkMode::Client) {
         if (m_ContentClient && !m_ContentClient->IsReady()) return; // still downloading
 
-        const uint16_t inputMask = m_Input ? OnGenerateInputMask(m_Input) : 0;
+        const uint32_t inputMask = m_Input ? OnGenerateInputMask(m_Input) : 0;
         for (int i = m_Clock.TicksToRun(); i > 0; --i) RunClientTick(inputMask);
     }
 }
 
-void NetworkControl::RunClientTick(uint16_t inputMask) {
+void NetworkControl::RunClientTick(uint32_t inputMask) {
     m_Clock.Advance();
     const uint32_t tick = m_Clock.GetTick();
 
     for (int i = ClientInputPacket::kInputs - 1; i > 0; --i) m_RecentInputs[i] = m_RecentInputs[i - 1];
     m_RecentInputs[0] = inputMask;
-    SendClientInput(inputMask, 0.0f, 0.0f);
+    SendClientInput(AimPosition());
     m_ClientInputHistory[tick] = inputMask;
 
     // Clean history
@@ -157,6 +161,26 @@ void NetworkControl::RunClientTick(uint16_t inputMask) {
     }
 }
 
+const PlayerInput* NetworkControl::FindPlayerInput(EntityID player) const {
+    const auto it = m_PlayerInputs.find(player);
+    return it == m_PlayerInputs.end() ? nullptr : &it->second;
+}
+
+void NetworkControl::EndScriptFrame() {
+    for (auto& [player, input] : m_PlayerInputs) input.pressed = input.released = 0;
+}
+
+// The mouse position in the world, from the camera
+glm::vec2 NetworkControl::AimPosition() const {
+    if (!m_Input || !m_Scene || m_Scene->GetViewportWidth() <= 0 || m_Scene->GetViewportHeight() <= 0) return glm::vec2(0.0f);
+    double x, y;
+    m_Input->GetMousePosition(x, y);
+    const Camera& camera = m_Scene->GetCamera();
+    const glm::vec2 view = camera.GetViewSize();
+    return camera.GetCameraPosition() + glm::vec2((static_cast<float>(x) / m_Scene->GetViewportWidth() - 0.5f) * view.x,
+                                                  (0.5f - static_cast<float>(y) / m_Scene->GetViewportHeight()) * view.y);
+}
+
 void NetworkControl::SyncClock(uint32_t serverTick) {
     if (m_Clock.OnServerTick(serverTick, m_NetService->GetServerPeer())) {
         m_ClientStateHistory.clear();
@@ -172,15 +196,14 @@ void NetworkControl::SendToPlayers(const void* data, size_t size, enet_uint32 fl
     m_NetService->Multicast(m_Receivers, 0, data, size, flags);
 }
 
-void NetworkControl::SendClientInput(uint16_t inputMask, float mouseX, float mouseY) {
+void NetworkControl::SendClientInput(const glm::vec2& aim) {
     if (!m_NetService) return;
     ClientInputPacket packet;
     packet.header.type = PacketType::ClientInput;
-    (void)inputMask; // already the newest entry in m_RecentInputs
     packet.header.tick = m_Clock.GetTick();
     std::memcpy(packet.inputMasks, m_RecentInputs, sizeof(packet.inputMasks));
-    (void)mouseX;
-    (void)mouseY;
+    packet.aimX = aim.x;
+    packet.aimY = aim.y;
     packet.epoch = m_Replication.GetEpoch();
     packet.ackSeq = m_Replication.GetAckSeq();
     packet.ackBits = m_Replication.GetAckBits();
@@ -245,9 +268,14 @@ void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
                 
                 m_NetService->SendPacket(peer, 0, &welcomePacket, sizeof(welcomePacket), ENET_PACKET_FLAG_RELIABLE);
                 m_ReplicationServer.AddPeer(*m_NetService, peer, pID, m_ServerTick);
+                if (auto* scene = dynamic_cast<DataDrivenScene*>(m_Scene)) scene->NotifyPlayer(pID, true);
             }
             
             ClientInputPacket* inputPacket = reinterpret_cast<ClientInputPacket*>(data);
+            float aimX, aimY;
+            std::memcpy(&aimX, &inputPacket->aimX, sizeof(aimX));
+            std::memcpy(&aimY, &inputPacket->aimY, sizeof(aimY));
+            if (std::isfinite(aimX) && std::isfinite(aimY)) m_Aims[peer] = {aimX, aimY};
             m_ReplicationServer.OnAck(peer, inputPacket->epoch, inputPacket->ackSeq, inputPacket->ackBits);
             uint32_t targetTick = inputPacket->header.tick;
             auto& buffered = m_BufferedPeerInputs[peer];
@@ -255,7 +283,7 @@ void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
                 const uint32_t tick = targetTick - static_cast<uint32_t>(i);
                 // Too late to use, or further ahead than any real connection needs
                 if (tick <= m_ServerTick || tick > m_ServerTick + 240) continue;
-                uint16_t mask;
+                uint32_t mask;
                 std::memcpy(&mask, &inputPacket->inputMasks[i], sizeof(mask));
                 buffered.emplace(tick, mask); // the first copy to arrive counts
             }
@@ -347,6 +375,7 @@ void NetworkControl::BeginClientScene() {
     self.entity = m_MyLocalPlayerID;
     self.player = self.body = true;
     m_Remote[m_MyServerPlayerID] = self;
+    ApplyOwnController();
 }
 
 void NetworkControl::OnNetSpawn(const NetSpawn& spawn, uint32_t tick) {
@@ -382,6 +411,28 @@ void NetworkControl::OnNetSpawn(const NetSpawn& spawn, uint32_t tick) {
     OnNetMotion(spawn.netId, spawn.state.motion, tick);
 }
 
+bool NetworkControl::OwnIsPredicted() const {
+    return !m_Scene->registry.HasComponent<ControllerComponent>(m_MyLocalPlayerID)
+        || m_Scene->registry.GetComponent<ControllerComponent>(m_MyLocalPlayerID).type != ControllerComponent::Type::None;
+}
+
+// Predicted players are simulated here; a player moved by scripts follows the server like anything else
+void NetworkControl::ApplyOwnController() {
+    auto& registry = m_Scene->registry;
+    if (!registry.HasComponent<RigidBodyComponent>(m_MyLocalPlayerID)) return;
+    auto& rb = registry.GetComponent<RigidBodyComponent>(m_MyLocalPlayerID);
+    RemoteEntity& self = m_Remote[m_MyServerPlayerID];
+    if (!OwnIsPredicted() && rb.GetType() == BodyType::Dynamic) {
+        self.gravity = rb.GetUseGravity();
+        rb.SetType(BodyType::Kinematic);
+        rb.SetUseGravity(false);
+    } else if (OwnIsPredicted() && rb.GetType() == BodyType::Kinematic) {
+        rb.SetType(BodyType::Dynamic);
+        rb.SetUseGravity(self.gravity);
+        m_VelocityCorrections.erase(m_MyLocalPlayerID);
+    }
+}
+
 void NetworkControl::OnNetDestroy(uint32_t netId) {
     const auto it = m_Remote.find(netId);
     if (it == m_Remote.end() || it->second.entity == m_MyLocalPlayerID) return;
@@ -395,6 +446,14 @@ void NetworkControl::OnNetLook(uint32_t netId, const NetLook& look) {
     RemoteEntity& remote = m_Remote[netId];
     auto& registry = m_Scene->registry;
     const EntityID e = remote.entity;
+    if (look.flags & NetLook::kController) {
+        ControllerComponent c = registry.HasComponent<ControllerComponent>(e) ? registry.GetComponent<ControllerComponent>(e) : ControllerComponent();
+        c.type = static_cast<ControllerComponent::Type>(look.controller);
+        c.speed = look.speed / 64.0f;
+        c.jump = look.jump / 64.0f;
+        registry.AddComponent<ControllerComponent>(e, c);
+        if (e == m_MyLocalPlayerID) ApplyOwnController();
+    }
     if (registry.HasComponent<TransformComponent>(e))
         registry.GetComponent<TransformComponent>(e).size = {look.width / 256.0f, look.height / 256.0f};
     if (registry.HasComponent<ColliderComponent>(e))
@@ -437,7 +496,8 @@ void NetworkControl::OnNetLook(uint32_t netId, const NetLook& look) {
 void NetworkControl::OnNetMotion(uint32_t netId, const NetMotion& motion, uint32_t tick) {
     RemoteEntity& remote = m_Remote[netId];
     auto& registry = m_Scene->registry;
-    if (remote.entity == m_MyLocalPlayerID || !registry.HasComponent<TransformComponent>(remote.entity)) return;
+    const bool own = remote.entity == m_MyLocalPlayerID;
+    if ((own && OwnIsPredicted()) || !registry.HasComponent<TransformComponent>(remote.entity)) return;
     auto& trans = registry.GetComponent<TransformComponent>(remote.entity);
     glm::vec2& position = trans.parentTransform ? trans.localPosition : trans.position;
     const glm::vec2 velocity = motion.Velocity();
@@ -469,7 +529,7 @@ void NetworkControl::OnNetMotion(uint32_t netId, const NetMotion& motion, uint32
 }
 
 void NetworkControl::OnNetOwnPosition(const glm::vec2& serverPos, uint32_t serverUpdateTick) {
-    if (m_MyLocalPlayerID == 0 || !m_Scene->registry.HasComponent<TransformComponent>(m_MyLocalPlayerID)) return;
+    if (m_MyLocalPlayerID == 0 || !m_Scene->registry.HasComponent<TransformComponent>(m_MyLocalPlayerID) || !OwnIsPredicted()) return;
     auto& trans = m_Scene->registry.GetComponent<TransformComponent>(m_MyLocalPlayerID);
     const auto stop = [&] {
         if (m_Scene->registry.HasComponent<RigidBodyComponent>(m_MyLocalPlayerID))
@@ -516,11 +576,14 @@ void NetworkControl::RememberPlayerPositions() {
 
 void NetworkControl::OnClientDisconnected(ENetPeer* peer) {
     m_ReplicationServer.RemovePeer(peer);
+    m_Aims.erase(peer);
     m_RememberedPositions.erase(peer);
     m_BufferedPeerInputs.erase(peer);
     m_LastExecutedInputs.erase(peer);
     if (m_PeerToEntity.find(peer) != m_PeerToEntity.end()) {
         EntityID entID = m_PeerToEntity[peer];
+        m_PlayerInputs.erase(entID);
+        if (auto* scene = dynamic_cast<DataDrivenScene*>(m_Scene)) scene->NotifyPlayer(entID, false);
         OnDestroyPlayer(entID);
         m_PeerToEntity.erase(peer);
     }
@@ -545,6 +608,7 @@ void NetworkControl::OnSceneChanged() {
     m_ClientInputHistory.clear();
     m_VelocityCorrections.clear();
     m_InGame = false;
+    m_PlayerInputs.clear();
     m_ReplicationStale = true;
     ENGINE_LOG("NetworkControl: Cleared connection entities and ticks for scene transition.");
 }

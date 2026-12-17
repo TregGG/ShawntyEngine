@@ -147,6 +147,7 @@ namespace
         o.Value(l.layer);
         o.Signed(l.width);
         o.Signed(l.height);
+        if (l.flags & NetLook::kController) { o.Value(l.controller); o.Signed(l.speed); o.Signed(l.jump); }
         if (l.flags & NetLook::kSprite) { o.String(l.sprite); o.Signed(l.frame); }
         if (l.flags & NetLook::kAnimator) {
             o.Value(l.animCommand);
@@ -161,9 +162,15 @@ namespace
         NetLook l;
         l.flags = in.Value<uint8_t>();
         l.layer = in.Value<uint8_t>();
-        if (l.flags > 127 || l.layer >= static_cast<uint8_t>(Layer::Count)) in.Fail();
+        if (l.layer >= static_cast<uint8_t>(Layer::Count)) in.Fail();
         l.width = in.Signed();
         l.height = in.Signed();
+        if (l.flags & NetLook::kController) {
+            l.controller = in.Value<uint8_t>();
+            l.speed = in.Signed();
+            l.jump = in.Signed();
+            if (l.controller > 2) in.Fail();
+        }
         if (l.flags & NetLook::kSprite) { l.sprite = in.String(); l.frame = in.Signed(); }
         if (l.flags & NetLook::kAnimator) {
             l.animCommand = in.Value<uint8_t>();
@@ -254,6 +261,13 @@ NetState CaptureNetState(const EntityRegistryService& registry, EntityID e, bool
         s.look.flags |= NetLook::kCollider;
         if (registry.GetComponent<ColliderComponent>(e).IsTrigger()) s.look.flags |= NetLook::kTrigger;
     }
+    if (registry.HasComponent<ControllerComponent>(e)) {
+        const auto& c = registry.GetComponent<ControllerComponent>(e);
+        s.look.flags |= NetLook::kController;
+        s.look.controller = static_cast<uint8_t>(c.type);
+        s.look.speed = ToFixed(c.speed, 64.0f);
+        s.look.jump = ToFixed(c.jump, 64.0f);
+    }
     if (registry.HasComponent<SpriteComponent2D>(e)) {
         const auto& sprite = registry.GetComponent<SpriteComponent2D>(e);
         s.look.flags |= NetLook::kSprite;
@@ -322,6 +336,7 @@ uint32_t ReplicationServer::RegisterPlayer(NetworkService& net, EntityID entity,
     const auto it = m_SlotOf.find(entity);
     if (it != m_SlotOf.end()) return m_Entries[it->second].netId;
     Entry& e = m_Entries[AddEntry(entity, m_NextNetId++, false, true)];
+    e.lookVersion = 1; // the owner gets no spawn, so its look is sent like a change
     e.published = CaptureNetState(*m_Registry, entity, false);
     e.publishedTick = e.lastTick = tick;
     e.lastPosition = e.published.motion.Position();
@@ -409,6 +424,7 @@ void ReplicationServer::AddPeer(NetworkService& net, ENetPeer* peer, EntityID ow
         // The spawn carries the current state, and it always arrives
         pe.ackedMotion = pe.sentMotion = e.motionVersion;
         pe.ackedLook = pe.sentLook = e.lookVersion;
+        if (e.entity == own) pe.ackedLook = pe.sentLook = 0;
         if (e.entity == own || !m_Registry->IsAlive(e.entity)) continue;
         Write(packet, DescribeSpawn(e, tick));
         if (packet.Size() > kMaxPacket - 400) { SendReliable(net, peer, packet); begin(PacketType::NetSpawn); }
@@ -605,7 +621,8 @@ void ReplicationServer::SendSnapshots(NetworkService& net, ENetPeer* peer, Peer&
         PeerEntity& pe = p.entities[slot];
         if (pe.netId != e.netId) continue; // not spawned for this peer
         // The player predicts their own movement; see own position above
-        const bool isOwn = e.entity == p.own;
+        const bool isOwn = e.entity == p.own
+            && !((e.published.look.flags & NetLook::kController) && e.published.look.controller == static_cast<uint8_t>(ControllerComponent::Type::None));
         const bool motion = !isOwn && pe.ackedMotion != e.motionVersion;
         const bool look = pe.ackedLook != e.lookVersion;
         if (!motion && !look) continue;

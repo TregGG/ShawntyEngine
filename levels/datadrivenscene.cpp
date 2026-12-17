@@ -4,6 +4,7 @@
 #include "../core/input.h"
 #include "../core/projectpaths.h"
 #include "../core/devevents.h"
+#include "../scripting/bindings.h"
 #include "../objects/components/collidercomponent.h"
 #include "../objects/components/scriptcomponent.h"
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <cstring>
+#include <utility>
 
 #define ENGINE_CLASS "DataDrivenScene"
 #include "../core/enginedebug.h"
@@ -64,34 +66,9 @@ void DataDrivenScene::OnEnter()
     m_ScriptEngine.BindRegistry(&registry);
     m_ScriptEngine.SetInput(m_Input);
 
-    // Find all entities with ScriptComponent and attach their scripts
-    for (int c = 0; c < static_cast<int>(EntityCategory::Count); ++c) {
-        for (uint32_t idx : registry.GetEntities(static_cast<EntityCategory>(c))) {
-            EntityID eid = MakeEntityID(idx, 0);
-            if (registry.HasComponent<ScriptComponent>(eid)) {
-                auto& sc = registry.GetComponent<ScriptComponent>(eid);
-                m_ScriptEngine.AttachScript(eid, sc);
-            }
-        }
-    }
-
-    // --- Wire trigger callbacks to forward to ScriptEngine ---
-    for (EntityID e : registry.ViewPhysicsObjects()) {
-        if (registry.HasComponent<ColliderComponent>(e)) {
-            auto& col = registry.GetComponent<ColliderComponent>(e);
-            if (col.IsTrigger()) {
-                col.SetOnTriggerEnter([this](EntityID self, EntityID other) {
-                    // Notify both entities' scripts about the trigger event
-                    m_ScriptEngine.CallOnTriggerEnter(self, other);
-                    m_ScriptEngine.CallOnTriggerEnter(other, self);
-                });
-                col.SetOnTriggerExit([this](EntityID self, EntityID other) {
-                    m_ScriptEngine.CallOnTriggerExit(self, other);
-                    m_ScriptEngine.CallOnTriggerExit(other, self);
-                });
-            }
-        }
-    }
+    SetScriptScene(this);
+    m_ScriptEngine.AttachNew();
+    m_SeenCreated = registry.GetCreatedCount();
 
     // Call OnStart on all attached scripts
     m_ScriptEngine.StartPendingScripts();
@@ -103,7 +80,10 @@ void DataDrivenScene::OnEnter()
 void DataDrivenScene::OnExit()
 {
     ShutdownUdpListener();
+    m_PlayerEvents.clear();
+    m_Time = 0.0;
     m_ScriptEngine.Shutdown();
+    if (GetScriptScene() == this) SetScriptScene(nullptr);
     m_EditorIdMap.clear();
     m_SceneEntities.clear();
     m_SceneBaseline.clear();
@@ -135,11 +115,13 @@ void DataDrivenScene::Update(float deltatime)
     m_TimeAccumulator += deltatime;
     while (m_TimeAccumulator >= tickInterval) {
         m_Physics.Update(tickInterval);
+        DispatchContacts();
         m_TimeAccumulator -= tickInterval;
     }
 
     // --- Run Python scripts after physics ---
-    m_ScriptEngine.UpdateAll(deltatime);
+    m_Time += deltatime;
+    RunScripts(deltatime);
 
     // Camera movement
     float moveSpeed = 5.0f;
@@ -155,6 +137,46 @@ void DataDrivenScene::Update(float deltatime)
     }
 
     registry.Update(deltatime);
+    m_ScriptEngine.RemoveDead();
+}
+
+// Scripts see contacts after each physics step, so they can't disturb it
+void DataDrivenScene::DispatchContacts()
+{
+    if (!m_ScriptsEnabled) return;
+    const auto isTrigger = [this](EntityID e) {
+        return registry.HasComponent<ColliderComponent>(e) && registry.GetComponent<ColliderComponent>(e).IsTrigger();
+    };
+    const auto report = [&](const std::vector<CollisionEvent>& contacts, const char* trigger, const char* collision) {
+        for (const CollisionEvent& c : std::vector<CollisionEvent>(contacts)) {
+            const char* event = isTrigger(c.a) || isTrigger(c.b) ? trigger : collision;
+            m_ScriptEngine.CallContact(event, c.a, c.b);
+            m_ScriptEngine.CallContact(event, c.b, c.a);
+        }
+    };
+    report(m_Physics.GetBegunContacts(), "OnTriggerEnter", "OnCollisionEnter");
+    report(m_Physics.GetEndedContacts(), "OnTriggerExit", "OnCollisionExit");
+}
+
+void DataDrivenScene::RunScripts(float deltatime)
+{
+    if (!m_ScriptsEnabled) return;
+    SetScriptScene(this);
+    if (registry.GetCreatedCount() != m_SeenCreated) {
+        m_SeenCreated = registry.GetCreatedCount();
+        m_ScriptEngine.AttachNew();
+        m_ScriptEngine.StartPendingScripts();
+    }
+    for (const auto& [player, joined] : std::exchange(m_PlayerEvents, {}))
+        m_ScriptEngine.CallPlayerEvent(joined ? "OnPlayerJoined" : "OnPlayerLeft", player);
+    m_ScriptEngine.UpdateAll(deltatime);
+    m_ScriptEngine.RunTimers(deltatime);
+    EndScriptInputFrame();
+}
+
+void DataDrivenScene::NotifyPlayer(EntityID player, bool joined)
+{
+    if (m_ScriptsEnabled) m_PlayerEvents.push_back({player, joined});
 }
 
 void DataDrivenScene::Reload()

@@ -35,8 +35,19 @@ struct AnimatorProxy {
     EntityID entityId = 0;
 };
 
+struct SpriteProxy {
+    EntityRegistryService* registry = nullptr;
+    EntityID entityId = 0;
+};
+
+struct ControllerProxy {
+    EntityRegistryService* registry = nullptr;
+    EntityID entityId = 0;
+};
+
 struct InputProxy {
-    const Input* input = nullptr;
+    const Input* input = nullptr; // local input, when there is no server
+    EntityID player = 0;          // otherwise the input this player sent
 };
 
 #include <functional>
@@ -46,4 +57,12 @@ class NetworkService;
 class NetworkControl;
 
 void SetNetworkBindings(NetworkService* ns, NetworkControl* nc);
+
+// The scene that spawn, find, raycast and so on work on
+class DataDrivenScene;
+void SetScriptScene(DataDrivenScene* scene);
+DataDrivenScene* GetScriptScene();
+// Forgets which keys were just pressed, once scripts have seen them
+void EndScriptInputFrame();
+
 extern std::function<void(const std::string&)> g_ChangeSceneCallback;

@@ -1,5 +1,7 @@
 #include "scriptengine.h"
 #include "bindings.h"
+#include "scriptengine_py.h"
+#include "scriptwatchdog.h"
 
 #include <pybind11/pybind11.h>
 #include <pybind11/embed.h>
@@ -10,6 +12,8 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <set>
+#include <vector>
 
 #include "../core/projectpaths.h"
 #include "../core/devevents.h"
@@ -31,6 +35,12 @@ struct __attribute__((visibility("hidden"))) ScriptInstance {
 
 struct __attribute__((visibility("hidden"))) ScriptEngineImpl {
     std::unordered_map<EntityID, ScriptInstance> scripts;
+    std::set<EntityID> tried; // including scripts that failed to load
+
+    struct Timer { uint64_t id; double remaining; double interval; EntityID owner; py::function callback; };
+    std::vector<Timer> timers;
+    uint64_t nextTimer = 1;
+    EntityID current = 0; // whose script is running
 };
 
 // Global interpreter guard: Python is initialized once per process
@@ -62,6 +72,7 @@ void ScriptEngine::Init()
             py::initialize_interpreter(false); // leave Ctrl+C to the engine
             py::module_::import("shawnty"); // registers the types passed to scripts that never import it
             s_PythonInitialized = true;
+            ScriptWatchdog::Start();
             ENGINE_LOG("Python interpreter initialized (Python %s)", Py_GetVersion());
         } catch (const std::exception& e) {
             ENGINE_ERROR("Failed to initialize Python: %s", e.what());
@@ -95,6 +106,7 @@ bool ScriptEngine::CheckScript(const std::string& path, const std::string& class
             error = "file not found";
             return false;
         }
+        ScriptWatchdog watchdog;
         py::module_ util = py::module_::import("importlib.util");
         py::object spec = util.attr("spec_from_file_location")("_shawnty_check", absPath);
         if (spec.is_none()) {
@@ -133,6 +145,7 @@ void ScriptEngine::AttachScript(EntityID entity, const ScriptComponent& scriptCo
     }
 
     try {
+        ScriptWatchdog watchdog;
         // Use importlib.util to load module from file path
         py::module_ importlib_util = py::module_::import("importlib.util");
 
@@ -229,40 +242,80 @@ void ScriptEngine::AttachScript(EntityID entity, const ScriptComponent& scriptCo
     }
 }
 
+// Calls a method if the script has it. Errors are reported and don't reach the engine.
+template <typename... Args>
+static void Invoke(ScriptEngineImpl& impl, const ScriptInstance& script, const char* method, Args&&... args)
+{
+    // Copies: the call may change the script list
+    const py::object instance = script.pyInstance;
+    const std::string path = script.scriptPath, cls = script.className;
+    const EntityID previous = impl.current;
+    impl.current = script.entityId;
+    try {
+        ScriptWatchdog watchdog;
+        if (py::hasattr(instance, method)) instance.attr(method)(std::forward<Args>(args)...);
+    } catch (const std::exception& e) {
+        ENGINE_ERROR("[%s.%s] %s error: %s", path.c_str(), cls.c_str(), method, e.what());
+        DevEvents::ScriptError(path + " " + cls + "." + method, e.what());
+    }
+    impl.current = previous;
+}
+
+// Scripts can create entities while running, so loops work on a copy of the list
+static std::vector<EntityID> ScriptedEntities(const ScriptEngineImpl& impl)
+{
+    std::vector<EntityID> ids;
+    ids.reserve(impl.scripts.size());
+    for (const auto& [id, script] : impl.scripts) ids.push_back(id);
+    std::sort(ids.begin(), ids.end()); // the same order every time
+    return ids;
+}
+
+void ScriptEngine::AttachNew()
+{
+    if (!m_Initialized || !m_Registry) return;
+    std::vector<EntityID> found;
+    m_Registry->ForEachAlive([&](EntityID e) {
+        if (m_Registry->HasComponent<ScriptComponent>(e) && m_Impl->tried.insert(e).second) found.push_back(e);
+    });
+    for (const EntityID e : found) {
+        const ScriptComponent component = m_Registry->GetComponent<ScriptComponent>(e);
+        AttachScript(e, component);
+    }
+}
+
 // ============================================================
-// DetachScript / DetachAll
+// Detaching
 // ============================================================
 void ScriptEngine::DetachScript(EntityID entity)
 {
     auto it = m_Impl->scripts.find(entity);
-    if (it != m_Impl->scripts.end()) {
-        // Call OnDestroy if defined
-        try {
-            if (py::hasattr(it->second.pyInstance, "OnDestroy") && m_Registry) {
-                EntityHandle handle{m_Registry, entity};
-                it->second.pyInstance.attr("OnDestroy")(handle);
-            }
-        } catch (const std::exception& e) {
-            ENGINE_ERROR("Python error in OnDestroy for entity %u: %s", entity, e.what());
-        }
-        m_Impl->scripts.erase(it);
-    }
+    if (it == m_Impl->scripts.end()) return;
+    const ScriptInstance script = it->second;
+    m_Impl->scripts.erase(it);
+    if (script.started && m_Registry) Invoke(*m_Impl, script, "OnDestroy", EntityHandle{m_Registry, entity});
 }
 
 void ScriptEngine::DetachAll()
 {
-    // Call OnDestroy on all scripts
-    for (auto& [entityId, si] : m_Impl->scripts) {
-        try {
-            if (si.started && py::hasattr(si.pyInstance, "OnDestroy") && m_Registry) {
-                EntityHandle handle{m_Registry, entityId};
-                si.pyInstance.attr("OnDestroy")(handle);
-            }
-        } catch (const std::exception& e) {
-            ENGINE_ERROR("Python error in OnDestroy for entity %u: %s", entityId, e.what());
-        }
-    }
+    m_Impl->timers.clear();
+    for (const EntityID id : ScriptedEntities(*m_Impl)) DetachScript(id);
     m_Impl->scripts.clear();
+    m_Impl->timers.clear(); // again: OnDestroy may have added some
+    m_Impl->tried.clear();
+}
+
+void ScriptEngine::RemoveDead()
+{
+    if (!m_Initialized || !m_Registry) return;
+    for (auto it = m_Impl->tried.begin(); it != m_Impl->tried.end();) {
+        if (m_Registry->IsAlive(*it)) { ++it; continue; }
+        const EntityID dead = *it;
+        it = m_Impl->tried.erase(it);
+        DetachScript(dead);
+        auto& timers = m_Impl->timers;
+        timers.erase(std::remove_if(timers.begin(), timers.end(), [dead](const auto& t) { return t.owner == dead; }), timers.end());
+    }
 }
 
 // ============================================================
@@ -271,24 +324,12 @@ void ScriptEngine::DetachAll()
 void ScriptEngine::StartPendingScripts()
 {
     if (!m_Initialized || !m_Registry) return;
-
-    for (auto& [entityId, si] : m_Impl->scripts) {
-        if (si.started) continue;
-        if (!m_Registry->IsAlive(entityId)) continue;
-
-        si.started = true;
-
-        if (py::hasattr(si.pyInstance, "OnStart")) {
-            try {
-                EntityHandle handle{m_Registry, entityId};
-                InputProxy inputProxy{m_Input};
-                si.pyInstance.attr("OnStart")(handle, inputProxy);
-            } catch (const std::exception& e) {
-                ENGINE_ERROR("[%s.%s] OnStart error: %s",
-                             si.scriptPath.c_str(), si.className.c_str(), e.what());
-                DevEvents::ScriptError(si.scriptPath + " " + si.className + ".OnStart", e.what());
-            }
-        }
+    for (const EntityID id : ScriptedEntities(*m_Impl)) {
+        const auto it = m_Impl->scripts.find(id);
+        if (it == m_Impl->scripts.end() || it->second.started || !m_Registry->IsAlive(id)) continue;
+        it->second.started = true;
+        const ScriptInstance script = it->second;
+        Invoke(*m_Impl, script, "OnStart", EntityHandle{m_Registry, id}, InputProxy{m_Input, id});
     }
 }
 
@@ -298,71 +339,92 @@ void ScriptEngine::StartPendingScripts()
 void ScriptEngine::UpdateAll(float deltaTime)
 {
     if (!m_Initialized || !m_Registry) return;
-
-    InputProxy inputProxy{m_Input};
-
-    for (auto& [entityId, si] : m_Impl->scripts) {
-        if (!si.started) continue;
-        if (!m_Registry->IsAlive(entityId)) continue;
-
-        if (py::hasattr(si.pyInstance, "OnUpdate")) {
-            try {
-                EntityHandle handle{m_Registry, entityId};
-                si.pyInstance.attr("OnUpdate")(handle, deltaTime, inputProxy);
-            } catch (const std::exception& e) {
-                ENGINE_ERROR("[%s.%s] OnUpdate error: %s",
-                             si.scriptPath.c_str(), si.className.c_str(), e.what());
-                DevEvents::ScriptError(si.scriptPath + " " + si.className + ".OnUpdate", e.what());
-            }
-        }
+    for (const EntityID id : ScriptedEntities(*m_Impl)) {
+        const auto it = m_Impl->scripts.find(id);
+        if (it == m_Impl->scripts.end() || !it->second.started || !m_Registry->IsAlive(id)) continue;
+        const ScriptInstance script = it->second;
+        Invoke(*m_Impl, script, "OnUpdate", EntityHandle{m_Registry, id}, deltaTime, InputProxy{m_Input, id});
     }
 }
 
 // ============================================================
-// Trigger callbacks — called from physics dispatch
+// Events
 // ============================================================
-void ScriptEngine::CallOnTriggerEnter(EntityID self, EntityID other)
+void ScriptEngine::CallOnTriggerEnter(EntityID self, EntityID other) { CallContact("OnTriggerEnter", self, other); }
+void ScriptEngine::CallOnTriggerExit(EntityID self, EntityID other) { CallContact("OnTriggerExit", self, other); }
+
+void ScriptEngine::CallContact(const char* event, EntityID self, EntityID other)
 {
     if (!m_Initialized || !m_Registry) return;
+    const auto it = m_Impl->scripts.find(self);
+    if (it == m_Impl->scripts.end() || !it->second.started) return;
+    const ScriptInstance script = it->second;
+    Invoke(*m_Impl, script, event, EntityHandle{m_Registry, self}, EntityHandle{m_Registry, other}, InputProxy{m_Input, self});
+}
 
-    auto it = m_Impl->scripts.find(self);
-    if (it == m_Impl->scripts.end()) return;
-    if (!it->second.started) return;
-
-    if (py::hasattr(it->second.pyInstance, "OnTriggerEnter")) {
-        try {
-            EntityHandle selfHandle{m_Registry, self};
-            EntityHandle otherHandle{m_Registry, other};
-            InputProxy inputProxy{m_Input};
-            it->second.pyInstance.attr("OnTriggerEnter")(selfHandle, otherHandle, inputProxy);
-        } catch (const std::exception& e) {
-            ENGINE_ERROR("[%s.%s] OnTriggerEnter error: %s",
-                         it->second.scriptPath.c_str(), it->second.className.c_str(), e.what());
-            DevEvents::ScriptError(it->second.scriptPath + " " + it->second.className + ".OnTriggerEnter", e.what());
-        }
+void ScriptEngine::CallPlayerEvent(const char* event, EntityID player)
+{
+    if (!m_Initialized || !m_Registry) return;
+    for (const EntityID id : ScriptedEntities(*m_Impl)) {
+        const auto it = m_Impl->scripts.find(id);
+        if (it == m_Impl->scripts.end() || !it->second.started || !m_Registry->IsAlive(id)) continue;
+        const ScriptInstance script = it->second;
+        Invoke(*m_Impl, script, event, EntityHandle{m_Registry, id}, EntityHandle{m_Registry, player});
     }
 }
 
-void ScriptEngine::CallOnTriggerExit(EntityID self, EntityID other)
+void ScriptEngine::RunTimers(float deltaTime)
 {
-    if (!m_Initialized || !m_Registry) return;
-
-    auto it = m_Impl->scripts.find(self);
-    if (it == m_Impl->scripts.end()) return;
-    if (!it->second.started) return;
-
-    if (py::hasattr(it->second.pyInstance, "OnTriggerExit")) {
-        try {
-            EntityHandle selfHandle{m_Registry, self};
-            EntityHandle otherHandle{m_Registry, other};
-            InputProxy inputProxy{m_Input};
-            it->second.pyInstance.attr("OnTriggerExit")(selfHandle, otherHandle, inputProxy);
-        } catch (const std::exception& e) {
-            ENGINE_ERROR("[%s.%s] OnTriggerExit error: %s",
-                         it->second.scriptPath.c_str(), it->second.className.c_str(), e.what());
-            DevEvents::ScriptError(it->second.scriptPath + " " + it->second.className + ".OnTriggerExit", e.what());
-        }
+    if (!m_Initialized || m_Impl->timers.empty()) return;
+    std::vector<uint64_t> due;
+    for (auto& t : m_Impl->timers) {
+        t.remaining -= deltaTime;
+        if (t.remaining <= 0.0) due.push_back(t.id);
     }
+    for (const uint64_t id : due) {
+        auto& timers = m_Impl->timers;
+        auto it = std::find_if(timers.begin(), timers.end(), [id](const auto& t) { return t.id == id; });
+        if (it == timers.end()) continue; // cancelled by another timer
+        const py::function callback = it->callback;
+        const EntityID owner = it->owner;
+        if (it->interval > 0.0) it->remaining = std::max(it->remaining + it->interval, 0.0);
+        else timers.erase(it);
+
+        const EntityID previous = m_Impl->current;
+        m_Impl->current = owner;
+        try {
+            ScriptWatchdog watchdog;
+            callback();
+        } catch (const std::exception& e) {
+            ENGINE_ERROR("Timer error: %s", e.what());
+            DevEvents::ScriptError("timer", e.what());
+            CancelScriptTimer(*this, id);
+        }
+        m_Impl->current = previous;
+    }
+}
+
+py::object GetScriptInstance(ScriptEngine& engine, EntityID entity)
+{
+    const auto& scripts = engine.GetImpl()->scripts;
+    const auto it = scripts.find(entity);
+    return it == scripts.end() ? py::object(py::none()) : it->second.pyInstance;
+}
+
+uint64_t AddScriptTimer(ScriptEngine& engine, double delay, bool repeat, py::function callback)
+{
+    ScriptEngineImpl& impl = *engine.GetImpl();
+    if (!(delay >= 0.0) || delay > 1.0e6) throw py::value_error("the delay must be between 0 and 1000000 seconds");
+    if (impl.timers.size() >= 10000) throw std::runtime_error("too many timers (10000)");
+    delay = std::max(delay, 0.001);
+    impl.timers.push_back({impl.nextTimer, delay, repeat ? delay : 0.0, impl.current, std::move(callback)});
+    return impl.nextTimer++;
+}
+
+void CancelScriptTimer(ScriptEngine& engine, uint64_t id)
+{
+    auto& timers = engine.GetImpl()->timers;
+    timers.erase(std::remove_if(timers.begin(), timers.end(), [id](const auto& t) { return t.id == id; }), timers.end());
 }
 
 // ============================================================

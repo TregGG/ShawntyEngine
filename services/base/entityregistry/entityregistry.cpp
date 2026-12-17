@@ -21,6 +21,7 @@ void EntityRegistryService::Init()
 
 EntityID EntityRegistryService::Create(EntityCategory category, std::string_view name, std::string_view registeredBy)
 {
+    ++m_CreatedCount;
     std::uint32_t index;
 
     if (!m_FreeList.empty())
@@ -164,6 +165,7 @@ void EntityRegistryService::Update(float dt)
         RemoveComponent<RigidBodyComponent>(e);
         RemoveComponent<AnimatorComponent>(e);
         RemoveComponent<ScriptComponent>(e);
+        RemoveComponent<ControllerComponent>(e);
 
         // Clean up editor ID mapping
         if (e < m_Slots.size() && !m_Slots[e].editorId.empty()) {
@@ -190,6 +192,7 @@ void EntityRegistryService::Shutdown()
     m_RigidBodies.clear();
     m_Animators.clear();
     m_Scripts.clear();
+    m_Controllers.clear();
     m_Slots.clear();
     m_FreeList.clear();
     m_PendingDestroy.clear();

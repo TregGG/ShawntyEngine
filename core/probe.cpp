@@ -53,7 +53,7 @@ namespace
     };
 }
 
-int RunProbe(const std::string& address, int seconds)
+int RunProbe(const std::string& address, int seconds, unsigned keys)
 {
     std::string host, code;
     int port = 0;
@@ -70,7 +70,7 @@ int RunProbe(const std::string& address, int seconds)
     PrintSink sink;
     bool welcomed = false;
     uint32_t minLead = ~0u, maxLead = 0;
-    uint16_t recent[ClientInputPacket::kInputs] = {};
+    uint32_t recent[ClientInputPacket::kInputs] = {};
     content.SetJoinCode(code);
     net.Init();
     net.OnConnected = [&] { content.OnConnected(net); };
@@ -118,11 +118,14 @@ int RunProbe(const std::string& address, int seconds)
             for (int i = clock.TicksToRun(); i > 0; --i) {
                 clock.Advance();
                 std::copy_backward(recent, recent + ClientInputPacket::kInputs - 1, recent + ClientInputPacket::kInputs);
-                recent[0] = 8; // move right
+                recent[0] = keys == 0 ? 8 : (clock.GetTick() / 30 % 2 ? keys : 0);
+
                 ClientInputPacket input{};
                 input.header.type = PacketType::ClientInput;
                 input.header.tick = clock.GetTick();
                 std::memcpy(input.inputMasks, recent, sizeof(recent));
+                input.aimX = 3.5f;
+                input.aimY = -1.25f;
                 input.epoch = replication.GetEpoch();
                 input.ackSeq = replication.GetAckSeq();
                 input.ackBits = replication.GetAckBits();

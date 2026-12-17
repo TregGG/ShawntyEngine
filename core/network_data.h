@@ -44,7 +44,8 @@ struct ConnectPacket {
 struct ClientInputPacket {
     static constexpr int kInputs = 4;
     PacketHeader header;          // tick of inputMasks[0]
-    uint16_t inputMasks[kInputs]; // newest first; repeats cover lost packets. Bits for W, A, S, D, Space, etc.
+    uint32_t inputMasks[kInputs]; // newest first; repeats cover lost packets. Bits: see playerinput.h
+    float aimX, aimY;             // mouse position in the world
     // Acknowledges snapshots
     uint16_t epoch;
     uint16_t ackSeq;

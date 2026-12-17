@@ -27,6 +27,15 @@
         "drag": 2,
         "useGravity": true,
         "gravityScale": 2
+      },
+      "controller": {
+        "type": "platformer",
+        "speed": 5,
+        "jump": 18
+      },
+      "script": {
+        "path": "scripts/player.py",
+        "class": "Player"
       }
     }
   }

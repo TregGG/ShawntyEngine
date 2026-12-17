@@ -152,6 +152,8 @@ void NetworkService::PollEvents() {
         switch (event.type) {
             case ENET_EVENT_TYPE_CONNECT:
                 ENGINE_LOG("A new client connected.");
+                // ENet gives up after 5 s of unlucky resends by default, which drops players on bad Wi-Fi
+                enet_peer_timeout(event.peer, 64, 15000, 30000);
                 if (m_Mode == NetworkMode::Server) {
                     m_ConnectedClients++;
                     if (OnClientConnected) OnClientConnected(event.peer);

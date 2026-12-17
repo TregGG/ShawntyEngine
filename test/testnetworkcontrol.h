@@ -19,12 +19,13 @@ public:
 protected:
     EntityID OnSpawnPlayer(ENetPeer* peer, bool isLocal) override;
     void OnDestroyPlayer(EntityID entity) override;
-    uint16_t OnGenerateInputMask(Input* input) override;
-    void OnApplyInput(EntityID entity, uint16_t inputMask) override;
+    uint32_t OnGenerateInputMask(Input* input) override;
+    void OnApplyInput(EntityID entity, uint32_t inputMask) override;
 
 private:
     AssetManager* m_Assets = nullptr;
     std::vector<std::unique_ptr<GameObject>> m_ManagedObjects;
-    bool m_IsFrozen = false;
+    std::unordered_map<EntityID, uint32_t> m_LastMasks;
+    std::unordered_map<EntityID, bool> m_Frozen;
     std::unordered_map<EntityID, int> m_CoyoteTicks;
 };

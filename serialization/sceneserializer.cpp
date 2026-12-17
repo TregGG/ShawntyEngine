@@ -184,7 +184,20 @@ void LoadComponents(const json& compJson, EntityID entityId,
         registry.AddComponent<AnimatorComponent>(entityId, ac);
     }
 
-    // --- Script (data-only, Phase 2 will execute) ---
+    // --- Controller ---
+    if (compJson.contains("controller")) {
+        const auto& c = compJson["controller"];
+        ControllerComponent cc;
+        const std::string type = c.value("type", "platformer");
+        if (type == "topdown") cc.type = ControllerComponent::Type::TopDown;
+        else if (type == "none") cc.type = ControllerComponent::Type::None;
+        cc.speed = c.value("speed", cc.speed);
+        cc.jump = c.value("jump", cc.jump);
+        cc.freeze = c.value("freeze", false);
+        registry.AddComponent<ControllerComponent>(entityId, cc);
+    }
+
+    // --- Script ---
     if (compJson.contains("script")) {
         const auto& sc = compJson["script"];
         ScriptComponent scriptComp;

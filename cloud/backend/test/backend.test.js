@@ -230,6 +230,60 @@ test('a new project is playable and scripts are visible to players', { skip: !ca
   serverManager.stopServer(fresh.id);
 });
 
+test('the Python API works on a real server', { skip: !canHost }, async () => {
+  const p = (await api('POST', '/projects', { token: alice, body: { name: 'Api' } })).json;
+  const put = (type, name, content) => db.prepare('INSERT INTO assets_text (project_id, type, name, content) VALUES (?,?,?,?) ON CONFLICT(project_id, type, name) DO UPDATE SET content = excluded.content').run(p.id, type, name, content);
+  put('scripts', 'apitest.py', fs.readFileSync(path.join(__dirname, 'apitest.py'), 'utf8'));
+  put('scripts', 'player.py', fs.readFileSync(path.join(__dirname, 'playertest.py'), 'utf8'));
+  put('prefabs', 'crate', JSON.stringify({ prefab: { name: 'Crate', category: 'Enemy', components: {
+    transform: { size: [1, 1] }, sprite: { objectId: 'ground_2' }, collider: { autoBounds: true }, rigidbody: { bodyType: 'Dynamic', useGravity: true },
+    script: { path: 'scripts/apitest.py', class: 'Crate', properties: { hp: 7 } } },
+    children: [{ name: 'Lid', components: { transform: { localPosition: [0, 1] }, sprite: { objectId: 'ground_2' } } }] } }));
+  const player = JSON.parse(db.prepare("SELECT content FROM assets_text WHERE project_id = ? AND name = 'player'").get(p.id).content);
+  player.prefab.components.script = { path: 'scripts/player.py', class: 'Player' };
+  player.prefab.components.controller = { type: 'platformer', speed: 6 };
+  put('prefabs', 'player', JSON.stringify(player));
+  const s = JSON.parse(db.prepare('SELECT scene_data FROM projects WHERE id = ?').get(p.id).scene_data);
+  s.entities.push({ editorId: 't', name: 'Tester', components: { transform: { position: [0, 20] }, script: { path: 'scripts/apitest.py', class: 'Tester' } } });
+  db.prepare('UPDATE projects SET scene_data = ? WHERE id = ?').run(JSON.stringify(s), p.id);
+
+  gameLog = '';
+  const info = serverManager.startServer(p.id);
+  await waitForLog('info: Game server ready');
+  const address = `127.0.0.1:${info.port}/${serverManager.getJoinAddress(p.id).split('/')[1]}`;
+  let out = '';
+  // E and the left mouse button, pressed and released over and over
+  const child = spawn(config.engineBin, ['--probe', address, '--seconds', '9', '--keys', String(0x80 | 0x800000)], { env: { ...process.env, XDG_CACHE_HOME: path.join(dataDir, 'capi') } });
+  child.stdout.on('data', d => { out += d; });
+  await new Promise(r => child.on('exit', r));
+  await waitForLog('log: LEFT ok');
+
+  const lines = gameLog.split('\n').filter(l => /^(log|error): /.test(l));
+  assert.ok(!lines.some(l => /FAIL|Traceback/.test(l)), lines.join('\n'));
+  for (const want of ['BASICS ok', 'TIMERS ok', 'COLLISION ok', 'TRIGGER ok', 'DESTROYED ok', 'JOINED ok', 'INPUT ok', 'AIM ok', 'LOOP ok']) {
+    assert.ok(lines.includes(`log: ${want}`), `${want} missing:\n${lines.join('\n')}`);
+  }
+  // An endless loop was interrupted and reported
+  assert.ok(lines.some(l => /TimeoutError/.test(l)) || gameLog.includes('TimeoutError'), lines.join('\n'));
+  // Players see what scripts create, change and destroy
+  assert.match(out, /spawn: id=\d+ kind=entity name=Crate sprite=ground_2/);
+  assert.match(out, /spawn: id=\d+ kind=entity name=Lid/);
+  assert.match(out, /spawn: id=\d+ kind=entity name=Bullet/);
+  assert.match(out, /destroy: id=\d+/);
+  serverManager.stopServer(p.id);
+});
+
+test('a script that swallows the interruption stops its own server only', { skip: !canHost }, async () => {
+  const p = (await api('POST', '/projects', { token: alice, body: { name: 'Stuck' } })).json;
+  db.prepare("UPDATE assets_text SET content = ? WHERE project_id = ? AND name = 'mover.py'").run(
+    'class Mover:\n    def OnUpdate(self, entity, dt, input):\n        while True:\n            try:\n                while True: pass\n            except BaseException: pass\n', p.id);
+  gameLog = '';
+  serverManager.startServer(p.id);
+  for (let i = 0; i < 150 && serverManager.getServer(p.id); i++) await new Promise(r => setTimeout(r, 100));
+  assert.equal(serverManager.getServer(p.id), null);
+  assert.match(gameLog, /blocked the game for 10 seconds/);
+});
+
 test('players download the project, see changes live, and never get scripts', { skip: !canHost }, async () => {
   const cache = path.join(dataDir, 'cache');
   const setScript = src => db.prepare("UPDATE assets_text SET content = ? WHERE project_id = ? AND name = 'probe.py'").run(src, project.id);

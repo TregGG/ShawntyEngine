@@ -38,6 +38,7 @@ private:
     // Playing on a server, using content downloaded from it
     ContentClient m_Content;
     std::string m_AutoConnect;
+    std::string m_PendingScene;
     std::string m_MenuRoot;
     bool m_Remote = false;
     bool m_ReturnToMenu = false;

@@ -10,6 +10,7 @@
 #include <enet/enet.h>
 #include "../core/network_data.h"
 #include "clientclock.h"
+#include "../core/playerinput.h"
 #include "replication.h"
 #include "../services/base/entityregistry/entityregistry.h" // For EntityID
 
@@ -57,6 +58,10 @@ public:
     virtual void OnClientDisconnected(ENetPeer* peer);
     
     uint32_t GetLocalPlayerID() const { return m_MyLocalPlayerID; }
+    // Scripts read players' input through these
+    const PlayerInput* FindPlayerInput(EntityID player) const;
+    void EndScriptFrame();
+
     uint32_t GetServerTick() const { return m_ServerTick; }
     uint32_t GetClientTick() const { return m_Clock.GetTick(); }
     static void SetPrintStats(bool enabled) { s_PrintStats = enabled; }
@@ -71,8 +76,8 @@ protected:
     // Game-specific virtual callbacks
     virtual EntityID OnSpawnPlayer(ENetPeer* /*peer*/, bool /*isLocal*/) { return 0; }
     virtual void OnDestroyPlayer(EntityID /*entity*/) {}
-    virtual uint16_t OnGenerateInputMask(Input* /*input*/) { return 0; }
-    virtual void OnApplyInput(EntityID /*entity*/, uint16_t /*inputMask*/) {}
+    virtual uint32_t OnGenerateInputMask(Input* /*input*/) { return 0; }
+    virtual void OnApplyInput(EntityID /*entity*/, uint32_t /*inputMask*/) {}
     
     // Default prediction logic
     virtual glm::vec2 ProjectPlayerState(EntityID entID, ENetPeer* peer, uint32_t startTick, int numTicks);
@@ -83,8 +88,8 @@ protected:
     
     // Server state
     std::map<ENetPeer*, EntityID> m_PeerToEntity;
-    std::map<ENetPeer*, std::map<uint32_t, uint16_t>> m_BufferedPeerInputs;
-    std::map<ENetPeer*, uint16_t> m_LastExecutedInputs;
+    std::map<ENetPeer*, std::map<uint32_t, uint32_t>> m_BufferedPeerInputs;
+    std::map<ENetPeer*, uint32_t> m_LastExecutedInputs;
     uint32_t m_ServerTick = 0;
     ReplicationServer m_ReplicationServer;
     bool m_ReplicationStale = true;
@@ -92,6 +97,8 @@ protected:
     void SendToPlayers(const void* data, size_t size, enet_uint32 flags);
     std::vector<ENetPeer*> m_Receivers;
     inline static bool s_PrintStats = false;
+    std::map<EntityID, PlayerInput> m_PlayerInputs;
+    std::map<ENetPeer*, glm::vec2> m_Aims;
     uint32_t m_InputsUsed = 0;
     uint32_t m_InputsMissing = 0;
     ContentServer* m_ContentServer = nullptr;
@@ -111,9 +118,12 @@ protected:
         bool body = false;             // physics moves it
         glm::vec2 velocity{0.0f};      // otherwise this does
         uint8_t animCommand = 0;
+        bool gravity = false;          // own player only: to restore after scripted movement
     };
     std::unordered_map<uint32_t, RemoteEntity> m_Remote; // by network ID
     void BeginClientScene();
+    bool OwnIsPredicted() const;
+    void ApplyOwnController();
     bool OnNetKnows(uint32_t netId) override { return m_Remote.count(netId) > 0; }
     void OnNetSpawn(const NetSpawn& spawn, uint32_t tick) override;
     void OnNetDestroy(uint32_t netId) override;
@@ -123,8 +133,8 @@ protected:
     uint32_t m_MyServerPlayerID = 0;
     EntityID m_MyLocalPlayerID = 0;
     ClientClock m_Clock;
-    uint16_t m_RecentInputs[ClientInputPacket::kInputs] = {};
-    void RunClientTick(uint16_t inputMask);
+    uint32_t m_RecentInputs[ClientInputPacket::kInputs] = {};
+    void RunClientTick(uint32_t inputMask);
     void SyncClock(uint32_t serverTick);
     
     struct ClientState {
@@ -132,8 +142,9 @@ protected:
         glm::vec2 velocity;
     };
     std::map<uint32_t, ClientState> m_ClientStateHistory;
-    std::map<uint32_t, uint16_t> m_ClientInputHistory;
+    std::map<uint32_t, uint32_t> m_ClientInputHistory;
+    glm::vec2 AimPosition() const;
     
     // Helper to send packets
-    void SendClientInput(uint16_t inputMask, float mouseX, float mouseY);
+    void SendClientInput(const glm::vec2& aim);
 };

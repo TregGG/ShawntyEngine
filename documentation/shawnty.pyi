@@ -144,6 +144,20 @@ class Entity:
     """Get a Raycast sensor attached to this entity by name (or the first one if omitted)"""
     def get_raycasts(self) -> list[Raycast]: ...
     """All Raycast sensors attached to this entity"""
+    def get_effector(self) -> Optional[Effector]: ...
+    """Get the 0ms client-predicted Physics Effector attached to this entity, or None"""
+    def add_effector(
+        self,
+        mode: str = "bounce",
+        direction: Vec2 = ...,
+        strength: float = 21.0,
+        preserve_perpendicular: bool = True,
+        enabled: bool = True,
+        layer_mask: int = 0xFFFFFFFF,
+    ) -> Effector: ...
+    """Attach or replace a 0ms client-predicted Physics Effector (bounce, impulse, force, radial, or surface)"""
+    def remove_effector(self) -> None: ...
+    """Remove the Physics Effector from this entity and replicate the removal to clients"""
     def get_script(self, class_name: str = "") -> Any: ...
     """The Python object attached to this entity (or the one matching class_name), or None"""
     def get_scripts(self) -> list[Any]: ...
@@ -180,6 +194,15 @@ class Raycast:
     def get_distance(self) -> float: ...
     def get_origin(self) -> Vec2: ...
     def get_world_direction(self) -> Vec2: ...
+
+class Effector:
+    """0ms client-predicted physics zone/surface effector (replicated automatically to all clients)."""
+    enabled: bool
+    mode: str
+    direction: Vec2
+    strength: float
+    preserve_perpendicular: bool
+    layer_mask: int
 
 def spawn(prefab: str, position: Vec2 = ...) -> Entity: ...
 def create_entity(

@@ -56,10 +56,29 @@ Clients predict movement so it feels immediate. That needs settings instead of a
 "controller": { "type": "platformer", "speed": 5, "jump": 18 }
 ```
 
-`platformer` uses A/D and Space, `topdown` uses W/A/S/D. Scripts can change `speed`, `jump` and
+`platformer` uses A/D and Space, `topdown` uses W/A/S/D, `car` uses W/S throttle/brake + A/D steer, and `spaceship` uses W/S thrust + A/D rotate. Scripts can change `speed`, `jump` and
 `type` at any time through `entity.get_controller()`. With `"none"` your script moves the player by
 setting `velocity` or `position`; that works for anything, but isn't predicted, so players notice
 their ping. Without a controller, players keep the engine's default platformer controls.
+
+### Physics Effectors (0 ms Client-Predicted)
+
+Python scripts run only on the server, so mutating `rb.velocity` inside `OnTriggerEnter` introduces one round-trip of ping before the player feels a trampoline or boost pad. For zero-lag trampolines, boost strips, wind tunnels, gravity wells, and slow/speed fields, attach a **Physics Effector** in the Inspector or spawn/tune one live from Python:
+
+```python
+# Tune an existing effector attached in the Editor (replicates live to all clients)
+eff = entity.get_effector()
+if eff:
+    eff.strength = 24.0
+    eff.enabled = True
+
+# Or spawn a temporary 0ms predicted gravity well / shockwave dynamically
+well = shawnty.create_entity("GravityWell", entity.position + Vec2(3, 0), Vec2(4, 4), collider="trigger")
+well.add_effector(mode="radial", strength=-35.0)  # modes: bounce | impulse | force | radial | surface
+shawnty.after(3.0, lambda: well.is_alive() and well.destroy())
+```
+
+Use `entity.remove_effector()` to remove an effector at runtime. You can still attach Python scripts to the same entity for HUD messages, scoring, cooldowns, or dynamic aiming while the C++ effector handles 0 ms prediction on both server and client.
 
 ### Creating and finding
 

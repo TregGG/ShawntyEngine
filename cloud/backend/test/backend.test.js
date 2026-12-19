@@ -1003,3 +1003,107 @@ test('Phase 4: collaborators, invite approval, ordered project list, RBAC, scrip
     await api('POST', `/projects/${collabProj.id}/server/stop`, { token: alice });
   }
 });
+
+test('Physics Effector templates and Python get_effector / add_effector API work end-to-end', async () => {
+  // 1. Starter templates attach pure 0ms predicted effectors (no Python physics script needed!)
+  const platRes = await api('POST', '/projects', {
+    token: alice,
+    body: { name: 'EffectorPlatformer', template: 'platformer' },
+  });
+  assert.equal(platRes.status, 200);
+  const platProj = platRes.json;
+  const platScene = (await api('GET', `/projects/${platProj.id}/scenes/main`, { token: alice })).json.scene;
+  const bouncePad = platScene.entities.find((e) => e.name === 'Bounce Pad');
+  assert.ok(bouncePad?.components?.effector, 'platformer Bounce Pad should have an effector component');
+  assert.equal(bouncePad.components.effector.mode, 'bounce');
+  assert.equal(bouncePad.components.effector.enabled, true);
+  assert.equal(bouncePad.components.script, undefined, 'Bounce Pad should use pure Physics Effector, not Python script');
+
+  const carRes = await api('POST', '/projects', {
+    token: alice,
+    body: { name: 'EffectorCar', template: 'car' },
+  });
+  assert.equal(carRes.status, 200);
+  const carScene = (await api('GET', `/projects/${carRes.json.id}/scenes/main`, { token: alice })).json.scene;
+  const boostStrip = carScene.entities.find((e) => e.name === 'Nitro Strip');
+  assert.ok(boostStrip?.components?.effector, 'car Nitro Strip should have an effector component');
+  assert.equal(boostStrip.components.effector.mode, 'impulse');
+  assert.equal(boostStrip.components.script, undefined, 'Nitro Strip should use pure Physics Effector, not Python script');
+
+  const spaceRes = await api('POST', '/projects', {
+    token: alice,
+    body: { name: 'EffectorSpace', template: 'space' },
+  });
+  assert.equal(spaceRes.status, 200);
+  const spaceScene = (await api('GET', `/projects/${spaceRes.json.id}/scenes/main`, { token: alice })).json.scene;
+  const gravWell = spaceScene.entities.find((e) => e.name === 'Gravity Well');
+  assert.equal(gravWell?.components?.effector?.mode, 'radial');
+
+  const tdRes = await api('POST', '/projects', {
+    token: alice,
+    body: { name: 'EffectorTopdown', template: 'topdown' },
+  });
+  assert.equal(tdRes.status, 200);
+  const tdScene = (await api('GET', `/projects/${tdRes.json.id}/scenes/main`, { token: alice })).json.scene;
+  const speedZone = tdScene.entities.find((e) => e.name === 'Speed Zone West');
+  assert.equal(speedZone?.components?.effector?.mode, 'surface');
+
+  // 2. Python runtime API: get_effector(), add_effector(), live mutation, and remove_effector()
+  if (!canHost) return;
+  const testScript = `import shawnty
+from shawnty import Vec2
+
+class EffectorTester:
+    def OnStart(self, entity, input):
+        pad = shawnty.find("Bounce Pad")
+        assert pad is not None, "Bounce Pad missing"
+        eff = pad.get_effector()
+        assert eff is not None, "get_effector returned None"
+        assert eff.mode == "bounce", f"unexpected mode {eff.mode}"
+        assert eff.enabled is True
+        eff.strength = 26.5
+        eff.direction = Vec2(0.5, 1.0)
+        eff.mode = "impulse"
+        eff.enabled = False
+        assert abs(eff.strength - 26.5) < 0.01
+        assert eff.mode == "impulse"
+        assert eff.enabled is False
+
+        well = shawnty.create_entity("GravityWell", position=Vec2(2.0, 2.0), size=Vec2(3.0, 3.0), collider="trigger")
+        we = well.add_effector(mode="radial", strength=-32.0, preserve_perpendicular=False)
+        assert we.mode == "radial"
+        assert abs(we.strength - (-32.0)) < 0.01
+        assert we.preserve_perpendicular is False
+        well.remove_effector()
+        assert well.get_effector() is None
+        print("EFFECTOR_API ok")
+`;
+  const saveSc = await api('POST', `/projects/${platProj.id}/scripts`, {
+    token: alice,
+    body: { name: 'eff_test.py', content: testScript },
+  });
+  assert.equal(saveSc.status, 200);
+
+  platScene.entities.push({
+    editorId: 'eff_tester',
+    name: 'EffectorTester',
+    category: 'Environment',
+    components: {
+      transform: { position: [0, 0], size: [1, 1], rotation: 0 },
+      scripts: [{ path: 'scripts/eff_test.py', class: 'EffectorTester', enabled: true, properties: {} }],
+    },
+  });
+  const saveScene = await api('PUT', `/projects/${platProj.id}/scenes/main`, {
+    token: alice,
+    body: { scene: platScene },
+  });
+  assert.equal(saveScene.status, 200);
+
+  gameLog = '';
+  serverManager.startServer(platProj.id);
+  try {
+    await waitForLog('EFFECTOR_API ok');
+  } finally {
+    serverManager.stopServer(platProj.id);
+  }
+});

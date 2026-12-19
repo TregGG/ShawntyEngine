@@ -88,3 +88,31 @@ if (CIRCLE_CAST(start, end, 0.5f, hit, layerMask)) {
     ...
 }
 ```
+
+---
+
+## 4. Physics Effectors (0 ms Client-Predicted Zones)
+
+`EffectorComponent` creates data-driven physics zones (trampolines, boost pads, wind tunnels, gravity wells, slow/speed surfaces) that execute identically inside `PhysicsSystem::Update()` and `PhysicsSystem::StepBody()` on **both server and client**. Because they replicate over `NetLook` and run inside client prediction and rollback replay, players feel **0 ms latency** with no rubber-banding even when spawned or modified dynamically from Python.
+
+Attach an `EffectorComponent` alongside a `ColliderComponent` (typically `isTrigger: true`):
+
+| Mode | Scene JSON `"mode"` | Behavior |
+|---|---|---|
+| `EffectorComponent::Mode::Bounce` | `"bounce"` | Sets velocity along `direction` to `strength` (trampoline / spring pad). Keeps perpendicular speed when `preservePerpendicular` is true. |
+| `EffectorComponent::Mode::Impulse` | `"impulse"` | Rapidly accelerates velocity along `direction` up to `strength` (nitro strip / boost pad). |
+| `EffectorComponent::Mode::Force` | `"force"` | Applies continuous acceleration `strength * dt` along `direction` while overlapping (wind tunnel / conveyor). |
+| `EffectorComponent::Mode::Radial` | `"radial"` | Pushes outward (`strength > 0`, repulsor) or pulls inward (`strength < 0`, black hole / gravity well) toward the entity center. |
+| `EffectorComponent::Mode::Surface` | `"surface"` | Smoothly scales speed toward `strength` while inside (`< 1` mud/water slow, `> 1` ice/turbo). |
+
+### Scene JSON Example
+```json
+"effector": {
+  "enabled": true,
+  "mode": "bounce",
+  "direction": [0, 1],
+  "strength": 21.0,
+  "preservePerpendicular": true,
+  "layerMask": 4294967295
+}
+```

@@ -39,6 +39,7 @@ import {
   Settings2,
   Unlink,
   HelpCircle,
+  Zap,
 } from 'lucide-react';
 import { editorApi } from './editorApi';
 import { getSelectedIndices, getUiAtPath, radToDeg, degToRad } from './sceneUtils';
@@ -54,6 +55,13 @@ const CONTROLLER_TYPES = [
   { value: 'car', label: 'Car / 2D Vehicle (W/S + A/D)' },
   { value: 'spaceship', label: 'Spaceship (Thrust + Rotate)' },
   { value: 'none', label: 'None (Moved by Python Script)' },
+];
+const EFFECTOR_MODES = [
+  { value: 'bounce', label: 'Bounce / Trampoline' },
+  { value: 'impulse', label: 'Boost Pad (Impulse)' },
+  { value: 'force', label: 'Wind / Conveyor (Force)' },
+  { value: 'radial', label: 'Radial Well / Repulsor' },
+  { value: 'surface', label: 'Surface (Slow / Speed)' },
 ];
 const UI_TYPES = ['Panel', 'Text', 'Button', 'Input'];
 const UI_ACTIONS = ['', 'Join', 'Host', 'Quit', 'ToggleActive'];
@@ -943,8 +951,8 @@ function AddComponentMenu({ singularComponents, scripts, onAddBuiltin, onAttachS
     { key: 'raycast', label: 'Raycast Sensor', icon: Crosshair },
     ...singularComponents.map((k) => ({
       key: k,
-      label: k === 'rigidbody' ? 'RigidBody' : k.charAt(0).toUpperCase() + k.slice(1),
-      icon: k === 'sprite' ? ImageIcon : k === 'collider' ? Box : k === 'rigidbody' ? Gauge : k === 'controller' ? Gamepad2 : Film,
+      label: k === 'rigidbody' ? 'RigidBody' : k === 'effector' ? 'Physics Effector' : k.charAt(0).toUpperCase() + k.slice(1),
+      icon: k === 'sprite' ? ImageIcon : k === 'collider' ? Box : k === 'rigidbody' ? Gauge : k === 'controller' ? Gamepad2 : k === 'effector' ? Zap : Film,
     })),
   ].filter((b) => !lower || b.label.toLowerCase().includes(lower));
 
@@ -1447,6 +1455,7 @@ export default function ComponentInspector({
       turnSpeed: 3.2, grip: 6, brakeForce: 1.4, reverseFactor: 0.5, minSteerSpeed: 1.2, freeze: false,
     },
     animator: { objectId: comps.sprite?.objectId || defaultObj, defaultClip: 'idle', speed: 1.0, loop: true },
+    effector: { enabled: true, mode: 'bounce', direction: [0, 1], strength: 21, preservePerpendicular: true, layerMask: 0xFFFFFFFF },
   };
 
   const updateEntity = (patch, ck = null) => onUpdateEntity(entityIdx, { ...entity, ...patch }, ck);
@@ -1531,7 +1540,7 @@ export default function ComponentInspector({
     }
   };
 
-  const singularComponents = ['sprite', 'collider', 'rigidbody', 'controller', 'animator'].filter((k) => !comps[k]);
+  const singularComponents = ['sprite', 'collider', 'rigidbody', 'controller', 'effector', 'animator'].filter((k) => !comps[k]);
   const spritePreview = comps.sprite?.objectId
     ? spriteCache.resolveSprite(comps.sprite.objectId, comps.sprite.frameIndex || 0)
     : null;
@@ -2333,6 +2342,165 @@ export default function ComponentInspector({
             )}
           </Section>
         )}
+
+        {/* Physics Effector (0ms client-predicted bounce / boost / wind / radial / surface) */}
+        {comps.effector && (() => {
+          const eff = comps.effector;
+          const mode = eff.mode || 'bounce';
+          const isDirectional = mode === 'bounce' || mode === 'impulse' || mode === 'force';
+          const dir = Array.isArray(eff.direction) && eff.direction.length >= 2 ? eff.direction : [0, 1];
+          const effMask = eff.layerMask !== undefined ? (eff.layerMask >>> 0) : 0xFFFFFFFF;
+          const strengthLabel = mode === 'bounce'
+            ? 'Launch Velocity'
+            : mode === 'impulse'
+              ? 'Boost Speed'
+              : mode === 'force'
+                ? 'Acceleration'
+                : mode === 'radial'
+                  ? 'Radial Force (+push/-pull)'
+                  : 'Speed Multiplier';
+          return (
+            <Section
+              title="Physics Effector"
+              icon={Zap}
+              enabled={eff.enabled !== false}
+              onToggleEnabled={(enabled) => updateComp('effector', { enabled })}
+              onHelp={onOpenDocs ? () => onOpenDocs('comp-effector') : undefined}
+              {...makeCompMenuProps('effector')}
+              onRemove={() => removeComp('effector')}
+            >
+              <label className="ed-field">
+                <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['effector.mode']}>Mode</span>
+                <select
+                  className="ed-select"
+                  value={mode}
+                  onChange={(e) => {
+                    const nextMode = e.target.value;
+                    const defaultStrength = nextMode === 'surface' ? 0.5 : nextMode === 'force' ? 28 : nextMode === 'radial' ? 24 : 21;
+                    updateComp('effector', { mode: nextMode, strength: eff.mode === nextMode ? eff.strength : defaultStrength });
+                  }}
+                >
+                  {EFFECTOR_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                </select>
+              </label>
+
+              {isDirectional && (
+                <>
+                  <Vec2Field
+                    label="Direction"
+                    value={dir}
+                    step={0.1}
+                    onChange={(direction) => updateComp('effector', { direction }, `eff_dir_${entityIdx}`)}
+                  />
+                  <div className="ed-dir-presets" role="group" aria-label="Effector direction presets">
+                    {RAY_DIR_PRESETS.map((p) => {
+                      const active = Math.abs(dir[0] - p.dir[0]) < 0.01 && Math.abs(dir[1] - p.dir[1]) < 0.01;
+                      return (
+                        <button
+                          key={p.label}
+                          type="button"
+                          className={`ed-cat-chip ${active ? 'is-on' : ''}`}
+                          onClick={() => updateComp('effector', { direction: [...p.dir] })}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              <NumField
+                label={strengthLabel}
+                tooltip={INSPECTOR_TOOLTIPS['effector.strength']}
+                value={eff.strength ?? 21}
+                step={mode === 'surface' ? 0.05 : 1}
+                min={mode === 'surface' ? 0 : undefined}
+                onChange={(strength) => updateComp('effector', { strength: mode === 'surface' ? Math.max(0, strength) : strength }, `eff_str_${entityIdx}`)}
+              />
+
+              {mode === 'bounce' && (
+                <CheckField
+                  label="Preserve Side Velocity"
+                  tooltip={INSPECTOR_TOOLTIPS['effector.preservePerpendicular']}
+                  checked={eff.preservePerpendicular !== false}
+                  onChange={(preservePerpendicular) => updateComp('effector', { preservePerpendicular })}
+                />
+              )}
+
+              <div className="ed-ground-section">
+                <div className="ed-ground-head">
+                  <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['effector.layerMask']}>Affects Layers</span>
+                  <div className="ed-head-links">
+                    {effMask !== 0xFFFFFFFF ? (
+                      <button
+                        type="button"
+                        className="ed-link-btn"
+                        onClick={() => updateComp('effector', { layerMask: 0xFFFFFFFF })}
+                      >
+                        Reset (All)
+                      </button>
+                    ) : (
+                      <span className="ed-ground-any">All layers</span>
+                    )}
+                    {onOpenSettings && (
+                      <button
+                        type="button"
+                        className="ed-link-btn"
+                        onClick={onOpenSettings}
+                        title="Define physics layer names in Project Settings"
+                      >
+                        Edit Layers
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="ed-cat-chips" role="group" aria-label="Effector target layers">
+                  {layerNames.map((lname, bit) => {
+                    const bitMask = (1 << bit) >>> 0;
+                    const isOn = (effMask & bitMask) !== 0;
+                    return (
+                      <button
+                        key={`${bit}_${lname}`}
+                        type="button"
+                        aria-pressed={isOn}
+                        className={`ed-cat-chip ${isOn ? 'is-on' : ''}`}
+                        onClick={() => {
+                          const base = effMask === 0xFFFFFFFF ? ((1 << layerNames.length) - 1) >>> 0 : effMask;
+                          const next = (isOn ? (base & ~bitMask) : (base | bitMask)) >>> 0;
+                          updateComp('effector', { layerMask: next });
+                        }}
+                      >
+                        {isOn && <Check size={11} />}
+                        <span>{lname}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {!comps.collider && (
+                <button
+                  type="button"
+                  className="ed-btn ed-btn-secondary ed-btn-xs"
+                  onClick={() => updateEntity({
+                    components: {
+                      ...comps,
+                      collider: { ...compDefaults.collider, isTrigger: true },
+                    },
+                  })}
+                >
+                  <Plus size={12} />
+                  <span>Add Trigger Collider (required)</span>
+                </button>
+              )}
+
+              <p className="ed-help-text">
+                Runs identically on client and server for 0ms predicted trampolines, boost pads, wind tunnels, and gravity wells. Tune dynamically from Python via <code>entity.get_effector()</code>.
+              </p>
+            </Section>
+          );
+        })()}
 
         {/* Composable Raycast Sensors */}
         {raycastList.map((rc, i) => (

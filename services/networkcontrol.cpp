@@ -611,6 +611,21 @@ void NetworkControl::OnNetLook(uint32_t netId, const NetLook& look) {
     if (registry.HasComponent<ColliderComponent>(e))
         registry.GetComponent<ColliderComponent>(e).SetTrigger((look.flags & NetLook::kTrigger) != 0);
 
+    if (look.flags & NetLook::kEffector) {
+        EffectorComponent eff;
+        eff.mode = look.effectorMode <= static_cast<uint8_t>(EffectorComponent::Mode::Surface)
+            ? static_cast<EffectorComponent::Mode>(look.effectorMode)
+            : EffectorComponent::Mode::Bounce;
+        eff.enabled = (look.effectorFlags & NetLook::kEffEnabled) != 0;
+        eff.preservePerpendicular = (look.effectorFlags & NetLook::kEffPreservePerp) != 0;
+        eff.direction = {look.effDirX / 64.0f, look.effDirY / 64.0f};
+        eff.strength = look.effStrength / 64.0f;
+        eff.layerMask = look.effLayerMask;
+        registry.AddComponent<EffectorComponent>(e, eff);
+    } else if (registry.HasComponent<EffectorComponent>(e)) {
+        registry.RemoveComponent<EffectorComponent>(e);
+    }
+
     if ((look.flags & NetLook::kSprite) && registry.HasComponent<SpriteComponent2D>(e)) {
         auto& sprite = registry.GetComponent<SpriteComponent2D>(e);
         sprite.frameIndex = look.frame;

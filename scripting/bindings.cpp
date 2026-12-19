@@ -10,6 +10,7 @@
 #include "../objects/components/rigidbodycomponent.h"
 #include "../objects/components/collidercomponent.h"
 #include "../objects/components/raycastcomponent.h"
+#include "../objects/components/effectorcomponent.h"
 #include "../objects/components/animator.h"
 #include "../core/input.h"
 #include "../services/networkservice.h"
@@ -663,6 +664,89 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         });
 
     // ========================================
+    // Effector — 0ms client-predicted physics zone / surface effector
+    // ========================================
+    auto parseEffectorMode = [](const std::string& mode) -> EffectorComponent::Mode {
+        if (mode == "bounce")  return EffectorComponent::Mode::Bounce;
+        if (mode == "impulse") return EffectorComponent::Mode::Impulse;
+        if (mode == "force")   return EffectorComponent::Mode::Force;
+        if (mode == "radial")  return EffectorComponent::Mode::Radial;
+        if (mode == "surface") return EffectorComponent::Mode::Surface;
+        throw py::value_error("effector mode must be bounce, impulse, force, radial or surface");
+    };
+
+    py::class_<EffectorProxy>(m, "Effector")
+        .def_property("enabled",
+            [](const EffectorProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<EffectorComponent>(p.entityId)
+                    && p.registry->GetComponent<EffectorComponent>(p.entityId).enabled;
+            },
+            [](EffectorProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<EffectorComponent>(p.entityId))
+                    p.registry->GetComponent<EffectorComponent>(p.entityId).enabled = v;
+            })
+        .def_property("mode",
+            [](const EffectorProxy& p) -> std::string {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<EffectorComponent>(p.entityId))
+                    return "bounce";
+                return EffectorComponent::ModeToString(p.registry->GetComponent<EffectorComponent>(p.entityId).mode);
+            },
+            [parseEffectorMode](EffectorProxy& p, const std::string& mode) {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<EffectorComponent>(p.entityId)) return;
+                p.registry->GetComponent<EffectorComponent>(p.entityId).mode = parseEffectorMode(mode);
+            })
+        .def_property("direction",
+            [](const EffectorProxy& p) -> glm::vec2 {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<EffectorComponent>(p.entityId))
+                    return {0.0f, 1.0f};
+                return p.registry->GetComponent<EffectorComponent>(p.entityId).direction;
+            },
+            [](EffectorProxy& p, const glm::vec2& v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<EffectorComponent>(p.entityId))
+                    p.registry->GetComponent<EffectorComponent>(p.entityId).direction = Finite(v);
+            })
+        .def_property("strength",
+            [](const EffectorProxy& p) -> float {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<EffectorComponent>(p.entityId))
+                    return 0.0f;
+                return p.registry->GetComponent<EffectorComponent>(p.entityId).strength;
+            },
+            [](EffectorProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<EffectorComponent>(p.entityId))
+                    p.registry->GetComponent<EffectorComponent>(p.entityId).strength = Finite(v);
+            })
+        .def_property("preserve_perpendicular",
+            [](const EffectorProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<EffectorComponent>(p.entityId)
+                    && p.registry->GetComponent<EffectorComponent>(p.entityId).preservePerpendicular;
+            },
+            [](EffectorProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<EffectorComponent>(p.entityId))
+                    p.registry->GetComponent<EffectorComponent>(p.entityId).preservePerpendicular = v;
+            })
+        .def_property("layer_mask",
+            [](const EffectorProxy& p) -> uint32_t {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<EffectorComponent>(p.entityId))
+                    return 0xFFFFFFFFu;
+                return p.registry->GetComponent<EffectorComponent>(p.entityId).layerMask;
+            },
+            [](EffectorProxy& p, uint32_t v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<EffectorComponent>(p.entityId))
+                    p.registry->GetComponent<EffectorComponent>(p.entityId).layerMask = v;
+            })
+        .def("__bool__", [](const EffectorProxy& p) -> bool {
+            return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<EffectorComponent>(p.entityId);
+        })
+        .def("__repr__", [](const EffectorProxy& p) -> std::string {
+            if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<EffectorComponent>(p.entityId))
+                return "Effector(invalid)";
+            const auto& eff = p.registry->GetComponent<EffectorComponent>(p.entityId);
+            return std::string("Effector(mode='") + EffectorComponent::ModeToString(eff.mode)
+                 + "', strength=" + std::to_string(eff.strength)
+                 + ", enabled=" + (eff.enabled ? "True" : "False") + ")";
+        });
+
+    // ========================================
     // Entity — handle to an engine entity
     // ========================================
     py::class_<EntityHandle>(m, "Entity")
@@ -707,6 +791,31 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         .def("get_controller", [](const EntityHandle& e) -> py::object {
             if (!e.registry || !e.registry->HasComponent<ControllerComponent>(e.entityId)) return py::none();
             return py::cast(ControllerProxy{e.registry, e.entityId});
+        })
+        .def("get_effector", [](const EntityHandle& e) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId) || !e.registry->HasComponent<EffectorComponent>(e.entityId))
+                return py::none();
+            return py::cast(EffectorProxy{e.registry, e.entityId});
+        })
+        .def("add_effector", [parseEffectorMode](EntityHandle& e, const std::string& mode, const glm::vec2& direction,
+                                                 float strength, bool preservePerpendicular, bool enabled, uint32_t layerMask) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId))
+                throw std::runtime_error("cannot add effector to an invalid entity");
+            EffectorComponent eff;
+            eff.mode = parseEffectorMode(mode);
+            eff.direction = Finite(direction);
+            eff.strength = Finite(strength);
+            eff.preservePerpendicular = preservePerpendicular;
+            eff.enabled = enabled;
+            eff.layerMask = layerMask;
+            e.registry->AddComponent<EffectorComponent>(e.entityId, eff);
+            return py::cast(EffectorProxy{e.registry, e.entityId});
+        }, py::arg("mode") = "bounce", py::arg("direction") = glm::vec2(0.0f, 1.0f),
+           py::arg("strength") = 21.0f, py::arg("preserve_perpendicular") = true,
+           py::arg("enabled") = true, py::arg("layer_mask") = 0xFFFFFFFFu)
+        .def("remove_effector", [](EntityHandle& e) {
+            if (e.registry && e.registry->IsAlive(e.entityId) && e.registry->HasComponent<EffectorComponent>(e.entityId))
+                e.registry->RemoveComponent<EffectorComponent>(e.entityId);
         })
         .def("get_raycast", [](const EntityHandle& e, const py::object& nameOrRef) -> py::object {
             if (py::isinstance<RaycastProxy>(nameOrRef)) return nameOrRef;

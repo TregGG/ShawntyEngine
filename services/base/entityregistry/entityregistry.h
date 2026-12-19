@@ -16,6 +16,7 @@
 #include "../../../objects/components/scriptcomponent.h"
 #include "../../../objects/components/controllercomponent.h"
 #include "../../../objects/components/raycastcomponent.h"
+#include "../../../objects/components/effectorcomponent.h"
 #include "../../../objects/ui/uiobject.h"
 
 template<typename T>
@@ -125,6 +126,7 @@ public:
         else if constexpr (std::is_same_v<T, ScriptComponent>) { return m_Scripts.Add(e, comp); }
         else if constexpr (std::is_same_v<T, ControllerComponent>) { return m_Controllers.Add(e, comp); }
         else if constexpr (std::is_same_v<T, RaycastComponent>) { return m_Raycasts.Add(e, comp); }
+        else if constexpr (std::is_same_v<T, EffectorComponent>) { return m_Effectors.Add(e, comp); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); }
     }
 
@@ -138,6 +140,7 @@ public:
         else if constexpr (std::is_same_v<T, ScriptComponent>) { return m_Scripts.Get(e); }
         else if constexpr (std::is_same_v<T, ControllerComponent>) { return m_Controllers.Get(e); }
         else if constexpr (std::is_same_v<T, RaycastComponent>) { return m_Raycasts.Get(e); }
+        else if constexpr (std::is_same_v<T, EffectorComponent>) { return m_Effectors.Get(e); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); }
     }
 
@@ -151,6 +154,7 @@ public:
         else if constexpr (std::is_same_v<T, ScriptComponent>) { return m_Scripts.Get(e); }
         else if constexpr (std::is_same_v<T, ControllerComponent>) { return m_Controllers.Get(e); }
         else if constexpr (std::is_same_v<T, RaycastComponent>) { return m_Raycasts.Get(e); }
+        else if constexpr (std::is_same_v<T, EffectorComponent>) { return m_Effectors.Get(e); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); }
     }
 
@@ -164,6 +168,7 @@ public:
         else if constexpr (std::is_same_v<T, ScriptComponent>) { return m_Scripts.Has(e); }
         else if constexpr (std::is_same_v<T, ControllerComponent>) { return m_Controllers.Has(e); }
         else if constexpr (std::is_same_v<T, RaycastComponent>) { return m_Raycasts.Has(e); }
+        else if constexpr (std::is_same_v<T, EffectorComponent>) { return m_Effectors.Has(e); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); return false;}
     }
 
@@ -178,6 +183,7 @@ public:
         else if constexpr (std::is_same_v<T, ScriptComponent>) { m_Scripts.Remove(e); }
         else if constexpr (std::is_same_v<T, ControllerComponent>) { m_Controllers.Remove(e); }
         else if constexpr (std::is_same_v<T, RaycastComponent>) { m_Raycasts.Remove(e); }
+        else if constexpr (std::is_same_v<T, EffectorComponent>) { m_Effectors.Remove(e); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); }
     }
 
@@ -213,6 +219,7 @@ private:
     ComponentPool<ScriptComponent> m_Scripts;
     ComponentPool<ControllerComponent> m_Controllers;
     ComponentPool<RaycastComponent> m_Raycasts;
+    ComponentPool<EffectorComponent> m_Effectors;
     uint64_t m_CreatedCount = 0;
 
     mutable bool m_ViewsDirty = true;

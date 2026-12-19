@@ -347,6 +347,94 @@ if rb:
     ],
   },
   {
+    id: 'comp-effector',
+    category: 'component',
+    title: 'Physics Effector',
+    subtitle: '0ms client-predicted bounce pads, boost strips, wind zones, gravity wells, and surface modifiers',
+    summary: 'Attach a Physics Effector alongside a Collider (usually a Trigger) to create instant, lag-free physics zones. Because effectors run identically in C++ on both the server and client, players feel zero rollback or rubber-banding on trampolines, speed pads, conveyors, and gravity fields — and Python scripts can still spawn, aim, toggle, or scale them dynamically at runtime.',
+    seeAlso: ['comp-collider', 'comp-rigidbody', 'api-effector'],
+    properties: [
+      {
+        name: 'Mode',
+        py: 'eff.mode',
+        type: '"bounce" | "impulse" | "force" | "radial" | "surface"',
+        desc: 'Selects the physics behavior applied to any overlapping Dynamic RigidBody.',
+        parts: [
+          { name: 'bounce', desc: 'Sets velocity along Direction to Strength (trampoline / spring / wall bumper)' },
+          { name: 'impulse', desc: 'Rapidly accelerates velocity along Direction up to Strength (nitro strip / boost pad)' },
+          { name: 'force', desc: 'Applies continuous acceleration Strength * dt along Direction (wind tunnel / conveyor / updraft)' },
+          { name: 'radial', desc: 'Pushes outward (strength > 0, repulsor) or pulls inward (strength < 0, black hole / gravity well)' },
+          { name: 'surface', desc: 'Multiplies speed smoothly while inside (< 1 slows like mud/water, > 1 speeds up like ice/turbo)' },
+        ],
+      },
+      {
+        name: 'Direction',
+        py: 'eff.direction',
+        type: 'Vec2',
+        desc: 'World-space push vector used by bounce, impulse, and force modes (normalized automatically).',
+        parts: [
+          { name: '.x', desc: 'Horizontal push direction (+1 right, -1 left)' },
+          { name: '.y', desc: 'Vertical push direction (+1 up, -1 down)' },
+        ],
+        example: `from shawnty import Vec2
+eff = entity.get_effector()
+if eff:
+    eff.direction = Vec2(0.5, 1.0)  # Launch diagonally up-right`,
+      },
+      {
+        name: 'Strength',
+        py: 'eff.strength',
+        type: 'float',
+        desc: 'Target launch velocity (bounce/impulse), acceleration in u/s² (force/radial), or speed multiplier (surface).',
+        example: `eff = entity.get_effector()
+if eff:
+    eff.strength = 26.0  # Super-charged trampoline`,
+      },
+      {
+        name: 'Preserve Side Velocity',
+        py: 'eff.preserve_perpendicular',
+        type: 'bool',
+        desc: 'In Bounce mode, keeps velocity perpendicular to Direction (e.g. horizontal movement on an upward trampoline). Uncheck to snap velocity strictly along Direction.',
+        example: `eff = entity.get_effector()
+if eff:
+    eff.preserve_perpendicular = False  # Fixed launch cannon angle`,
+      },
+      {
+        name: 'Affects Layers',
+        py: 'eff.layer_mask',
+        type: 'int (32-bit bitmask)',
+        desc: 'Only affects bodies whose Collider Physics Layer is included in this bitmask. Layer i corresponds to bit (1 << i).',
+        parts: [
+          { name: '1 << i', desc: 'Single Physics Layer bit (e.g. Player layer = 1 << 2)' },
+          { name: '0xFFFFFFFF', desc: 'Affects all 32 layers' },
+        ],
+        example: `eff = entity.get_effector()
+if eff:
+    # Affect ONLY layer 2 (Player) and layer 4 (Projectile)
+    eff.layer_mask = (1 << 2) | (1 << 4)`,
+      },
+    ],
+    examples: [
+      {
+        title: 'Spawn a temporary 0ms predicted gravity well from Python',
+        code: `import shawnty
+from shawnty import Vec2
+
+class GravityGun:
+    def OnUpdate(self, entity, dt, input):
+        if input.is_key_pressed(shawnty.KEY_E):
+            well = shawnty.create_entity(
+                "GravityWell",
+                position=entity.position + Vec2(3.0, 0.0),
+                size=Vec2(4.0, 4.0),
+                collider="trigger",
+            )
+            well.add_effector(mode="radial", strength=-35.0)
+            shawnty.after(3.0, lambda: well.is_alive() and well.destroy())`,
+      },
+    ],
+  },
+  {
     id: 'comp-controller',
     category: 'component',
     title: 'Controller',
@@ -982,6 +1070,9 @@ entity.position = Vec2(x + 2.0, y)`,
       { name: 'get_sprite', sig: 'entity.get_sprite() -> Sprite | None', desc: 'Get Sprite proxy to swap sprite assets, frames, or visual draw layer.' },
       { name: 'get_raycast', sig: 'entity.get_raycast(name="") -> Raycast | None', desc: 'Get a Raycast Sensor attached to this entity by name (or the first sensor if omitted).' },
       { name: 'get_raycasts', sig: 'entity.get_raycasts() -> list[Raycast]', desc: 'Return all Raycast Sensors attached to this entity.' },
+      { name: 'get_effector', sig: 'entity.get_effector() -> Effector | None', desc: 'Get the Physics Effector attached to this entity to toggle, aim, or tune strength live (replicated to all clients).' },
+      { name: 'add_effector', sig: 'entity.add_effector(mode="bounce", direction=Vec2(0,1), strength=21.0, preserve_perpendicular=True, enabled=True, layer_mask=0xFFFFFFFF) -> Effector', desc: 'Attach or replace a 0ms client-predicted Physics Effector on this entity at runtime.' },
+      { name: 'remove_effector', sig: 'entity.remove_effector() -> None', desc: 'Remove the Physics Effector from this entity and replicate the removal to clients.' },
       {
         name: 'get_script',
         sig: 'entity.get_script(class_name="") -> Any | None',
@@ -1091,6 +1182,97 @@ if dist > 0.1:
     rb = entity.get_rigidbody()
     if rb:
         rb.velocity = Vec2(direction.x * 4.0, rb.velocity.y)`,
+      },
+    ],
+  },
+  {
+    id: 'api-effector',
+    category: 'class',
+    title: 'Effector',
+    subtitle: 'Runtime proxy for a 0ms client-predicted Physics Effector component',
+    summary: 'Returned by entity.get_effector() or entity.add_effector(...). Any change made in Python automatically replicates to connected clients so they predict the updated physics with zero lag.',
+    seeAlso: ['comp-effector', 'api-entity', 'api-rigidbody'],
+    properties: [
+      {
+        name: 'enabled',
+        py: 'eff.enabled',
+        type: 'bool',
+        desc: 'Turn the effector zone on or off live (e.g. switch-controlled wind fan or timed jump pad).',
+        example: `eff = entity.get_effector()
+if eff:
+    eff.enabled = False  # Temporarily disable pad`,
+      },
+      {
+        name: 'mode',
+        py: 'eff.mode',
+        type: 'str',
+        desc: 'One of "bounce", "impulse", "force", "radial", or "surface".',
+        parts: [
+          { name: '"bounce"', desc: 'Trampoline / spring pad (sets velocity along direction)' },
+          { name: '"impulse"', desc: 'Boost strip / speed ring (rapidly boosts up to strength)' },
+          { name: '"force"', desc: 'Wind tunnel / conveyor (continuous acceleration)' },
+          { name: '"radial"', desc: 'Repulsor (>0) or black hole / gravity well (<0)' },
+          { name: '"surface"', desc: 'Mud/water slow (<1) or turbo surface (>1)' },
+        ],
+        example: `eff = entity.get_effector()
+if eff:
+    eff.mode = "force"
+    eff.strength = 30.0`,
+      },
+      {
+        name: 'direction',
+        py: 'eff.direction',
+        type: 'Vec2',
+        desc: 'Directional push vector for bounce, impulse, and force modes (normalized automatically).',
+        parts: [
+          { name: '.x', desc: 'Horizontal component (+X right, -X left)' },
+          { name: '.y', desc: 'Vertical component (+Y up, -Y down)' },
+        ],
+        note: 'Returns a Vec2 copy — assign a new Vec2 back to change X or Y individually.',
+        example: `from shawnty import Vec2
+eff = entity.get_effector()
+if eff:
+    # Flip horizontal direction while keeping vertical component
+    d = eff.direction
+    eff.direction = Vec2(-d.x, d.y)`,
+      },
+      {
+        name: 'strength',
+        py: 'eff.strength',
+        type: 'float',
+        desc: 'Launch speed (bounce/impulse), acceleration in u/s² (force/radial), or speed multiplier (surface).',
+        example: `eff = entity.get_effector()
+if eff:
+    eff.strength *= 1.5  # Overcharge by 50%`,
+      },
+      {
+        name: 'preserve_perpendicular',
+        py: 'eff.preserve_perpendicular',
+        type: 'bool',
+        desc: 'Keep perpendicular velocity in bounce mode (True = bouncy trampoline, False = fixed-angle launch cannon).',
+      },
+      {
+        name: 'layer_mask',
+        py: 'eff.layer_mask',
+        type: 'int',
+        desc: '32-bit Physics Layer filter mask deciding which colliders are affected.',
+      },
+    ],
+    methods: [],
+    examples: [
+      {
+        title: 'Toggle a wind fan every 2 seconds',
+        code: `import shawnty
+
+class TimedFan:
+    def OnStart(self, entity, input):
+        def toggle():
+            if not entity.is_alive():
+                return
+            eff = entity.get_effector()
+            if eff:
+                eff.enabled = not eff.enabled
+        shawnty.every(2.0, toggle)`,
       },
     ],
   },
@@ -1791,6 +1973,48 @@ class GameManager:
       },
     ],
   },
+  {
+    id: 'guide-effectors',
+    category: 'guide',
+    title: 'Recipe: 0ms Predicted Trampolines, Boost Pads & Gravity Wells',
+    subtitle: 'Zero-lag multiplayer physics zones authored in the Inspector or spawned from Python',
+    summary: 'Because Python scripts run only on the authoritative server, setting rb.velocity directly inside OnTriggerEnter introduces one round-trip of latency on the client. Instead, attach a Physics Effector component (or call entity.add_effector() from Python) so both client and server simulate the exact same bounce, boost, wind, radial pull, or surface drag at 0ms — and use Python alongside it for HUD feedback, scoring, cooldowns, or dynamic aiming.',
+    seeAlso: ['comp-effector', 'api-effector', 'comp-collider'],
+    examples: [
+      {
+        title: 'Editor-placed Bounce Pad + Python HUD feedback',
+        code: `# 1. On your Bounce Pad entity in the Inspector:
+#    - Add Component -> Collider (Is Trigger = True)
+#    - Add Component -> Physics Effector (Mode = Bounce, Direction = [0, 1], Strength = 21)
+# 2. Optionally attach a lightweight script for HUD/scoring or dynamic power-ups:
+import shawnty
+
+class SuperPad:
+    def OnTriggerEnter(self, entity, other, input):
+        if other.get_category() == "Player":
+            shawnty.set_hud("alert", "BOING!", x=24, y=56, color=(0.35, 0.92, 0.85), player=other)
+            shawnty.after(0.8, lambda: shawnty.clear_hud("alert", player=other))`,
+      },
+      {
+        title: 'Spawn a temporary 0ms predicted Shockwave / Gravity Well from Python',
+        code: `import shawnty
+from shawnty import Vec2
+
+class RepulsorAbility:
+    def OnUpdate(self, entity, dt, input):
+        if input.is_key_pressed(shawnty.KEY_E):
+            zone = shawnty.create_entity(
+                "RepulsorWave",
+                position=entity.position,
+                size=Vec2(5.0, 5.0),
+                collider="trigger",
+            )
+            # Positive strength pushes outward; negative strength pulls inward like a black hole
+            zone.add_effector(mode="radial", strength=45.0)
+            shawnty.after(0.35, lambda: zone.is_alive() and zone.destroy())`,
+      },
+    ],
+  },
 ];
 
 export const DOCS_BY_ID = Object.fromEntries(DOCS_ENTRIES.map((e) => [e.id, e]));
@@ -1885,6 +2109,8 @@ const PREFIX_TO_DOC = {
   raycast: 'api-raycast',
   sight: 'api-raycast',
   sensor: 'api-raycast',
+  eff: 'api-effector',
+  effector: 'api-effector',
   hit: 'api-raycasthit',
   Vec2: 'api-vec2',
 };
@@ -1895,6 +2121,7 @@ const DIRECT_SYMBOLS = {
   Entity: 'api-entity',
   Raycast: 'api-raycast',
   RaycastHit: 'api-raycasthit',
+  Effector: 'api-effector',
   Transform: 'api-transform',
   RigidBody: 'api-rigidbody',
   Collider: 'api-collider',
@@ -1975,4 +2202,8 @@ export const INSPECTOR_TOOLTIPS = {
   'raycast.rotateWithEntity': 'Rotate offset and direction with the entity Transform rotation (Python: ray.rotate_with_entity)',
   'raycast.hitTriggers': 'Detect trigger colliders as well as solid colliders (Python: ray.hit_triggers)',
   'raycast.layerMask': 'Only hit colliders whose Physics Layer is enabled here (Python: ray.layer_mask)',
+  'effector.mode': 'Physics zone mode: bounce, impulse, force, radial, or surface (Python: eff.mode)',
+  'effector.strength': 'Launch speed, boost target, acceleration, radial force (+push/-pull), or surface multiplier (Python: eff.strength)',
+  'effector.preservePerpendicular': 'Keep perpendicular speed on Bounce (Python: eff.preserve_perpendicular)',
+  'effector.layerMask': 'Only affect bodies on these Physics Layers (Python: eff.layer_mask)',
 };

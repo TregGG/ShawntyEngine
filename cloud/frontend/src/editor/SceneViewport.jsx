@@ -596,6 +596,84 @@ export default function SceneViewport({
         }
       }
 
+      // Physics Effector gizmo (directional arrow / radial rings / surface stripes)
+      if (!uiMode && gizmos.colliders && entity.components?.effector && entity.components.effector.enabled !== false) {
+        const eff = entity.components.effector;
+        const mode = eff.mode || 'bounce';
+        const cRect = entity.components?.collider ? colliderRectToScreen(entity, rect, w, h) : rect;
+        const ecx = cRect.x + cRect.w / 2;
+        const ecy = cRect.y + cRect.h / 2;
+        const strength = Number(eff.strength ?? 21);
+        const effColor = mode === 'radial' && strength < 0
+          ? '#c084fc'
+          : mode === 'surface'
+            ? '#38bdf8'
+            : '#2dd4bf';
+
+        ctx.save();
+        ctx.strokeStyle = isSelected ? effColor : `${effColor}cc`;
+        ctx.fillStyle = isSelected ? effColor : `${effColor}cc`;
+        ctx.lineWidth = isSelected ? 2 : 1.5;
+
+        if (mode === 'bounce' || mode === 'impulse' || mode === 'force') {
+          const dir = Array.isArray(eff.direction) && eff.direction.length >= 2 ? eff.direction : [0, 1];
+          let dx = Number(dir[0]) || 0;
+          let dy = -(Number(dir[1]) || 0); // screen Y is inverted from world Y
+          const len = Math.hypot(dx, dy);
+          if (len < 1e-5) { dx = 0; dy = -1; } else { dx /= len; dy /= len; }
+          const arrowLen = Math.max(18, Math.min(48, Math.min(cRect.w, cRect.h) * 0.7 + 12));
+          const sx = ecx - dx * (arrowLen * 0.35);
+          const sy = ecy - dy * (arrowLen * 0.35);
+          const ex = ecx + dx * (arrowLen * 0.65);
+          const ey = ecy + dy * (arrowLen * 0.65);
+
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+
+          const ang = Math.atan2(ey - sy, ex - sx);
+          const head = 7;
+          ctx.beginPath();
+          ctx.moveTo(ex, ey);
+          ctx.lineTo(ex - head * Math.cos(ang - 0.55), ey - head * Math.sin(ang - 0.55));
+          ctx.lineTo(ex - head * Math.cos(ang + 0.55), ey - head * Math.sin(ang + 0.55));
+          ctx.closePath();
+          ctx.fill();
+
+          if (mode === 'impulse' || mode === 'force') {
+            const mx = (sx + ex) * 0.5;
+            const my = (sy + ey) * 0.5;
+            ctx.beginPath();
+            ctx.moveTo(mx - 5 * Math.cos(ang - 0.65), my - 5 * Math.sin(ang - 0.65));
+            ctx.lineTo(mx, my);
+            ctx.lineTo(mx - 5 * Math.cos(ang + 0.65), my - 5 * Math.sin(ang + 0.65));
+            ctx.stroke();
+          }
+        } else if (mode === 'radial') {
+          const rMax = Math.max(10, Math.min(cRect.w, cRect.h) * 0.42);
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.arc(ecx, ecy, rMax, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(ecx, ecy, rMax * 0.5, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.arc(ecx, ecy, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (mode === 'surface') {
+          ctx.globalAlpha = 0.28;
+          ctx.fillRect(cRect.x, cRect.y, cRect.w, cRect.h);
+          ctx.globalAlpha = 0.85;
+          ctx.setLineDash([3, 3]);
+          ctx.strokeRect(cRect.x + 2, cRect.y + 2, Math.max(0, cRect.w - 4), Math.max(0, cRect.h - 4));
+          ctx.setLineDash([]);
+        }
+        ctx.restore();
+      }
+
       // Selection outline (rotated in local space!)
       if (isSelected) {
         ctx.strokeStyle = entity._locked ? '#8F6F6D' : '#7BD0FF';

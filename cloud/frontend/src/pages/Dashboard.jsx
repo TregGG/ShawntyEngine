@@ -53,7 +53,7 @@ const TEMPLATES = [
   {
     id: 'space',
     name: 'Starfield Dogfight',
-    desc: 'Zero-G starfighter with ion thrusters, drifting asteroids, pulsing warp crystals, twin lasers, and warp dash.',
+    desc: 'Zero-G starfighter with ion thrusters, drifting asteroids, central gravity well, warp crystals, and twin lasers.',
     icon: Rocket,
     tone: 'primary',
   },

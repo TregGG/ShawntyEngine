@@ -11,6 +11,7 @@
 #include "../objects/components/rigidbodycomponent.h"
 #include "../objects/components/animator.h"
 #include "../objects/components/scriptcomponent.h"
+#include "../objects/components/effectorcomponent.h"
 #include "../objects/ui/uipanel.h"
 #include "../objects/ui/uitext.h"
 #include "../objects/ui/uibutton.h"
@@ -271,6 +272,19 @@ void LoadComponents(const json& compJson, EntityID entityId,
     }
     if (!rayComp.raycasts.empty()) {
         registry.AddComponent<RaycastComponent>(entityId, rayComp);
+    }
+
+    // Physics Effector (0ms client-predicted bounce pad / boost strip / wind / radial / surface)
+    if (compJson.contains("effector") && compJson["effector"].is_object()) {
+        const auto& ej = compJson["effector"];
+        EffectorComponent eff;
+        eff.enabled = ej.value("enabled", true);
+        eff.mode = EffectorComponent::ModeFromString(ej.value("mode", std::string("bounce")));
+        eff.direction = ReadVec2(ej, "direction", {0.0f, 1.0f});
+        eff.strength = ej.value("strength", 21.0f);
+        eff.preservePerpendicular = ej.value("preservePerpendicular", true);
+        eff.layerMask = ej.value("layerMask", (uint32_t)0xFFFFFFFF);
+        registry.AddComponent<EffectorComponent>(entityId, eff);
     }
 }
 
@@ -677,6 +691,19 @@ bool SceneSerializer::SaveScene(const std::string& filepath, const Scene* scene)
                     }
                     comps["raycasts"] = arr;
                 }
+            }
+
+            // Physics Effector
+            if (scene->registry.HasComponent<EffectorComponent>(eid)) {
+                const auto& eff = scene->registry.GetComponent<EffectorComponent>(eid);
+                json ej;
+                ej["enabled"] = eff.enabled;
+                ej["mode"] = EffectorComponent::ModeToString(eff.mode);
+                ej["direction"] = {eff.direction.x, eff.direction.y};
+                ej["strength"] = eff.strength;
+                ej["preservePerpendicular"] = eff.preservePerpendicular;
+                ej["layerMask"] = eff.layerMask;
+                comps["effector"] = ej;
             }
 
             entityJson["components"] = comps;

@@ -269,6 +269,29 @@ export const SNIPPET_CATEGORIES = [
         if other.get_category() == "Player":
             entity.destroy()`,
       },
+      {
+        label: 'Spawn Predicted Gravity Well / Repulsor',
+        desc: 'Create a 0ms client-predicted radial physics zone from Python',
+        tags: 'effector radial gravity black hole repulsor predicted bounce boost wind',
+        code: `well = shawnty.create_entity(
+            "GravityWell",
+            position=entity.position + shawnty.Vec2(3.0, 0.0),
+            size=shawnty.Vec2(4.0, 4.0),
+            collider="trigger",
+        )
+        well.add_effector(mode="radial", strength=-35.0)  # negative=pull, positive=push
+        shawnty.after(3.0, lambda: well.is_alive() and well.destroy())`,
+      },
+      {
+        label: 'Toggle / Tune Physics Effector Live',
+        desc: 'Enable, disable, re-aim, or scale a predicted Physics Effector at runtime',
+        tags: 'effector trampoline bounce boost pad wind fan toggle strength direction',
+        code: `eff = entity.get_effector()
+        if eff:
+            eff.enabled = not eff.enabled
+            eff.strength = 24.0
+            eff.direction = shawnty.Vec2(0.0, 1.0)`,
+      },
     ],
   },
   {

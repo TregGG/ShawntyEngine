@@ -175,12 +175,20 @@ namespace
             o.String(l.animator);
             o.String(l.clip);
         }
+        if (l.flags & NetLook::kEffector) {
+            o.Value(l.effectorMode);
+            o.Value(l.effectorFlags);
+            o.Signed(l.effDirX);
+            o.Signed(l.effDirY);
+            o.Signed(l.effStrength);
+            o.Value(l.effLayerMask);
+        }
     }
 
     NetLook ReadLook(In& in)
     {
         NetLook l;
-        l.flags = in.Value<uint8_t>();
+        l.flags = in.Value<uint16_t>();
         l.layer = in.Value<uint8_t>();
         if (l.layer >= static_cast<uint8_t>(Layer::Count)) in.Fail();
         l.width = in.Signed();
@@ -213,6 +221,15 @@ namespace
             l.animSpeed = in.Signed();
             l.animator = in.String();
             l.clip = in.String();
+        }
+        if (l.flags & NetLook::kEffector) {
+            l.effectorMode = in.Value<uint8_t>();
+            l.effectorFlags = in.Value<uint8_t>();
+            l.effDirX = in.Signed();
+            l.effDirY = in.Signed();
+            l.effStrength = in.Signed();
+            l.effLayerMask = in.Value<uint32_t>();
+            if (l.effectorMode > static_cast<uint8_t>(EffectorComponent::Mode::Surface)) in.Fail();
         }
         return l;
     }
@@ -350,6 +367,17 @@ NetState CaptureNetState(const EntityRegistryService& registry, EntityID e, bool
         s.look.animSpeed = ToFixed(a.GetSpeed(), 64.0f);
         s.look.animator = a.objectId.substr(0, kMaxString);
         s.look.clip = a.GetClipName().substr(0, kMaxString);
+    }
+    if (registry.HasComponent<EffectorComponent>(e)) {
+        const auto& eff = registry.GetComponent<EffectorComponent>(e);
+        s.look.flags |= NetLook::kEffector;
+        s.look.effectorMode = static_cast<uint8_t>(eff.mode);
+        s.look.effectorFlags = (eff.enabled ? NetLook::kEffEnabled : 0)
+                             | (eff.preservePerpendicular ? NetLook::kEffPreservePerp : 0);
+        s.look.effDirX = ToFixed(eff.direction.x, 64.0f);
+        s.look.effDirY = ToFixed(eff.direction.y, 64.0f);
+        s.look.effStrength = ToFixed(eff.strength, 64.0f);
+        s.look.effLayerMask = eff.layerMask;
     }
     return s;
 }

@@ -127,7 +127,7 @@ function platformerScene() {
       sprite: { objectId: 'bounce_pad', frameIndex: 0, layer: 'Foreground' },
       animator: makeAnim('bounce_pad', 1.0),
       collider: { autoBounds: true, isTrigger: true },
-      script: { path: 'scripts/bounce_pad.py', class: 'BouncePad', properties: { bounce_velocity: force } },
+      effector: { enabled: true, mode: 'bounce', direction: [0, 1], strength: force, preservePerpendicular: true },
     },
   });
 
@@ -203,11 +203,7 @@ function carScene() {
       sprite: { objectId: 'boost_pad', frameIndex: 0, layer: 'Background' },
       animator: makeAnim('boost_pad', 1.0),
       collider: { autoBounds: true, isTrigger: true },
-      script: {
-        path: 'scripts/boost_pad.py',
-        class: 'BoostPad',
-        properties: { boost_impulse: 9.0, dir_x: dirX, dir_y: dirY },
-      },
+      effector: { enabled: true, mode: 'impulse', direction: [dirX, dirY], strength: 22.0, preservePerpendicular: true },
     },
   });
 
@@ -315,6 +311,27 @@ function topdownScene() {
       // Respawning medkits
       makeMedkit('medkit_left', [-8.5, 0]),
       makeMedkit('medkit_right', [8.5, 0]),
+      // 0ms predicted speed zones (pure Physics Effector, no Python needed)
+      {
+        editorId: 'speed_pad_left',
+        name: 'Speed Zone West',
+        category: 'Environment',
+        components: {
+          transform: { position: [-5.0, 0], size: [2.0, 2.0], rotation: 0 },
+          collider: { autoBounds: true, isTrigger: true },
+          effector: { enabled: true, mode: 'surface', direction: [0, 1], strength: 1.5, preservePerpendicular: true },
+        },
+      },
+      {
+        editorId: 'speed_pad_right',
+        name: 'Speed Zone East',
+        category: 'Environment',
+        components: {
+          transform: { position: [5.0, 0], size: [2.0, 2.0], rotation: 0 },
+          collider: { autoBounds: true, isTrigger: true },
+          effector: { enabled: true, mode: 'surface', direction: [0, 1], strength: 1.5, preservePerpendicular: true },
+        },
+      },
     ],
     relationships: [],
   }, null, 2);
@@ -372,6 +389,17 @@ function spaceScene() {
       makeCrystal('crys_3', [8.5, 0.5]),
       makeCrystal('crys_4', [-3.5, 1.5]),
       makeCrystal('crys_5', [3.5, 1.5]),
+      // Central 0ms predicted radial gravity well (pure Physics Effector)
+      {
+        editorId: 'gravity_well',
+        name: 'Gravity Well',
+        category: 'Environment',
+        components: {
+          transform: { position: [0, 0], size: [4.2, 4.2], rotation: 0 },
+          collider: { autoBounds: true, isTrigger: true },
+          effector: { enabled: true, mode: 'radial', direction: [0, 1], strength: -12.0, preservePerpendicular: true },
+        },
+      },
     ],
     relationships: [],
   }, null, 2);
@@ -524,20 +552,6 @@ class Coin:
             self.collected = False
 `;
 
-const PLATFORMER_BOUNCE_SCRIPT = `"""Spring bounce pad that launches players upward on contact."""
-import shawnty
-
-
-class BouncePad:
-    bounce_velocity = 22.0
-
-    def OnTriggerEnter(self, entity, other, input):
-        rb = other.get_rigidbody()
-        if rb:
-            vel = rb.velocity
-            rb.velocity = shawnty.Vec2(vel.x, self.bounce_velocity)
-`;
-
 const PLATFORMER_HAZARD_SCRIPT = `"""Hazard spikes that send players safely back to spawn."""
 import shawnty
 
@@ -638,24 +652,6 @@ class FinishLine:
             color=(0.45, 0.95, 0.72),
             player=other,
         )
-`;
-
-const CAR_BOOST_PAD_SCRIPT = `"""Track boost strip that gives cars a forward speed kick."""
-import shawnty
-
-
-class BoostPad:
-    boost_impulse = 9.0
-    dir_x = 1.0
-    dir_y = 0.0
-
-    def OnTriggerEnter(self, entity, other, input):
-        if other.get_category() != "Player":
-            return
-        rb = other.get_rigidbody()
-        if rb:
-            push = shawnty.Vec2(self.dir_x, self.dir_y).normalized() * self.boost_impulse
-            rb.velocity = rb.velocity + push
 `;
 
 const TOPDOWN_PLAYER_SCRIPT = `"""Neon Arena Shooter player weapon, HP, and score HUD.
@@ -1055,7 +1051,6 @@ function addStarterAssets(projectId, template = 'platformer') {
     insert.run(projectId, 'scripts', 'player.py', PLATFORMER_PLAYER_SCRIPT);
     insert.run(projectId, 'scripts', 'mover.py', fs.readFileSync(path.join(LEGACY_DIR, 'assets', 'scripts__mover.py'), 'utf8'));
     insert.run(projectId, 'scripts', 'coin.py', PLATFORMER_COIN_SCRIPT);
-    insert.run(projectId, 'scripts', 'bounce_pad.py', PLATFORMER_BOUNCE_SCRIPT);
     insert.run(projectId, 'scripts', 'hazard.py', PLATFORMER_HAZARD_SCRIPT);
     insert.run(projectId, 'scripts', 'goal.py', PLATFORMER_GOAL_SCRIPT);
   } else if (key === 'car') {
@@ -1063,7 +1058,6 @@ function addStarterAssets(projectId, template = 'platformer') {
     insert.run(projectId, 'prefabs', 'player', carPlayerPrefab());
     insert.run(projectId, 'scripts', 'nitro.py', NITRO_SCRIPT);
     insert.run(projectId, 'scripts', 'lap_counter.py', LAP_COUNTER_SCRIPT);
-    insert.run(projectId, 'scripts', 'boost_pad.py', CAR_BOOST_PAD_SCRIPT);
   } else if (key === 'topdown') {
     insertSpritePack(insert, projectId, 'topdown');
     insert.run(projectId, 'prefabs', 'player', topdownPlayerPrefab(true));

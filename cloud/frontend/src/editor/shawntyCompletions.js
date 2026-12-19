@@ -56,6 +56,9 @@ const ENTITY_MEMBERS = [
   { label: 'get_controller', type: 'method', detail: '() -> Controller | None' },
   { label: 'get_raycast', type: 'method', detail: '(name="") -> Raycast | None' },
   { label: 'get_raycasts', type: 'method', detail: '() -> list[Raycast]' },
+  { label: 'get_effector', type: 'method', detail: '() -> Effector | None' },
+  { label: 'add_effector', type: 'method', detail: '(mode="bounce", direction=Vec2(0,1), strength=21.0, ...) -> Effector' },
+  { label: 'remove_effector', type: 'method', detail: '() -> None' },
   { label: 'get_script', type: 'method', detail: '(class_name="") -> Any' },
   { label: 'get_scripts', type: 'method', detail: '() -> list[Any]' },
   { label: 'get_input', type: 'method', detail: '() -> Input' },
@@ -143,6 +146,15 @@ const RAYCAST_MEMBERS = [
   { label: 'layer_mask', type: 'property', detail: 'int' },
 ];
 
+const EFFECTOR_MEMBERS = [
+  { label: 'enabled', type: 'property', detail: 'bool' },
+  { label: 'mode', type: 'property', detail: '"bounce"|"impulse"|"force"|"radial"|"surface"' },
+  { label: 'direction', type: 'property', detail: 'Vec2' },
+  { label: 'strength', type: 'property', detail: 'float' },
+  { label: 'preserve_perpendicular', type: 'property', detail: 'bool' },
+  { label: 'layer_mask', type: 'property', detail: 'int' },
+];
+
 const TRANSFORM_MEMBERS = [
   { label: 'position', type: 'property', detail: 'Vec2' },
   { label: 'local_position', type: 'property', detail: 'Vec2' },
@@ -217,6 +229,7 @@ export function createShawntyCompletionSource({ prefabs = [], scenes = [], sprit
       if (low === 'ray' || low === 'raycast' || low === 'sight' || low === 'sensor' || low.endsWith('_ray')) {
         return { from, options: RAYCAST_MEMBERS };
       }
+      if (low === 'eff' || low === 'effector') return { from, options: EFFECTOR_MEMBERS };
       if (low === 'tr' || low === 'trans' || low === 'transform') return { from, options: TRANSFORM_MEMBERS };
       return null;
     }

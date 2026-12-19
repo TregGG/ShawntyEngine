@@ -202,6 +202,7 @@ void EntityRegistryService::Update(float dt)
         RemoveComponent<ScriptComponent>(e);
         RemoveComponent<ControllerComponent>(e);
         RemoveComponent<RaycastComponent>(e);
+        RemoveComponent<EffectorComponent>(e);
 
         // Clean up editor ID mapping
         if (e < m_Slots.size() && !m_Slots[e].editorId.empty()) {
@@ -230,6 +231,7 @@ void EntityRegistryService::Shutdown()
     m_Scripts.clear();
     m_Controllers.clear();
     m_Raycasts.clear();
+    m_Effectors.clear();
     m_Slots.clear();
     m_FreeList.clear();
     m_PendingDestroy.clear();

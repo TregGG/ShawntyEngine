@@ -3,11 +3,93 @@
 #include "../../../core/enginedebug.h"
 #include "../../../objects/components/collidercomponent.h"
 #include "../../../objects/components/rigidbodycomponent.h"
+#include "../../../objects/components/effectorcomponent.h"
 #include "../raycast.h"
 #include <glm/geometric.hpp>
 #include <algorithm>
+#include <cmath>
 
 #include "../entityregistry/entityregistry.h"
+
+namespace {
+
+void ApplyEffectorToBody(EntityRegistryService& reg, EntityID effEnt, EntityID bodyEnt, float dt) {
+    if (!reg.HasComponent<EffectorComponent>(effEnt) || !reg.HasComponent<RigidBodyComponent>(bodyEnt)) return;
+    const auto& eff = reg.GetComponent<EffectorComponent>(effEnt);
+    if (!eff.enabled) return;
+
+    auto& rb = reg.GetComponent<RigidBodyComponent>(bodyEnt);
+    if (rb.GetType() != BodyType::Dynamic) return;
+
+    if (reg.HasComponent<ColliderComponent>(bodyEnt)) {
+        const auto& bodyCol = reg.GetComponent<ColliderComponent>(bodyEnt);
+        if ((eff.layerMask & (1u << bodyCol.GetLayer())) == 0) return;
+    }
+
+    glm::vec2 dir = eff.direction;
+    const float dLen = glm::length(dir);
+    dir = (dLen > 1e-5f) ? (dir / dLen) : glm::vec2(0.0f, 1.0f);
+
+    glm::vec2 vel = rb.GetVelocity();
+    switch (eff.mode) {
+        case EffectorComponent::Mode::Bounce: {
+            const float proj = glm::dot(vel, dir);
+            if (eff.strength >= 0.0f ? (proj < eff.strength * 0.9f) : (proj > eff.strength * 0.9f)) {
+                if (eff.preservePerpendicular) {
+                    const glm::vec2 perp = vel - dir * proj;
+                    vel = perp + dir * eff.strength;
+                } else {
+                    vel = dir * eff.strength;
+                }
+                rb.SetVelocity(vel);
+            }
+            break;
+        }
+        case EffectorComponent::Mode::Impulse: {
+            const float proj = glm::dot(vel, dir);
+            const float target = std::abs(eff.strength);
+            const glm::vec2 effDir = eff.strength >= 0.0f ? dir : -dir;
+            const float curAlong = glm::dot(vel, effDir);
+            if (curAlong < target) {
+                const float kick = std::min(target - curAlong, std::max(target * 10.0f * dt, target * 0.45f));
+                vel += effDir * kick;
+                rb.SetVelocity(vel);
+            }
+            (void)proj;
+            break;
+        }
+        case EffectorComponent::Mode::Force: {
+            vel += dir * (eff.strength * dt);
+            rb.SetVelocity(vel);
+            break;
+        }
+        case EffectorComponent::Mode::Radial: {
+            if (!reg.HasComponent<TransformComponent>(effEnt) || !reg.HasComponent<TransformComponent>(bodyEnt)) return;
+            const glm::vec2 delta = reg.GetComponent<TransformComponent>(bodyEnt).GetWorldPosition()
+                - reg.GetComponent<TransformComponent>(effEnt).GetWorldPosition();
+            const float dist = glm::length(delta);
+            if (dist > 0.05f) {
+                vel += (delta / dist) * (eff.strength * dt);
+                rb.SetVelocity(vel);
+            }
+            break;
+        }
+        case EffectorComponent::Mode::Surface: {
+            // strength < 1 slows down (e.g. 0.4 mud), strength > 1 accelerates gently (e.g. 1.4 speed zone)
+            const float mult = std::clamp(eff.strength, 0.05f, 4.0f);
+            if (mult < 1.0f) {
+                const float damp = std::exp(-(1.0f - mult) * 10.0f * dt);
+                rb.SetVelocity(vel * damp);
+            } else if (mult > 1.0f && glm::length(vel) > 0.1f) {
+                const float boost = 1.0f + (mult - 1.0f) * 3.0f * dt;
+                rb.SetVelocity(vel * boost);
+            }
+            break;
+        }
+    }
+}
+
+} // namespace
 
 // ============================
 // Internal Quadtree Node
@@ -164,6 +246,16 @@ void PhysicsSystem::Update(float dt) {
     CheckCollisions();
     DispatchEvents();
 
+    // 2b. Data-driven Physics Effectors (predicted identically on client & server)
+    for (const auto& ev : m_Collisions) {
+        if (m_Registry->HasComponent<EffectorComponent>(ev.a)) {
+            ApplyEffectorToBody(*m_Registry, ev.a, ev.b, dt);
+        }
+        if (m_Registry->HasComponent<EffectorComponent>(ev.b)) {
+            ApplyEffectorToBody(*m_Registry, ev.b, ev.a, dt);
+        }
+    }
+
     // 3. Mathematical Displacement (Avoiding intersections continuously)
     for (const auto& ev : m_Collisions) {
         auto& colA = m_Registry->GetComponent<ColliderComponent>(ev.a);
@@ -298,9 +390,19 @@ void PhysicsSystem::StepBody(EntityID entity, float dt) {
         if (!m_Registry->HasComponent<ColliderComponent>(other) || !m_Registry->HasComponent<TransformComponent>(other)) continue;
 
         const auto& colB = m_Registry->GetComponent<ColliderComponent>(other);
-        if (colB.IsTrigger()) continue;
         if ((colA.GetLayerMask() & (1u << colB.GetLayer())) == 0 ||
             (colB.GetLayerMask() & (1u << colA.GetLayer())) == 0) continue;
+
+        glm::vec2 normal(0.0f);
+        float depth = 0.0f;
+        if (!CalculateManifold(entity, other, normal, depth)) continue;
+
+        // Apply any overlapping Physics Effector during client-side prediction replay too
+        if (m_Registry->HasComponent<EffectorComponent>(other)) {
+            ApplyEffectorToBody(*m_Registry, other, entity, dt);
+        }
+
+        if (colB.IsTrigger()) continue;
 
         if (m_PlayersTransparent && layerA == Layer::Player) {
             Layer layerB = Layer::Foreground;
@@ -309,10 +411,6 @@ void PhysicsSystem::StepBody(EntityID entity, float dt) {
             }
             if (layerB == Layer::Player) continue;
         }
-
-        glm::vec2 normal(0.0f);
-        float depth = 0.0f;
-        if (!CalculateManifold(entity, other, normal, depth)) continue;
 
         transform.position += normal * depth;
 

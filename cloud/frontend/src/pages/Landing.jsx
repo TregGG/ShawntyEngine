@@ -153,9 +153,9 @@ const COMPONENT_DOCS = [
   { name: 'Transform & Camera', desc: 'Position, rotation, scale, and viewport framing', to: '/docs/comp-transform' },
   { name: 'Sprite & Animator', desc: 'Texture slicing, frame clips, and draw order', to: '/docs/comp-animator' },
   { name: 'RigidBody & Collider', desc: 'Gravity, damping, triggers, and layer masks', to: '/docs/comp-collider' },
+  { name: 'Physics Effector', desc: '0ms predicted bounce pads, boost strips, wind & gravity wells', to: '/docs/comp-effector' },
   { name: 'Raycast Sensor', desc: 'Visual line checks referenced straight in Python', to: '/docs/comp-raycast' },
-  { name: 'Inspector Exports', desc: 'Expose sliders, prefabs, and layers from scripts', to: '/docs/api-exports' },
-  { name: 'Shawnty Python API', desc: 'Spawning, timers, input, and collision hooks', to: '/docs/api-shawnty' },
+  { name: 'Shawnty Python API', desc: 'Spawning, timers, input, effectors, and collision hooks', to: '/docs/api-shawnty' },
 ];
 
 const TEMPLATES = [
@@ -183,7 +183,7 @@ const TEMPLATES = [
   {
     id: 'space',
     name: 'Starfield Dogfight',
-    desc: 'Zero-G starfighter, drifting asteroids, pulsing warp crystals, twin lasers, and warp dash',
+    desc: 'Zero-G starfighter, drifting asteroids, central gravity well, warp crystals, and twin lasers',
     icon: Rocket,
     tone: 'primary',
   },
@@ -191,6 +191,7 @@ const TEMPLATES = [
 
 const QUICK_GUIDES = [
   { title: 'Platformer Controller', tag: 'Movement', to: '/docs/guide-platformer' },
+  { title: '0ms Predicted Effectors', tag: 'Physics', to: '/docs/guide-effectors' },
   { title: '2D Car Drift & Nitro', tag: 'Vehicles', to: '/docs/guide-car' },
   { title: 'Spawning Projectiles', tag: 'Combat', to: '/docs/guide-shoot' },
   { title: 'Ground Check Raycasts', tag: 'Physics', to: '/docs/guide-raycast' },

@@ -21,7 +21,10 @@ const { io: connect } = require('socket.io-client');
 
 const canHost = fs.existsSync(config.engineBin) &&
   spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-pid', 'true']).status === 0;
-const hasMagick = !spawnSync('magick', ['-version']).error;
+const magickBin = !spawnSync('magick', ['-version']).error
+  ? 'magick'
+  : (!spawnSync('convert', ['-version']).error ? 'convert' : null);
+const hasMagick = Boolean(magickBin);
 
 let url, alice, bob, project;
 const sockets = [];
@@ -117,7 +120,7 @@ test('asset names, types and contents are validated; duplicates conflict', async
 
 test('upload file names never reach a shell', { skip: !hasMagick }, async () => {
   const src = path.join(dataDir, 'src.png');
-  spawnSync('magick', ['-size', '8x8', 'xc:red', src]);
+  spawnSync(magickBin, ['-size', '8x8', 'xc:red', src]);
   const marker = path.join(dataDir, 'pwned');
   const form = new FormData();
   form.append('file', new Blob([fs.readFileSync(src)]), '$(touch pwned)`id`.png');

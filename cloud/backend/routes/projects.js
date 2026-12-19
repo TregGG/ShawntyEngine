@@ -6,7 +6,7 @@ const crypto = require('crypto');
 
 const { rateLimit } = require('express-rate-limit');
 const { buildProjectBundle } = require('../services/bundler');
-const { starterScene, addStarterAssets, normalizeTemplate } = require('../services/starter');
+const { starterScene, starterSettings, addStarterAssets, normalizeTemplate } = require('../services/starter');
 const serverManager = require('../services/serverManager');
 const { isSafeName, unwrapScene } = require('../lib/validate');
 const { requireProjectRole, normalizeRole } = require('../lib/access');
@@ -160,8 +160,8 @@ router.post('/', (req, res) => {
         const projectId = 'proj_' + crypto.randomBytes(6).toString('hex');
         const serverToken = 'token_' + crypto.randomBytes(16).toString('hex');
         
-        const stmt = db.prepare('INSERT INTO projects (id, name, owner_id, server_token, scene_data, join_code) VALUES (?, ?, ?, ?, ?, ?)');
-        stmt.run(projectId, name, req.user.id, serverToken, starterScene(template), db.newJoinCode());
+        const stmt = db.prepare('INSERT INTO projects (id, name, owner_id, server_token, scene_data, join_code, settings) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        stmt.run(projectId, name, req.user.id, serverToken, starterScene(template), db.newJoinCode(), JSON.stringify(starterSettings(template)));
         addStarterAssets(projectId, template);
         
         res.json({ id: projectId, name, serverToken, template });

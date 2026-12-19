@@ -89,6 +89,8 @@ after(async () => {
   sockets.forEach(s => s.close());
   serverManager.stopAll();
   await new Promise(r => setTimeout(r, 300));
+  io.disconnectSockets(true);
+  server.closeAllConnections?.();
   await io.close();
   db.close();
   fs.rmSync(dataDir, { recursive: true, force: true });
@@ -484,20 +486,57 @@ test('multiple scripts per entity and modular car controller run on a real serve
 });
 
 test('genre starter templates, project rename, and project delete work cleanly', async () => {
+  // Platformer template
+  const platRes = await api('POST', '/projects', { token: alice, body: { name: 'Skybound', template: 'platformer' } });
+  assert.equal(platRes.status, 200);
+  const platWs = await api('GET', `/projects/${platRes.json.id}/workspace`, { token: alice });
+  assert.ok(platWs.json.assets.textures.includes('hero_runner'));
+  assert.ok(platWs.json.assets.textures.includes('gold_coin'));
+  assert.ok(platWs.json.assets.scripts.includes('coin.py'));
+  assert.ok(platWs.json.settings.keybinds.length >= 3);
+
   // Car template
   const carRes = await api('POST', '/projects', { token: alice, body: { name: 'Racer', template: 'car' } });
   assert.equal(carRes.status, 200);
   const carWs = await api('GET', `/projects/${carRes.json.id}/workspace`, { token: alice });
   assert.equal(carWs.status, 200);
   assert.ok(carWs.json.assets.scripts.includes('nitro.py'));
+  assert.ok(carWs.json.assets.scripts.includes('lap_counter.py'));
+  assert.ok(carWs.json.assets.textures.includes('race_car'));
   const carPlayer = JSON.parse((await api('GET', `/projects/${carRes.json.id}/prefabs/player`, { token: alice })).json.content);
   assert.equal(carPlayer.prefab.components.controller.type, 'car');
 
   // Top-down template
   const tdRes = await api('POST', '/projects', { token: alice, body: { name: 'Arena', template: 'topdown' } });
   assert.equal(tdRes.status, 200);
+  const tdWs = await api('GET', `/projects/${tdRes.json.id}/workspace`, { token: alice });
+  assert.ok(tdWs.json.assets.scripts.includes('drone_patrol.py'));
+  assert.ok(tdWs.json.assets.textures.includes('cyber_trooper'));
   const tdPlayer = JSON.parse((await api('GET', `/projects/${tdRes.json.id}/prefabs/player`, { token: alice })).json.content);
   assert.equal(tdPlayer.prefab.components.controller.type, 'topdown');
+
+  // Space dogfight template
+  const spaceRes = await api('POST', '/projects', { token: alice, body: { name: 'Dogfight', template: 'space' } });
+  assert.equal(spaceRes.status, 200);
+  const spaceWs = await api('GET', `/projects/${spaceRes.json.id}/workspace`, { token: alice });
+  assert.ok(spaceWs.json.assets.scripts.includes('starfighter.py'));
+  assert.ok(spaceWs.json.assets.scripts.includes('asteroid_drift.py'));
+  assert.ok(spaceWs.json.assets.textures.includes('starfighter'));
+  const spacePlayer = JSON.parse((await api('GET', `/projects/${spaceRes.json.id}/prefabs/player`, { token: alice })).json.content);
+  assert.equal(spacePlayer.prefab.components.controller.type, 'spaceship');
+
+  // Verify every rich genre template boots cleanly on a real sandboxed game server with zero script errors
+  if (canHost) {
+    for (const projId of [platRes.json.id, carRes.json.id, tdRes.json.id, spaceRes.json.id]) {
+      gameLog = '';
+      const st = await api('POST', `/projects/${projId}/server/start`, { token: alice });
+      assert.equal(st.status, 200);
+      await waitForLog('info: Game server ready');
+      assert.ok(!gameLog.includes('Traceback'), `Python error booting ${projId}:\n${gameLog}`);
+      assert.ok(!gameLog.includes('Failed to load TGA'), `TGA load error booting ${projId}:\n${gameLog}`);
+      await api('POST', `/projects/${projId}/server/stop`, { token: alice });
+    }
+  }
 
   // Blank template
   const blankRes = await api('POST', '/projects', { token: alice, body: { name: 'Blank', template: 'blank' } });

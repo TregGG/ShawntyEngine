@@ -876,6 +876,10 @@
   gap: 16px;
 }
 
+.tf-dash-templates .tf-tpl-grid {
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+}
+
 .tf-tpl-card {
   text-align: left;
   display: flex;

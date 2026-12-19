@@ -377,13 +377,19 @@ void PhysicsSystem::UpdateMovers(uint32_t tick, bool carryDynamicBodies, EntityI
         const glm::vec2 nextPos = mover.EvaluatePosition(timeSec);
         const glm::vec2 delta = nextPos - prevPos;
 
-        // Carry Dynamic bodies standing on top of solid moving platforms identically on server & client
-        if (carryDynamicBodies && mover.carryBodies && (delta.x * delta.x + delta.y * delta.y) > 1e-10f
+        // Carry Dynamic bodies standing on top, AND sweep-push bodies beside the leading edge
+        // so a horizontally moving platform never pops a falling player back up onto its roof.
+        if (carryDynamicBodies && (delta.x * delta.x + delta.y * delta.y) > 1e-10f
             && m_Registry->HasComponent<ColliderComponent>(e)) {
             const auto& colP = m_Registry->GetComponent<ColliderComponent>(e);
             if (!colP.IsTrigger()) {
                 const auto pBounds = colP.GetBounds(trans);
-                auto carryOne = [&](EntityID bodyEnt) {
+                const float nextMinX = pBounds.minX + delta.x;
+                const float nextMaxX = pBounds.maxX + delta.x;
+                const float nextMinY = pBounds.minY + delta.y;
+                const float nextMaxY = pBounds.maxY + delta.y;
+
+                auto handleBody = [&](EntityID bodyEnt) {
                     if (bodyEnt == e || !m_Registry->IsAlive(bodyEnt)) return;
                     if (!m_Registry->HasComponent<RigidBodyComponent>(bodyEnt) ||
                         !m_Registry->HasComponent<ColliderComponent>(bodyEnt) ||
@@ -398,17 +404,32 @@ void PhysicsSystem::UpdateMovers(uint32_t tick, bool carryDynamicBodies, EntityI
                     auto& bTrans = m_Registry->GetComponent<TransformComponent>(bodyEnt);
                     const auto bBounds = colB.GetBounds(bTrans);
                     const bool horizOverlap = bBounds.maxX > pBounds.minX + 0.01f && bBounds.minX < pBounds.maxX - 0.01f;
-                    const bool standingOnTop = bBounds.minY >= pBounds.maxY - 0.14f && bBounds.minY <= pBounds.maxY + 0.14f;
-                    if (horizOverlap && standingOnTop && rb.GetVelocity().y <= 0.5f) {
+                    // Strictly on top (within 0.025u below top edge so already-falling bodies aren't snapped back!)
+                    const bool standingOnTop = bBounds.minY >= pBounds.maxY - 0.025f && bBounds.minY <= pBounds.maxY + 0.12f;
+
+                    if (mover.carryBodies && horizOverlap && standingOnTop && rb.GetVelocity().y <= 0.5f) {
                         bTrans.position += delta;
+                        return;
+                    }
+
+                    // Leading-edge horizontal sweep push: if the body's feet are already below the top
+                    // surface and the moving platform sweeps sideways into it, push it cleanly sideways
+                    // instead of letting minimum-penetration AABB resolution pop it back onto the roof.
+                    const bool vertBeside = bBounds.minY < nextMaxY - 0.02f && bBounds.maxY > nextMinY + 0.02f;
+                    if (vertBeside && std::abs(delta.x) > 1e-5f) {
+                        if (delta.x > 0.0f && bBounds.minX >= pBounds.maxX - 0.06f && bBounds.minX < nextMaxX) {
+                            bTrans.position.x += (nextMaxX - bBounds.minX) + 0.002f;
+                        } else if (delta.x < 0.0f && bBounds.maxX <= pBounds.minX + 0.06f && bBounds.maxX > nextMinX) {
+                            bTrans.position.x -= (bBounds.maxX - nextMinX) + 0.002f;
+                        }
                     }
                 };
 
                 if (onlyCarryEntity != 0) {
-                    carryOne(onlyCarryEntity);
+                    handleBody(onlyCarryEntity);
                 } else {
                     for (EntityID bodyEnt : m_Registry->ViewPhysicsObjects()) {
-                        carryOne(bodyEnt);
+                        handleBody(bodyEnt);
                     }
                 }
             }

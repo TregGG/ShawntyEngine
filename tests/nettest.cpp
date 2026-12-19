@@ -575,6 +575,29 @@ static void TestFuzz(int port, int rounds)
                             carriedDist, moverRollbacks);
                 CHECK(carriedDist > 0.4f, "player was not carried by moving platform (moved %.2f)", carriedDist);
                 CHECK(moverRollbacks == 0, "unexpected %u rollbacks while riding moving platform", moverRollbacks);
+
+                // Leading-edge fall test: place player just off the leading edge, slightly below the roof,
+                // while the platform sweeps toward them — verify they keep falling smoothly (never popped back up!).
+                const glm::vec2 spEdge = sr.GetComponent<TransformComponent>(moverPlat).position;
+                const glm::vec2 cpEdge = cr.GetComponent<TransformComponent>(clientPlat).position;
+                const float nextSpX = mv.EvaluatePosition(static_cast<double>(serverControl.GetServerTick() + 1) / 60.0).x;
+                const float moveSign = (nextSpX >= spEdge.x) ? 1.0f : -1.0f;
+                // Place player's inner edge 0.01u outside the leading edge and feet 0.04u below platform top
+                const float edgeOffset = moveSign * (1.5f + 0.5f + 0.01f);
+                const float fallStartY = spEdge.y + 0.3f + 0.5f - 0.04f;
+                str.position = {spEdge.x + edgeOffset, fallStartY};
+                ctr.position = {cpEdge.x + edgeOffset, fallStartY};
+                srb.SetVelocity({0.0f, -1.5f});
+                crb.SetVelocity({0.0f, -1.5f});
+                float highestY = fallStartY;
+                for (int i = 0; i < 12; ++i) {
+                    run(1);
+                    highestY = std::max(highestY, ctr.position.y);
+                }
+                std::printf("moving platform leading-edge fall: startY=%.2f, maxY=%.2f, endY=%.2f\n",
+                            fallStartY, highestY, ctr.position.y);
+                CHECK(highestY <= fallStartY + 0.02f, "falling player popped back onto moving platform (maxY=%.2f vs start=%.2f)", highestY, fallStartY);
+                CHECK(ctr.position.y < fallStartY - 0.3f, "player failed to fall past moving platform edge (endY=%.2f)", ctr.position.y);
             }
             sr.Destroy(moverPlat);
             for (int i = 0; i < 60 && find("SyncPlat") != 0; ++i) run(1);

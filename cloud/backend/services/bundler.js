@@ -117,4 +117,4 @@ function syncProjectToDisk(projectId, targetDir) {
   return true;
 }
 
-module.exports = { buildProjectBundle, syncProjectToDisk };
+module.exports = { buildProjectBundle, syncProjectToDisk, collectProjectFiles, EXTENSIONS };

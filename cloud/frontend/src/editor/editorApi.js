@@ -122,6 +122,73 @@ export const editorApi = {
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   },
 
+  // Shareable .spack package export / inspect / import
+  exportPackage: async (projectId, payload, fallbackName = 'package') => {
+    const token = getToken();
+    const res = await fetch(`${API_URL}/api/projects/${projectId}/packages/export`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload || {}),
+    });
+    if (!res.ok) {
+      let msg = `Package export failed (${res.status})`;
+      try {
+        const d = await res.json();
+        if (d?.error) msg = d.error;
+      } catch { /* ignore */ }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const rawName = payload?.name || fallbackName || 'package';
+    a.download = `${String(rawName).replace(/[^a-zA-Z0-9_-]/g, '_') || 'package'}.spack`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  },
+  inspectPackage: (projectId, file) => {
+    const fd = new FormData();
+    fd.append('package', file);
+    return request(`/api/projects/${projectId}/packages/inspect`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  importPackage: (projectId, file, selection) => {
+    const fd = new FormData();
+    fd.append('package', file);
+    if (selection) fd.append('selection', JSON.stringify(selection));
+    return request(`/api/projects/${projectId}/packages/import`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  inspectStandalonePackage: (file) => {
+    const fd = new FormData();
+    fd.append('package', file);
+    return request('/api/projects/inspect-package', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  importProjectFromPackage: (file, name = '', selection = null) => {
+    const fd = new FormData();
+    fd.append('package', file);
+    if (name.trim()) fd.append('name', name.trim());
+    if (selection) fd.append('selection', JSON.stringify(selection));
+    return request('/api/projects/import-package', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
   // Settings & Join code
   getSettings: (projectId) => request(`/api/projects/${projectId}/settings`),
   saveSettings: (projectId, settings) =>

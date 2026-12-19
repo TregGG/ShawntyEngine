@@ -1,5 +1,5 @@
 import { API_URL } from '../api';
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Plus,
@@ -20,10 +20,17 @@ import {
   Loader2,
   ExternalLink,
   Download,
+  Upload,
   Users,
+  Layers,
+  Box,
+  Code2,
+  Image as ImageIcon,
+  FileArchive,
 } from 'lucide-react';
 import BrandMark from '../components/BrandMark';
 import ShareModal from '../editor/ShareModal';
+import { editorApi } from '../editor/editorApi';
 
 const GITHUB_URL = 'https://github.com/TregGG/ShawntyEngine';
 const RELEASES_URL = `${GITHUB_URL}/releases`;
@@ -75,6 +82,21 @@ function formatDate(raw) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+const PKG_GROUPS = [
+  { key: 'scenes', label: 'Scenes', icon: Layers },
+  { key: 'prefabs', label: 'Prefabs', icon: Box },
+  { key: 'scripts', label: 'Python Scripts', icon: Code2 },
+  { key: 'objects', label: 'Sprites & Animations', icon: ImageIcon },
+  { key: 'textures', label: 'Standalone Textures', icon: ImageIcon },
+];
+
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${n} B`;
+}
+
 function getInitials(email) {
   if (!email) return 'SE';
   const local = email.split('@')[0] || 'SE';
@@ -114,6 +136,18 @@ const Dashboard = () => {
 
   // Share / collaborators modal
   const [shareTarget, setShareTarget] = useState(null);
+
+  // Import .spack as new project modal
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFile, setImportFile] = useState(null);
+  const [importName, setImportName] = useState('');
+  const [importInspecting, setImportInspecting] = useState(false);
+  const [importPreview, setImportPreview] = useState(null);
+  const [importSel, setImportSel] = useState({ scenes: [], prefabs: [], scripts: [], objects: [], textures: [] });
+  const [importSettings, setImportSettings] = useState(true);
+  const [importDragOver, setImportDragOver] = useState(false);
+  const [importingPkg, setImportingPkg] = useState(false);
+  const importFileRef = useRef(null);
 
   const navigate = useNavigate();
 
@@ -174,6 +208,7 @@ const Dashboard = () => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         setCreateOpen(false);
+        setImportOpen(false);
         setRenameTarget(null);
         setDeleteTarget(null);
       }
@@ -218,6 +253,97 @@ const Dashboard = () => {
     setNewName('');
     setNewTemplate(presetTemplate);
     setCreateOpen(true);
+  };
+
+  const openImportModal = () => {
+    setErrorMsg('');
+    setImportFile(null);
+    setImportName('');
+    setImportPreview(null);
+    setImportSel({ scenes: [], prefabs: [], scripts: [], objects: [], textures: [] });
+    setImportSettings(true);
+    setImportOpen(true);
+  };
+
+  const handleImportFileChosen = async (file) => {
+    if (!file) return;
+    setImportFile(file);
+    setImportPreview(null);
+    setErrorMsg('');
+    setImportInspecting(true);
+    try {
+      const summary = await editorApi.inspectStandalonePackage(file);
+      setImportPreview(summary);
+      if (!importName.trim()) {
+        setImportName((summary.packageName || file.name.replace(/\.(spack|zip)$/i, '').replace(/[_-]+/g, ' ')).trim().slice(0, 60));
+      }
+      setImportSel({
+        scenes: (summary.items?.scenes || []).map((i) => i.name),
+        prefabs: (summary.items?.prefabs || []).map((i) => i.name),
+        scripts: (summary.items?.scripts || []).map((i) => i.name),
+        objects: (summary.items?.objects || []).map((i) => i.name),
+        textures: (summary.items?.textures || []).map((i) => i.name),
+      });
+      setImportSettings(Boolean(summary.hasSettings));
+    } catch (err) {
+      setImportFile(null);
+      setErrorMsg(err.message || 'Could not inspect .spack archive.');
+    } finally {
+      setImportInspecting(false);
+    }
+  };
+
+  const toggleImportItem = (group, name) => {
+    setImportSel((prev) => {
+      const cur = prev[group] || [];
+      return { ...prev, [group]: cur.includes(name) ? cur.filter((x) => x !== name) : [...cur, name] };
+    });
+  };
+
+  const setImportGroupAll = (group, names, checked) => {
+    setImportSel((prev) => ({ ...prev, [group]: checked ? [...names] : [] }));
+  };
+
+  const importSelectedCount =
+    importSel.scenes.length +
+    importSel.prefabs.length +
+    importSel.scripts.length +
+    importSel.objects.length +
+    importSel.textures.length;
+
+  const importTotalInPackage = importPreview
+    ? PKG_GROUPS.reduce((sum, g) => sum + (importPreview.items?.[g.key]?.length || 0), 0)
+    : 0;
+
+  const handleImportPackageProject = async (e) => {
+    e.preventDefault();
+    if (!importFile || !importPreview) {
+      setErrorMsg('Choose a .spack package file to import.');
+      return;
+    }
+    if (importSelectedCount === 0 && !importSettings) {
+      setErrorMsg('Select at least one file or project setting to import.');
+      return;
+    }
+    setImportingPkg(true);
+    setErrorMsg('');
+    try {
+      const created = await editorApi.importProjectFromPackage(importFile, importName, {
+        scenes: importSel.scenes,
+        prefabs: importSel.prefabs,
+        scripts: importSel.scripts,
+        objects: importSel.objects,
+        textures: importSel.textures,
+        importSettings,
+      });
+      setImportOpen(false);
+      await fetchProjects();
+      if (created?.id) navigate(`/editor/${created.id}`);
+    } catch (err) {
+      setErrorMsg(err.message || 'Could not import .spack package.');
+    } finally {
+      setImportingPkg(false);
+    }
   };
 
   const handleCreateProject = async (e) => {
@@ -348,6 +474,11 @@ const Dashboard = () => {
               <Download size={15} strokeWidth={1.6} aria-hidden="true" />
               <span>Download Client</span>
             </a>
+
+            <button type="button" className="tf-btn-secondary" onClick={openImportModal} title="Create a new project from a shared .spack package">
+              <Upload size={15} strokeWidth={1.6} aria-hidden="true" />
+              <span>Import .spack</span>
+            </button>
 
             <button type="button" className="tf-btn-primary" onClick={() => openCreateModal('platformer')}>
               <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -499,10 +630,16 @@ const Dashboard = () => {
                     View all projects
                   </button>
                 ) : (
-                  <button type="button" className="tf-btn-primary" onClick={() => openCreateModal('platformer')}>
-                    <Plus size={15} strokeWidth={1.75} aria-hidden="true" />
-                    <span>New Project</span>
-                  </button>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button type="button" className="tf-btn-secondary" onClick={openImportModal} title="Create a new project from a shared .spack package">
+                      <Upload size={15} strokeWidth={1.6} aria-hidden="true" />
+                      <span>Import .spack</span>
+                    </button>
+                    <button type="button" className="tf-btn-primary" onClick={() => openCreateModal('platformer')}>
+                      <Plus size={15} strokeWidth={1.75} aria-hidden="true" />
+                      <span>New Project</span>
+                    </button>
+                  </div>
                 )}
               </section>
             ) : (
@@ -755,6 +892,196 @@ const Dashboard = () => {
                 <button type="submit" className="tf-btn-primary" disabled={creating}>
                   {creating && <Loader2 size={15} strokeWidth={1.75} className="se-spin" aria-hidden="true" />}
                   <span>{creating ? 'Creating…' : 'Create & Open Editor'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Import .spack as New Project Modal */}
+      {importOpen && (
+        <div className="tf-modal-backdrop" onClick={() => !importingPkg && setImportOpen(false)} role="presentation">
+          <div
+            className="tf-modal tf-modal-wide"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="import-pkg-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="tf-modal-header">
+              <h2 id="import-pkg-title">Import Project Package (.spack)</h2>
+              <button type="button" className="tf-icon-btn" onClick={() => !importingPkg && setImportOpen(false)} aria-label="Close modal">
+                <X size={16} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </div>
+            <form onSubmit={handleImportPackageProject} className="tf-modal-body">
+              {errorMsg && (
+                <div className="tf-alert" role="alert">
+                  <AlertCircle size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
+              <input
+                ref={importFileRef}
+                type="file"
+                accept=".spack,.zip"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) handleImportFileChosen(f);
+                }}
+              />
+
+              <div
+                className={`tf-pkg-dropzone${importDragOver ? ' is-over' : ''}${importPreview ? ' is-compact' : ''}`}
+                role="button"
+                tabIndex={0}
+                onClick={() => importFileRef.current?.click()}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') importFileRef.current?.click(); }}
+                onDragOver={(e) => { e.preventDefault(); setImportDragOver(true); }}
+                onDragLeave={() => setImportDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setImportDragOver(false);
+                  const f = e.dataTransfer?.files?.[0];
+                  if (f) handleImportFileChosen(f);
+                }}
+              >
+                <FileArchive size={importPreview ? 18 : 24} strokeWidth={1.5} aria-hidden="true" />
+                <div className="tf-pkg-drop-copy">
+                  <strong>
+                    {importInspecting
+                      ? 'Reading package contents...'
+                      : importPreview
+                        ? `${importPreview.packageName} (${formatBytes(importPreview.totalBytes)})`
+                        : 'Drop a .spack package here or click to browse'}
+                  </strong>
+                  <span>
+                    {importPreview
+                      ? `${importPreview.totalFiles} files${importPreview.sourceProject ? ` from ${importPreview.sourceProject}` : ''} · Click to choose another file`
+                      : 'Inspect and pick the exact files you want in your new project'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="tf-field">
+                <label htmlFor="import-spack-name">New project name</label>
+                <input
+                  id="import-spack-name"
+                  type="text"
+                  maxLength={60}
+                  placeholder="My Imported Game"
+                  value={importName}
+                  onChange={(e) => setImportName(e.target.value)}
+                />
+              </div>
+
+              {importPreview && (
+                <>
+                  <div className="tf-pkg-toolbar">
+                    {importPreview.hasSettings ? (
+                      <label className="tf-pkg-check-row">
+                        <input
+                          type="checkbox"
+                          checked={importSettings}
+                          onChange={(e) => setImportSettings(e.target.checked)}
+                        />
+                        <span>Include project settings (keybinds, physics layers)</span>
+                      </label>
+                    ) : (
+                      <span className="tf-pkg-count">Choose files to import</span>
+                    )}
+                    <button
+                      type="button"
+                      className="tf-pkg-link-btn"
+                      onClick={() => {
+                        if (importSelectedCount > 0 || importSettings) {
+                          setImportSel({ scenes: [], prefabs: [], scripts: [], objects: [], textures: [] });
+                          setImportSettings(false);
+                        } else {
+                          setImportSel({
+                            scenes: (importPreview.items?.scenes || []).map((i) => i.name),
+                            prefabs: (importPreview.items?.prefabs || []).map((i) => i.name),
+                            scripts: (importPreview.items?.scripts || []).map((i) => i.name),
+                            objects: (importPreview.items?.objects || []).map((i) => i.name),
+                            textures: (importPreview.items?.textures || []).map((i) => i.name),
+                          });
+                          setImportSettings(Boolean(importPreview.hasSettings));
+                        }
+                      }}
+                    >
+                      {importSelectedCount > 0 || importSettings ? 'Clear all' : `Select all (${importTotalInPackage})`}
+                    </button>
+                  </div>
+
+                  <div className="tf-pkg-groups">
+                    {PKG_GROUPS.map(({ key, label, icon: Icon }) => {
+                      const items = importPreview.items?.[key] || [];
+                      if (items.length === 0) return null;
+                      const names = items.map((i) => i.name);
+                      const chosen = importSel[key] || [];
+                      const allOn = chosen.length === items.length;
+                      return (
+                        <div key={key} className="tf-pkg-group">
+                          <div className="tf-pkg-group-head">
+                            <div className="tf-pkg-group-title">
+                              <Icon size={14} strokeWidth={1.6} aria-hidden="true" />
+                              <span>{label}</span>
+                              <span className="tf-pkg-count">{chosen.length}/{items.length}</span>
+                            </div>
+                            <button
+                              type="button"
+                              className="tf-pkg-link-btn"
+                              onClick={() => setImportGroupAll(key, names, !allOn)}
+                            >
+                              {allOn ? 'None' : 'All'}
+                            </button>
+                          </div>
+                          <div className="tf-pkg-list">
+                            {items.map((it) => {
+                              const checked = chosen.includes(it.name);
+                              return (
+                                <label key={it.name} className={`tf-pkg-item${checked ? ' is-checked' : ''}`}>
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleImportItem(key, it.name)}
+                                  />
+                                  <span className="tf-pkg-item-name">
+                                    {key === 'scenes' ? `${it.name}.scene` : it.name}
+                                  </span>
+                                  <span className="tf-pkg-item-meta">{formatBytes(it.bytes)}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              <div className="tf-modal-footer">
+                <button type="button" className="tf-btn-secondary" onClick={() => setImportOpen(false)} disabled={importingPkg}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="tf-btn-primary"
+                  disabled={importingPkg || importInspecting || !importPreview || (importSelectedCount === 0 && !importSettings)}
+                >
+                  {importingPkg && <Loader2 size={15} strokeWidth={1.75} className="se-spin" aria-hidden="true" />}
+                  <span>
+                    {importingPkg
+                      ? 'Importing...'
+                      : importPreview
+                        ? `Create Project (${importSelectedCount} File${importSelectedCount === 1 ? '' : 's'})`
+                        : 'Create Project from .spack'}
+                  </span>
                 </button>
               </div>
             </form>

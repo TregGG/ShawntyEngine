@@ -44,6 +44,7 @@ import {
   Terminal,
   BookOpen,
   Download,
+  Package,
 } from 'lucide-react';
 
 const RELEASES_URL = 'https://github.com/TregGG/ShawntyEngine/releases';
@@ -115,6 +116,7 @@ export default function EditorToolbar({
   collabPeers = [],
   selfSocketId = null,
   onOpenShare,
+  onOpenPackages,
 }) {
   const isViewer = role === 'viewer';
   const remotePeers = collabPeers.filter((p) => p.socketId !== selfSocketId);
@@ -603,6 +605,18 @@ export default function EditorToolbar({
               <span className="ed-collab-avatar is-more">+{remotePeers.length - 4}</span>
             )}
           </div>
+        )}
+
+        {!isViewer && onOpenPackages && (
+          <button
+            type="button"
+            className="ed-btn ed-btn-ghost ed-btn-sm"
+            onClick={() => onOpenPackages('export')}
+            title="Export or import shareable .spack packages"
+          >
+            <Package size={14} />
+            <span>Packages</span>
+          </button>
         )}
 
         {onOpenShare && (

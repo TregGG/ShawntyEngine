@@ -2055,3 +2055,204 @@
   color: var(--tf-on-surface-var);
   margin: 0;
 }
+
+/* Dashboard .spack Selective Import Modal */
+.tf-modal-wide {
+  max-width: 600px;
+}
+
+.tf-pkg-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 22px 16px;
+  border-radius: 8px;
+  border: 1.5px dashed var(--tf-outline);
+  background: var(--tf-surface-lowest);
+  color: var(--tf-on-surface-var);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color var(--tf-ease-state), background var(--tf-ease-state);
+}
+
+.tf-pkg-dropzone.is-compact {
+  flex-direction: row;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 12px 14px;
+  gap: 12px;
+}
+
+.tf-pkg-dropzone.is-over {
+  border-color: var(--tf-primary);
+  background: rgba(255, 84, 81, 0.06);
+  color: var(--tf-on-surface);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tf-pkg-dropzone:hover {
+    border-color: var(--tf-primary);
+    background: rgba(255, 84, 81, 0.06);
+    color: var(--tf-on-surface);
+  }
+}
+
+.tf-pkg-drop-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tf-pkg-drop-copy strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--tf-on-surface);
+}
+
+.tf-pkg-drop-copy span {
+  font-size: 12px;
+  color: var(--tf-on-surface-var);
+}
+
+.tf-pkg-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tf-pkg-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--tf-on-surface);
+  cursor: pointer;
+}
+
+.tf-pkg-check-row input[type="checkbox"] {
+  accent-color: var(--tf-primary);
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.tf-pkg-link-btn {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--tf-primary);
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tf-pkg-link-btn:hover {
+    text-decoration: underline;
+  }
+}
+
+.tf-pkg-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 270px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+
+.tf-pkg-group {
+  border: 1px solid var(--tf-outline-var);
+  border-radius: 8px;
+  background: var(--tf-surface-lowest);
+  overflow: hidden;
+}
+
+.tf-pkg-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  background: var(--tf-surface-high);
+  border-bottom: 1px solid var(--tf-outline-var);
+}
+
+.tf-pkg-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tf-on-surface);
+}
+
+.tf-pkg-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--tf-on-surface-var);
+  font-weight: 500;
+}
+
+.tf-pkg-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 140px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.tf-pkg-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  color: var(--tf-on-surface-var);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+}
+
+.tf-pkg-item:last-child {
+  border-bottom: none;
+}
+
+.tf-pkg-item.is-checked {
+  color: var(--tf-on-surface);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tf-pkg-item:hover {
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--tf-on-surface);
+  }
+}
+
+.tf-pkg-item input[type="checkbox"] {
+  accent-color: var(--tf-primary);
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.tf-pkg-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--tf-mono);
+  font-size: 12px;
+}
+
+.tf-pkg-item-meta {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--tf-on-surface-var);
+  flex-shrink: 0;
+}

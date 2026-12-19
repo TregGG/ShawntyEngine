@@ -5,7 +5,9 @@ const { authenticateToken } = require('../middleware/auth');
 const crypto = require('crypto');
 
 const { rateLimit } = require('express-rate-limit');
+const multer = require('multer');
 const { buildProjectBundle } = require('../services/bundler');
+const { buildSelectivePackage, inspectPackage, importPackageIntoProject } = require('../services/packages');
 const { starterScene, starterSettings, addStarterAssets, normalizeTemplate } = require('../services/starter');
 const serverManager = require('../services/serverManager');
 const { isSafeName, unwrapScene } = require('../lib/validate');
@@ -50,6 +52,87 @@ router.get('/by-token/:token/bundle', (req, res) => {
 });
 
 router.use(authenticateToken);
+
+const packageUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 25 * 1024 * 1024, files: 1 },
+    fileFilter: (req, file, cb) => {
+        const lower = String(file.originalname || '').toLowerCase();
+        const ok = lower.endsWith('.spack') || lower.endsWith('.zip');
+        cb(ok ? null : Object.assign(new Error('Only .spack or .zip package archives are supported'), { status: 400 }), ok);
+    },
+});
+
+const handlePackageUpload = (req, res, next) => {
+    packageUpload.single('package')(req, res, (err) => {
+        if (err) return res.status(err.status || 400).json({ error: err.message || 'Package upload failed' });
+        if (!req.file || !req.file.buffer) return res.status(400).json({ error: 'Attach a .spack file in field "package"' });
+        next();
+    });
+};
+
+// Inspect a standalone .spack archive before creating a new project from selected files
+router.post('/inspect-package', handlePackageUpload, (req, res) => {
+    try {
+        const summary = inspectPackage(req.file.buffer, null);
+        res.json(summary);
+    } catch (err) {
+        if (err.status) return res.status(err.status).json({ error: err.message });
+        console.error(err);
+        res.status(500).json({ error: 'Failed to inspect package' });
+    }
+});
+
+// Create a brand-new project directly from an uploaded .spack archive (full or selectively filtered)
+router.post('/import-package', handlePackageUpload, (req, res) => {
+    try {
+        const preview = inspectPackage(req.file.buffer, null);
+        let selection = null;
+        if (req.body?.selection) {
+            try {
+                const parsedSel = typeof req.body.selection === 'string'
+                    ? JSON.parse(req.body.selection)
+                    : req.body.selection;
+                if (parsedSel && typeof parsedSel === 'object') {
+                    selection = { ...parsedSel, overwrite: true };
+                }
+            } catch {
+                return res.status(400).json({ error: 'Invalid selection JSON' });
+            }
+        }
+        const requestedName = String(req.body?.name || '').trim();
+        const name = (requestedName || preview.packageName || 'Imported Project').slice(0, 60);
+        const id = 'proj_' + crypto.randomBytes(6).toString('hex');
+        const serverToken = 'srv_' + crypto.randomBytes(24).toString('hex');
+        const joinCode = crypto.randomBytes(4).toString('hex').toUpperCase();
+
+        const initScene = starterScene('blank');
+        const initSettings = JSON.stringify(starterSettings('blank'));
+        db.prepare('INSERT INTO projects (id, owner_id, name, server_token, join_code, scene_data, settings) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(id, req.user.id, name, serverToken, joinCode, initScene, initSettings);
+
+        // Seed minimal fallback assets only if the imported selection won't provide a player prefab
+        const willImportPlayer = selection && Array.isArray(selection.prefabs)
+            ? selection.prefabs.includes('player') && preview.items.prefabs.some((p) => p.name === 'player')
+            : preview.items.prefabs.some((p) => p.name === 'player');
+        if (!willImportPlayer) {
+            addStarterAssets(id, 'blank');
+        }
+
+        const result = importPackageIntoProject(id, req.file.buffer, selection);
+        res.json({
+            id,
+            name,
+            server_token: serverToken,
+            join_code: joinCode,
+            imported: result.imported,
+        });
+    } catch (err) {
+        if (err.status) return res.status(err.status).json({ error: err.message });
+        console.error(err);
+        res.status(500).json({ error: 'Failed to import package as new project' });
+    }
+});
 
 // Get user's owned projects first, then approved collaborations
 router.get('/', (req, res) => {
@@ -225,6 +308,63 @@ router.get('/:id/backup', (req, res) => {
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: "Server error" });
+    }
+});
+
+// Selective or full shareable .spack package export (editor+)
+router.post('/:id/packages/export', (req, res) => {
+    try {
+        const access = requireProjectRole(req.params.id, req.user.id, 'editor');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const pkg = buildSelectivePackage(access.project.id, req.body || {});
+        if (!pkg) return res.status(500).json({ error: "Failed to build package" });
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Content-Type', 'application/zip');
+        res.setHeader('Content-Disposition', `attachment; filename="${pkg.filename}"`);
+        res.send(pkg.buffer);
+    } catch (err) {
+        if (err.status) return res.status(err.status).json({ error: err.message });
+        console.error(err);
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+// Inspect a .spack package against this project before importing (editor+)
+router.post('/:id/packages/inspect', handlePackageUpload, (req, res) => {
+    try {
+        const access = requireProjectRole(req.params.id, req.user.id, 'editor');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const summary = inspectPackage(req.file.buffer, access.project.id);
+        res.json(summary);
+    } catch (err) {
+        if (err.status) return res.status(err.status).json({ error: err.message });
+        console.error(err);
+        res.status(500).json({ error: "Failed to inspect package" });
+    }
+});
+
+// Import selected (or all) assets/scenes from a .spack package into this project (editor+)
+router.post('/:id/packages/import', handlePackageUpload, (req, res) => {
+    try {
+        const access = requireProjectRole(req.params.id, req.user.id, 'editor');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        let selection = null;
+        if (req.body?.selection) {
+            try {
+                selection = typeof req.body.selection === 'string'
+                    ? JSON.parse(req.body.selection)
+                    : req.body.selection;
+            } catch {
+                return res.status(400).json({ error: "Invalid selection JSON" });
+            }
+        }
+        const result = importPackageIntoProject(access.project.id, req.file.buffer, selection);
+        serverManager.reloadServer(access.project.id);
+        res.json({ status: 'ok', ...result });
+    } catch (err) {
+        if (err.status) return res.status(err.status).json({ error: err.message });
+        console.error(err);
+        res.status(500).json({ error: "Failed to import package" });
     }
 });
 

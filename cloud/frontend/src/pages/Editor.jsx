@@ -36,6 +36,7 @@ import ConfirmModal from '../editor/ConfirmModal';
 import CommandPalette from '../editor/CommandPalette';
 import DocsDrawer from '../editor/DocsDrawer';
 import ShareModal from '../editor/ShareModal';
+import PackageModal from '../editor/PackageModal';
 import { DOCS_ENTRIES } from '../editor/docsData';
 import '../editor/editor.css';
 
@@ -127,6 +128,7 @@ export default function Editor() {
   const [scriptJump, setScriptJump] = useState(null); // { name, line, ts }
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [packageModal, setPackageModal] = useState(null); // null | 'export' | 'import'
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [docsOpen, setDocsOpen] = useState(false);
@@ -1544,6 +1546,8 @@ export default function Editor() {
       { id: 'act:scripts', group: 'Action', label: 'Open Python Script Editor', run: () => setScriptEditorOpen(true) },
       { id: 'act:settings', group: 'Action', label: 'Open Project Settings & Physics Layers', run: () => setSettingsOpen(true) },
       { id: 'act:share', group: 'Action', label: 'Share Project & Manage Collaborators', run: () => setShareOpen(true) },
+      { id: 'act:pkg_export', group: 'Action', label: 'Export Shareable .spack Package...', run: () => setPackageModal('export') },
+      { id: 'act:pkg_import', group: 'Action', label: 'Import .spack Package into Project...', run: () => setPackageModal('import') },
       { id: 'act:player', group: 'Action', label: 'Edit Player Prefab', run: openPlayerPrefab },
       { id: 'act:backup', group: 'Action', label: 'Download .spack Project Backup', run: handleDownloadBackup },
       { id: 'act:ui', group: 'Action', label: uiMode ? 'Switch to World Mode' : 'Switch to UI Canvas Mode', run: () => { setUiMode((u) => !u); setSelected(null); } },
@@ -1696,6 +1700,7 @@ export default function Editor() {
         collabPeers={collabPeers}
         selfSocketId={selfSocketId}
         onOpenShare={() => setShareOpen(true)}
+        onOpenPackages={(tab = 'export') => setPackageModal(tab)}
       />
 
       <SceneHierarchy
@@ -2189,6 +2194,26 @@ export default function Editor() {
       />
 
       <ConfirmModal config={confirmModal} onClose={() => setConfirmModal(null)} />
+
+      <PackageModal
+        open={Boolean(packageModal)}
+        initialTab={packageModal || 'export'}
+        onClose={() => setPackageModal(null)}
+        projectId={projectId}
+        projectName={projectName}
+        scenes={scenes}
+        assets={assets}
+        onImported={async (res) => {
+          await refreshWorkspace(false);
+          await spriteCache.refresh();
+          const impScenes = res?.imported?.scenes || [];
+          if (!editingPrefab && impScenes.includes(currentScene)) {
+            await loadSceneByName(currentScene);
+          }
+          addLog('Imported .spack package and reloaded project assets', 'info');
+          showToast('Package imported into project');
+        }}
+      />
 
       {toast && (
         <div className={`ed-toast is-${toast.kind}`} role="status" aria-live="polite">

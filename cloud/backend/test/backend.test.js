@@ -1107,3 +1107,123 @@ class EffectorTester:
     serverManager.stopServer(platProj.id);
   }
 });
+
+test('Shareable .spack packages: selective export, inspect, cross-project import, new-project import, and security checks', async () => {
+  const srcProj = (await api('POST', '/projects', { token: alice, body: { name: 'PkgSource', template: 'platformer' } })).json;
+  const dstProj = (await api('POST', '/projects', { token: bob, body: { name: 'PkgTarget', template: 'blank' } })).json;
+
+  // 1. Selective export of "player" prefab with auto-dependencies -> pulls in hero_runner object, sheet, anim, texture, and player.py!
+  const expRes = await api('POST', `/projects/${srcProj.id}/packages/export`, {
+    token: alice,
+    body: { name: 'hero_kit', prefabs: ['player'], includeDependencies: true, includeSettings: false },
+  });
+  assert.equal(expRes.status, 200);
+  const expEntries = new AdmZip(expRes.buf).getEntries().map((e) => e.entryName);
+  assert.ok(expEntries.includes('package.json'));
+  assert.ok(expEntries.includes('prefabs/player.prefab'));
+  assert.ok(expEntries.includes('scripts/player.py'));
+  assert.ok(expEntries.includes('objects/hero_runner.objasset'));
+  assert.ok(expEntries.includes('spritesheets/hero_runner.ssheet'));
+  assert.ok(expEntries.includes('animations/hero_runner.anim'));
+  assert.ok(expEntries.includes('textures/hero_runner.tga'));
+  assert.ok(!expEntries.includes('scenes/main.scene'), 'selective export should omit unselected scenes');
+
+  // Helper to upload multipart .spack package
+  const uploadPack = async (urlPath, token, buf, extraFields = {}) => {
+    const fd = new FormData();
+    fd.append('package', new Blob([buf], { type: 'application/zip' }), 'hero_kit.spack');
+    for (const [k, v] of Object.entries(extraFields)) fd.append(k, v);
+    const res = await fetch(`${url}/api${urlPath}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: fd,
+    });
+    return { status: res.status, json: await res.json().catch(() => null) };
+  };
+
+  // 2. Inspect against Bob's blank project (which already has a 'player' prefab, but not 'hero_runner' or 'player.py')
+  const insp = await uploadPack(`/projects/${dstProj.id}/packages/inspect`, bob, expRes.buf);
+  assert.equal(insp.status, 200);
+  assert.equal(insp.json.packageName, 'hero_kit');
+  assert.equal(insp.json.items.prefabs.find((p) => p.name === 'player')?.exists, true);
+  assert.equal(insp.json.items.objects.find((o) => o.name === 'hero_runner')?.exists, false);
+  assert.equal(insp.json.items.scripts.find((s) => s.name === 'player.py')?.exists, false);
+
+  // 3. Import with overwrite=false -> skips existing 'player' prefab, imports hero_runner + player.py
+  const impSkip = await uploadPack(`/projects/${dstProj.id}/packages/import`, bob, expRes.buf, {
+    selection: JSON.stringify({
+      scenes: [],
+      prefabs: ['player'],
+      scripts: ['player.py'],
+      objects: ['hero_runner'],
+      overwrite: false,
+    }),
+  });
+  assert.equal(impSkip.status, 200);
+  assert.deepEqual(impSkip.json.skipped.prefabs, ['player']);
+  assert.deepEqual(impSkip.json.imported.objects, ['hero_runner']);
+  assert.deepEqual(impSkip.json.imported.scripts, ['player.py']);
+  assert.ok(impSkip.json.imported.textures.some((t) => t.startsWith('hero_runner.')));
+
+  // 4. Import with overwrite=true -> overwrites 'player' prefab cleanly
+  const impOver = await uploadPack(`/projects/${dstProj.id}/packages/import`, bob, expRes.buf, {
+    selection: JSON.stringify({
+      scenes: [],
+      prefabs: ['player'],
+      scripts: [],
+      objects: [],
+      overwrite: true,
+    }),
+  });
+  assert.equal(impOver.status, 200);
+  assert.deepEqual(impOver.json.imported.prefabs, ['player']);
+
+  // 1b. Strict selective export with includeDependencies=false -> exports ONLY the exact file picked
+  const strictExp = await api('POST', `/projects/${srcProj.id}/packages/export`, {
+    token: alice,
+    body: { name: 'script_only', scripts: ['player.py'], includeDependencies: false, includeSettings: false },
+  });
+  assert.equal(strictExp.status, 200);
+  const strictEntries = new AdmZip(strictExp.buf).getEntries().map((e) => e.entryName);
+  assert.deepEqual(strictEntries.sort(), ['package.json', 'scripts/player.py']);
+
+  // 5. Full project backup -> standalone inspect + selective import as a brand-new project for Bob
+  const fullExp = await api('GET', `/projects/${srcProj.id}/backup`, { token: alice });
+  assert.equal(fullExp.status, 200);
+  const standaloneInsp = await uploadPack('/projects/inspect-package', bob, fullExp.buf);
+  assert.equal(standaloneInsp.status, 200);
+  assert.ok(standaloneInsp.json.items.scenes.some((s) => s.name === 'main'));
+  assert.ok(standaloneInsp.json.items.objects.some((o) => o.name === 'hero_runner'));
+
+  const newProjRes = await uploadPack('/projects/import-package', bob, fullExp.buf, {
+    name: 'Selective Platformer',
+    selection: JSON.stringify({
+      scenes: ['main'],
+      prefabs: ['player'],
+      scripts: ['player.py'],
+      objects: ['hero_runner'],
+      textures: [],
+      importSettings: true,
+    }),
+  });
+  assert.equal(newProjRes.status, 200);
+  assert.equal(newProjRes.json.name, 'Selective Platformer');
+  assert.deepEqual(newProjRes.json.imported.scenes, ['main']);
+  assert.deepEqual(newProjRes.json.imported.prefabs, ['player']);
+  assert.deepEqual(newProjRes.json.imported.scripts, ['player.py']);
+  assert.deepEqual(newProjRes.json.imported.objects, ['hero_runner']);
+  assert.equal(newProjRes.json.imported.settings, true);
+
+  // 6. Security: reject path traversal (real zip-slip bytes) & spoofed PNG texture payloads
+  const badPathZip = new AdmZip();
+  badPathZip.addFile('aa/evil.txt', Buffer.from('pwned'));
+  const badPathBuf = Buffer.from(badPathZip.toBuffer());
+  for (let off = badPathBuf.indexOf('aa/evil.txt'); off !== -1; off = badPathBuf.indexOf('aa/evil.txt', off + 1)) {
+    badPathBuf.write('../evil.txt', off, 'ascii');
+  }
+  assert.equal((await uploadPack(`/projects/${dstProj.id}/packages/inspect`, bob, badPathBuf)).status, 400);
+
+  const badPngZip = new AdmZip();
+  badPngZip.addFile('textures/fake.png', Buffer.from('not a real png binary header!!!'));
+  assert.equal((await uploadPack(`/projects/${dstProj.id}/packages/inspect`, bob, badPngZip.toBuffer())).status, 400);
+});

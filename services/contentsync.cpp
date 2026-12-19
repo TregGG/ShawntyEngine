@@ -8,8 +8,13 @@
 #include <set>
 #include <system_error>
 #include <cerrno>
+#ifdef _WIN32
+#include <process.h>
+#include <windows.h>
+#else
 #include <csignal>
 #include <unistd.h>
+#endif
 
 #define ENGINE_CLASS "ContentSync"
 #include "../core/enginedebug.h"
@@ -19,6 +24,30 @@ using namespace ContentLimits;
 
 namespace
 {
+    int CurrentPid()
+    {
+#ifdef _WIN32
+        return _getpid();
+#else
+        return static_cast<int>(getpid());
+#endif
+    }
+
+    bool IsProcessDead(int pid)
+    {
+        if (pid <= 0) return false;
+#ifdef _WIN32
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+        if (!h) return GetLastError() == ERROR_INVALID_PARAMETER;
+        DWORD code = 0;
+        const bool dead = GetExitCodeProcess(h, &code) && code != STILL_ACTIVE;
+        CloseHandle(h);
+        return dead;
+#else
+        return kill(pid, 0) != 0 && errno == ESRCH;
+#endif
+    }
+
     class Writer
     {
     public:
@@ -443,9 +472,14 @@ bool ContentServer::OnPacket(NetworkService& net, ENetPeer* peer, const void* da
 // ============================================================
 fs::path ContentClient::DefaultCacheDir()
 {
+#ifdef _WIN32
+    if (const char* local = std::getenv("LOCALAPPDATA"); local && *local) return fs::path(local) / "ShawntyEngine" / "cache";
+    return fs::temp_directory_path() / "shawnty-cache";
+#else
     if (const char* dir = std::getenv("XDG_CACHE_HOME"); dir && *dir) return fs::path(dir) / "shawnty";
     if (const char* home = std::getenv("HOME"); home && *home) return fs::path(home) / ".cache" / "shawnty";
     return fs::temp_directory_path() / "shawnty-cache";
+#endif
 }
 
 ContentClient::ContentClient(fs::path cacheDir) : m_CacheDir(std::move(cacheDir)) {}
@@ -615,7 +649,7 @@ void ContentClient::OnChunk(NetworkService& net, const uint8_t* data, size_t siz
 
     std::error_code ec;
     fs::create_directories(m_CacheDir / "blobs", ec);
-    const fs::path temp = BlobPath(file.hash).string() + "." + std::to_string(getpid());
+    const fs::path temp = BlobPath(file.hash).string() + "." + std::to_string(CurrentPid());
     {
         std::ofstream out(temp, std::ios::binary);
         out.write(reinterpret_cast<const char*>(m_Buffer.data()), static_cast<std::streamsize>(m_Buffer.size()));
@@ -635,7 +669,7 @@ void ContentClient::Finish()
     // Each process and version has its own folder, so nothing in use is ever modified
     const fs::path previous = m_ProjectDir;
     const fs::path dir = m_CacheDir / "projects"
-        / (ToHex(m_Version).substr(0, 16) + "-" + std::to_string(getpid()) + "-" + std::to_string(++m_Generation));
+        / (ToHex(m_Version).substr(0, 16) + "-" + std::to_string(CurrentPid()) + "-" + std::to_string(++m_Generation));
     std::error_code ec;
     fs::remove_all(dir, ec);
     for (const char* sub : {"scenes", "textures", "spritesheets", "animations", "objects", "prefabs"})
@@ -664,7 +698,7 @@ void ContentClient::PruneCache() const
         const auto dash = name.find('-');
         const int pid = dash == std::string::npos ? 0 : std::atoi(name.c_str() + dash + 1);
         std::error_code e;
-        if (pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) fs::remove_all(it->path(), e);
+        if (IsProcessDead(pid)) fs::remove_all(it->path(), e);
     }
 
     std::set<std::string> inUse;

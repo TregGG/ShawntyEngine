@@ -1,5 +1,8 @@
 #include "core/engine.h"
+#ifndef SHAWNTY_CLIENT_ONLY
 #include "core/serverengine.h"
+#include "test/servertestgame.h"
+#endif
 #include "core/projectpaths.h"
 #include "core/devevents.h"
 #include "core/probe.h"
@@ -7,7 +10,6 @@
 #include "services/cloudclient.h"
 #include "levels/datadrivenscene.h"
 #include "test/testgame.h"
-#include "test/servertestgame.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -98,6 +100,10 @@ int main(int argc, char** argv)
     if (!probe.empty()) return RunProbe(probe, probeSeconds, probeKeys);
 
     if (isServer) {
+#ifdef SHAWNTY_CLIENT_ONLY
+        fprintf(stderr, "This binary is a standalone ShawntyEngine client (built without server/Python support).\n");
+        return 1;
+#else
         ServerEngine engine;
         ServerTestGame game;
         
@@ -112,6 +118,7 @@ int main(int argc, char** argv)
 
         engine.Run();
         engine.Shutdown();
+#endif
     } else {
         Engine engine;
         TestGame game;

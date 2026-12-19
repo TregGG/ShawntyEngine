@@ -4,7 +4,9 @@
 #include <string>
 #include <unordered_map>
 #include "../services/base/physics/physicssystem.h"
+#ifndef SHAWNTY_CLIENT_ONLY
 #include "../scripting/scriptengine.h"
+#endif
 #include "../services/replication.h"
 
 class AssetManager;
@@ -45,9 +47,11 @@ public:
     PhysicsSystem& GetPhysics() { return m_Physics; }
     const PhysicsSystem& GetPhysics() const { return m_Physics; }
 
+#ifndef SHAWNTY_CLIENT_ONLY
     // Access scripting system
     ScriptEngine& GetScriptEngine() { return m_ScriptEngine; }
     const ScriptEngine& GetScriptEngine() const { return m_ScriptEngine; }
+#endif
 
     // Get the scene file path
     const std::string& GetSceneFilePath() const { return m_SceneFilePath; }
@@ -70,7 +74,9 @@ private:
 
     std::string m_SceneFilePath;
     PhysicsSystem m_Physics;
+#ifndef SHAWNTY_CLIENT_ONLY
     ScriptEngine m_ScriptEngine;
+#endif
     std::vector<EntityID> m_SceneEntities;
     std::vector<NetState> m_SceneBaseline;
     void DispatchContacts();

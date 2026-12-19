@@ -16,7 +16,9 @@ class EventService;
 class NetworkService;
 class NetworkControl;
 
+#ifndef SHAWNTY_CLIENT_ONLY
 #include "../scripting/bindings.h"
+#endif
 
 class Game
 {
@@ -42,7 +44,9 @@ public:
     void SetNetworkServices(NetworkService* ns, NetworkControl* nc) { 
         m_NetService = ns; 
         m_NetControl = nc; 
+#ifndef SHAWNTY_CLIENT_ONLY
         SetNetworkBindings(ns, nc);
+#endif
     }
 
 protected:

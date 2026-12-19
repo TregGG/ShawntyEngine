@@ -4,15 +4,19 @@
 #include "../core/input.h"
 #include "../core/projectpaths.h"
 #include "../core/devevents.h"
+#ifndef SHAWNTY_CLIENT_ONLY
 #include "../scripting/bindings.h"
+#endif
 #include "../objects/components/collidercomponent.h"
 #include "../objects/components/scriptcomponent.h"
 #include <algorithm>
 #include <GLFW/glfw3.h>
+#ifndef _WIN32
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
 #include <fcntl.h>
+#endif
 #include <cstring>
 #include <fstream>
 #include <utility>
@@ -79,6 +83,7 @@ void DataDrivenScene::OnEnter()
         return;
     }
 
+#ifndef SHAWNTY_CLIENT_ONLY
     // --- Initialize ScriptEngine and attach scripts ---
     m_ScriptEngine.Init();
     m_ScriptEngine.BindRegistry(&registry);
@@ -90,6 +95,7 @@ void DataDrivenScene::OnEnter()
 
     // Call OnStart on all attached scripts
     m_ScriptEngine.StartPendingScripts();
+#endif
 
     // Start listening for UDP hot-reload triggers if enabled
     InitUdpListener();
@@ -100,8 +106,10 @@ void DataDrivenScene::OnExit()
     ShutdownUdpListener();
     m_PlayerEvents.clear();
     m_Time = 0.0;
+#ifndef SHAWNTY_CLIENT_ONLY
     m_ScriptEngine.Shutdown();
     if (GetScriptScene() == this) SetScriptScene(nullptr);
+#endif
     m_EditorIdMap.clear();
     m_SceneEntities.clear();
     m_SceneBaseline.clear();
@@ -117,7 +125,9 @@ void DataDrivenScene::Update(float deltatime)
     deltatime = std::min(deltatime, 0.1f);
 
     // Update script engine input pointer (may change between frames)
+#ifndef SHAWNTY_CLIENT_ONLY
     m_ScriptEngine.SetInput(m_Input);
+#endif
 
     // Camera movement with arrow keys
     glm::vec2 cameraDir(0.0f);
@@ -155,12 +165,17 @@ void DataDrivenScene::Update(float deltatime)
     }
 
     registry.Update(deltatime);
+#ifndef SHAWNTY_CLIENT_ONLY
     m_ScriptEngine.RemoveDead();
+#endif
 }
 
 // Scripts see contacts after each physics step, so they can't disturb it
 void DataDrivenScene::DispatchContacts()
 {
+#ifdef SHAWNTY_CLIENT_ONLY
+    return;
+#else
     if (!m_ScriptsEnabled) return;
     const auto isTrigger = [this](EntityID e) {
         return registry.HasComponent<ColliderComponent>(e) && registry.GetComponent<ColliderComponent>(e).IsTrigger();
@@ -174,10 +189,15 @@ void DataDrivenScene::DispatchContacts()
     };
     report(m_Physics.GetBegunContacts(), "OnTriggerEnter", "OnCollisionEnter");
     report(m_Physics.GetEndedContacts(), "OnTriggerExit", "OnCollisionExit");
+#endif
 }
 
 void DataDrivenScene::RunScripts(float deltatime)
 {
+#ifdef SHAWNTY_CLIENT_ONLY
+    (void)deltatime;
+    return;
+#else
     if (!m_ScriptsEnabled) return;
     SetScriptScene(this);
     if (registry.GetCreatedCount() != m_SeenCreated) {
@@ -190,6 +210,7 @@ void DataDrivenScene::RunScripts(float deltatime)
     m_ScriptEngine.UpdateAll(deltatime);
     m_ScriptEngine.RunTimers(deltatime);
     EndScriptInputFrame();
+#endif
 }
 
 void DataDrivenScene::NotifyPlayer(EntityID player, bool joined)
@@ -263,6 +284,9 @@ void DataDrivenScene::SetUdpListenerEnabled(bool enabled)
 
 void DataDrivenScene::InitUdpListener()
 {
+#ifdef _WIN32
+    return;
+#else
     if (!m_UdpListenerEnabled) return;
     if (m_UdpSocket >= 0) return; // Already listening!
 
@@ -288,19 +312,25 @@ void DataDrivenScene::InitUdpListener()
     } else {
         ENGINE_ERROR("Failed to create UDP socket for live sync");
     }
+#endif
 }
 
 void DataDrivenScene::ShutdownUdpListener()
 {
+#ifndef _WIN32
     if (m_UdpSocket >= 0) {
         close(m_UdpSocket);
         m_UdpSocket = -1;
         ENGINE_LOG("UDP live sync listener closed");
     }
+#endif
 }
 
 void DataDrivenScene::PollUdpReload()
 {
+#ifdef _WIN32
+    return;
+#else
     if (m_UdpSocket < 0) return;
 
     // Several saves can be queued; one reload covers them all
@@ -324,4 +354,5 @@ void DataDrivenScene::PollUdpReload()
     if (!reload || (OnBeforeReload && !OnBeforeReload())) return;
     ENGINE_LOG("UDP trigger packet received: reloading scene!");
     Reload();
+#endif
 }

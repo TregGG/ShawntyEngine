@@ -1,0 +1,242 @@
+name: Release Native Client (Linux & Windows)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+        type: string
+      prerelease:
+        description: 'Mark release as pre-release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-client-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-linux:
+    name: Build Linux Client (x64)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy \
+            build-essential pkg-config libglfw3-dev libgl1-mesa-dev \
+            libfreetype6-dev libcurl4-openssl-dev patchelf
+
+      - name: Build standalone production client (no Python)
+        run: |
+          make -j"$(nproc)" BUILD=production CLIENT_ONLY=1 TARGET=ShawntyEngine
+          if ldd production/ShawntyEngine | grep -qi python; then
+            echo "ERROR: client binary unexpectedly linked against libpython" >&2
+            exit 1
+          fi
+
+      - name: Package ShawntyEngine-linux-x64.tar.gz
+        run: |
+          STAGE="dist/ShawntyEngine-linux-x64"
+          mkdir -p "$STAGE/lib" "$STAGE/assets/fonts"
+          cp production/ShawntyEngine "$STAGE/ShawntyEngine"
+          strip --strip-unneeded "$STAGE/ShawntyEngine"
+          chmod +x "$STAGE/ShawntyEngine"
+
+          # Bundle libglfw so users don't need libglfw3 installed; rely on standard system libGL/libcurl/libfreetype
+          GLFW_SO="$(ldd production/ShawntyEngine | awk '/libglfw\.so/{print $3}')"
+          if [[ -n "$GLFW_SO" && -f "$GLFW_SO" ]]; then
+            cp -L "$GLFW_SO" "$STAGE/lib/libglfw.so.3"
+            patchelf --set-rpath '$ORIGIN/lib' "$STAGE/ShawntyEngine"
+          fi
+
+          cp assets/comic.ttf "$STAGE/assets/"
+          cp assets/fonts/*.ttf "$STAGE/assets/fonts/"
+
+          cat > "$STAGE/README.txt" <<'EOF'
+          ShawntyEngine Native Client (Linux x64)
+          =======================================
+
+          Quick Start:
+            ./ShawntyEngine
+
+          By default, this release connects to:
+            https://shawntyengine.centralindia.cloudapp.azure.com
+
+          Optional CLI flags:
+            --connect <host:port/JOINCODE>   Join a room immediately
+            --guest                          Start directly in Guest mode
+            --name <DisplayName>             Set player display name
+            --api <https://your-server>      Override cloud API endpoint
+
+          In-Game Controls:
+            ESC   Pause Menu (Keybinds, Copy Room Link, Spawn Another Guest, Disconnect)
+            F3    Toggle Network & Physics Debug HUD
+
+          System requirements:
+            OpenGL 3.3+ graphics driver, libcurl4, libfreetype6 (preinstalled on most Linux desktops).
+          EOF
+
+          tar -czf ShawntyEngine-linux-x64.tar.gz -C dist ShawntyEngine-linux-x64
+          ls -lh ShawntyEngine-linux-x64.tar.gz
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-linux-x64
+          path: ShawntyEngine-linux-x64.tar.gz
+
+  build-windows:
+    name: Build Windows Client (x64)
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup MSYS2 UCRT64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            make
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-glfw
+            mingw-w64-ucrt-x86_64-freetype
+            mingw-w64-ucrt-x86_64-curl-winssl
+            mingw-w64-ucrt-x86_64-ntldd
+            zip
+
+      - name: Build standalone production client (Windows GUI, Schannel HTTPS)
+        shell: msys2 {0}
+        run: |
+          make -j"$(nproc)" OS=Windows_NT BUILD=production CLIENT_ONLY=1 WINDOWS_GUI=1 TARGET=ShawntyEngine
+
+      - name: Bundle DLLs and package ShawntyEngine-windows-x64.zip
+        shell: msys2 {0}
+        run: |
+          STAGE="dist/ShawntyEngine-windows-x64"
+          mkdir -p "$STAGE/assets/fonts"
+          cp production/ShawntyEngine.exe "$STAGE/ShawntyEngine.exe"
+          strip --strip-unneeded "$STAGE/ShawntyEngine.exe"
+
+          # Bundle every non-system UCRT64 DLL needed by ShawntyEngine.exe
+          ntldd -R production/ShawntyEngine.exe \
+            | awk '/=>/ {print $3}' \
+            | grep -i 'ucrt64' \
+            | sort -u \
+            | while read -r raw_dll; do
+                dll="$(cygpath -u "$raw_dll")"
+                if [[ -f "$dll" ]]; then
+                  cp -L "$dll" "$STAGE/"
+                fi
+              done
+          ls -la "$STAGE/"
+          ls "$STAGE"/*glfw*.dll "$STAGE"/*freetype*.dll "$STAGE"/*curl*.dll >/dev/null
+
+          cp assets/comic.ttf "$STAGE/assets/"
+          cp assets/fonts/*.ttf "$STAGE/assets/fonts/"
+
+          cat > "$STAGE/README.txt" <<'EOF'
+          ShawntyEngine Native Client (Windows x64)
+          =========================================
+
+          Quick Start:
+            1. Extract all files from this ZIP into a folder.
+            2. Double-click ShawntyEngine.exe.
+
+          By default, this release connects to:
+            https://shawntyengine.centralindia.cloudapp.azure.com
+
+          Optional CLI flags (from PowerShell or Command Prompt):
+            .\ShawntyEngine.exe --connect <host:port/JOINCODE>
+            .\ShawntyEngine.exe --guest --name Tester1
+            .\ShawntyEngine.exe --api http://localhost:3001
+
+          In-Game Controls:
+            ESC   Pause Menu (Keybinds, Copy Room Link, Spawn Another Guest, Disconnect)
+            F3    Toggle Network & Physics Debug HUD
+          EOF
+
+          (cd dist && zip -r ../ShawntyEngine-windows-x64.zip ShawntyEngine-windows-x64)
+          ls -lh ShawntyEngine-windows-x64.zip
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-windows-x64
+          path: ShawntyEngine-windows-x64.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download built client packages
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        working-directory: release-assets
+        run: |
+          sha256sum ShawntyEngine-linux-x64.tar.gz ShawntyEngine-windows-x64.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag }}"
+            PRERELEASE="${{ inputs.prerelease }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            PRERELEASE="false"
+            if [[ "$TAG" == *-* ]]; then
+              PRERELEASE="true"
+            fi
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ShawntyEngine Client ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          body: |
+            Standalone native multiplayer clients for **ShawntyEngine** (Linux x64 & Windows x64).
+            No Python installation or build tools required — extract and run!
+
+            - **Windows:** Download `ShawntyEngine-windows-x64.zip`, extract, and double-click `ShawntyEngine.exe`.
+            - **Linux:** Download `ShawntyEngine-linux-x64.tar.gz`, extract, and run `./ShawntyEngine`.
+            - Connects to `https://shawntyengine.centralindia.cloudapp.azure.com` by default.
+          files: |
+            release-assets/ShawntyEngine-linux-x64.tar.gz
+            release-assets/ShawntyEngine-windows-x64.zip
+            release-assets/SHA256SUMS.txt

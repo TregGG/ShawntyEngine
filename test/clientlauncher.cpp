@@ -16,6 +16,7 @@
 #include <random>
 
 #ifdef _WIN32
+#include <windows.h>
 #include <process.h>
 #else
 #include <unistd.h>
@@ -154,13 +155,30 @@ void DrawBadge(const char* text, ImVec4 bg, ImVec4 fg) {
 }
 
 std::string ResolveSelfExecutable(const std::string& argv0) {
-#ifndef _WIN32
+#ifdef _WIN32
+    char buf[MAX_PATH] = {0};
+    const DWORD len = ::GetModuleFileNameA(nullptr, buf, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) return std::string(buf, static_cast<size_t>(len));
+#else
     char buf[4096] = {0};
     const ssize_t len = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
     if (len > 0) return std::string(buf, static_cast<size_t>(len));
 #endif
     return argv0.empty() ? "./bin/framework" : argv0;
 }
+
+#ifdef _WIN32
+std::string QuoteWinArg(const std::string& arg) {
+    if (arg.find_first_of(" \t\"") == std::string::npos) return arg;
+    std::string out = "\"";
+    for (char c : arg) {
+        if (c == '"') out += "\\\"";
+        else out += c;
+    }
+    out += '"';
+    return out;
+}
+#endif
 
 } // namespace
 
@@ -280,9 +298,14 @@ void ClientLauncher::ApplyCharcoalVermilionTheme() {
 
 void ClientLauncher::LoadFonts() {
     ImGuiIO& io = ImGui::GetIO();
-    const auto findFont = [](const char* rel) -> std::string {
-        if (fs::exists(rel)) return rel;
-        // Also try alongside executable directory
+    const fs::path exeDir = fs::path(ResolveSelfExecutable(m_Options.executablePath)).parent_path();
+    const auto findFont = [&exeDir](const char* rel) -> std::string {
+        std::error_code ec;
+        if (fs::exists(rel, ec)) return rel;
+        if (!exeDir.empty()) {
+            const fs::path beside = exeDir / rel;
+            if (fs::exists(beside, ec)) return beside.string();
+        }
         return {};
     };
 
@@ -443,13 +466,21 @@ void ClientLauncher::SpawnGuestInstance(const std::string& optionalConnectAddr) 
     const std::string exe = ResolveSelfExecutable(m_Options.executablePath);
     const std::string guestName = MakeRandomGuestName();
 #ifdef _WIN32
-    std::vector<const char*> args = { exe.c_str(), "--guest", "--name", guestName.c_str(), "--api", m_ApiUrl.c_str() };
+    std::string cmdLine = QuoteWinArg(exe)
+        + " --guest --name " + QuoteWinArg(guestName)
+        + " --api " + QuoteWinArg(m_ApiUrl);
     if (!optionalConnectAddr.empty()) {
-        args.push_back("--connect");
-        args.push_back(optionalConnectAddr.c_str());
+        cmdLine += " --connect " + QuoteWinArg(optionalConnectAddr);
     }
-    args.push_back(nullptr);
-    _spawnv(_P_NOWAIT, exe.c_str(), args.data());
+    STARTUPINFOA si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    std::vector<char> mutableCmd(cmdLine.begin(), cmdLine.end());
+    mutableCmd.push_back('\0');
+    if (::CreateProcessA(exe.c_str(), mutableCmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        ::CloseHandle(pi.hThread);
+        ::CloseHandle(pi.hProcess);
+    }
 #else
     const pid_t pid = ::fork();
     if (pid == 0) {

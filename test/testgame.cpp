@@ -23,6 +23,34 @@
 #include <fstream>
 #include <GLFW/glfw3.h>
 #include <nlohmann/json.hpp>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
+namespace {
+std::string ResolveAssetPath(const char* rel) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (fs::exists(rel, ec)) return rel;
+    fs::path exePath;
+#ifdef _WIN32
+    char buf[MAX_PATH] = {0};
+    const DWORD len = ::GetModuleFileNameA(nullptr, buf, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) exePath = std::string(buf, static_cast<size_t>(len));
+#else
+    char buf[4096] = {0};
+    const ssize_t len = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (len > 0) exePath = std::string(buf, static_cast<size_t>(len));
+#endif
+    if (!exePath.empty()) {
+        const fs::path beside = exePath.parent_path() / rel;
+        if (fs::exists(beside, ec)) return beside.string();
+    }
+    return rel;
+}
+} // namespace
 
 NetworkControl* TestGame::CreateNetworkControl() {
     return new TestNetworkControl(&m_AssetManager);
@@ -390,10 +418,12 @@ bool TestGame::OnInit()
 
     ENGINE_LOG("RenderManager initialized, creating FontEngine");
     m_FontEngine.Init();
-    m_FontEngine.LoadFont("assets/comic.ttf", 24);
+    m_FontEngine.LoadFont(ResolveAssetPath("assets/comic.ttf"), 24);
 
+#ifndef SHAWNTY_CLIENT_ONLY
     // Register global change scene callback for Python scripts
     g_ChangeSceneCallback = [this](const std::string& scenePath) { m_PendingScene = scenePath; };
+#endif
 
     // ---- Create Initial Scene from JSON ----
     DataDrivenScene* initialScene = GetOrCreateScene(ProjectPaths::IsDefault()

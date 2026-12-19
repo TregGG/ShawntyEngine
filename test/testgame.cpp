@@ -679,11 +679,8 @@ void TestGame::OnUpdate(float deltaTime)
         SwitchProject(m_MenuRoot, m_MenuRoot == ProjectPaths::kDefaultRoot ? "test_compiled/scenes/mainmenu.scene" : "scenes/main.scene");
     }
 
-    m_SceneManager.Update(deltaTime);
-
-    // --- Network ticks (moved from scene to game code) ---
+    // --- Network ticks run before Scene physics (matching ServerTestGame::OnUpdate order) ---
     if (m_NetService && m_NetService->GetMode() != NetworkMode::Offline && m_NetControl) {
-        // Ensure NetworkControl is bound to current scene with current input
         Scene* activeScene = m_SceneManager.GetActiveScene();
         if (activeScene) {
             m_NetControl->BindScene(activeScene, const_cast<Input*>(activeScene->GetInput()));
@@ -695,8 +692,13 @@ void TestGame::OnUpdate(float deltaTime)
             m_NetControl->Tick(tickInterval);
             m_NetworkTimeAccumulator -= tickInterval;
         }
+    }
 
-        // Smooth camera follow for local player when enabled on the scene
+    m_SceneManager.Update(deltaTime);
+
+    // Smooth camera follow for local player when enabled on the scene
+    if (m_NetService && m_NetService->GetMode() != NetworkMode::Offline && m_NetControl) {
+        Scene* activeScene = m_SceneManager.GetActiveScene();
         if (activeScene && activeScene->GetCameraFollow()) {
             EntityID localPlayer = m_NetControl->GetLocalPlayerID();
             if (localPlayer != 0 && activeScene->registry.HasComponent<TransformComponent>(localPlayer)) {

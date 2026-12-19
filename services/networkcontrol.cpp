@@ -708,44 +708,64 @@ void NetworkControl::OnNetOwnState(const NetOwnState& serverState, uint32_t serv
     const uint32_t currentTick = m_Clock.GetTick();
     auto* ddScene = dynamic_cast<DataDrivenScene*>(m_Scene);
 
-    const auto historyIt = m_ClientStateHistory.find(serverTick);
-    if (historyIt != m_ClientStateHistory.end()) {
-        const glm::vec2 posError = serverState.position - historyIt->second.position;
-        const glm::vec2 velError = serverState.velocity - historyIt->second.velocity;
+    // Find the best-matching history entry in a small +/-2 tick phase window around serverTick.
+    // Because network & physics accumulators can be 1 tick out of phase, checking +/-2 ticks
+    // avoids false-positive rollbacks during normal smooth movement while still catching real
+    // velocity impulses (trampolines, boost pads, dashes) and teleports immediately.
+    auto bestIt = m_ClientStateHistory.end();
+    float bestScore = 1e9f;
+    uint32_t matchedTick = serverTick;
+    for (int offset = -2; offset <= 2; ++offset) {
+        const uint32_t candidate = static_cast<uint32_t>(static_cast<int64_t>(serverTick) + offset);
+        const auto it = m_ClientStateHistory.find(candidate);
+        if (it == m_ClientStateHistory.end()) continue;
+        const float pErr = glm::length(serverState.position - it->second.position);
+        const float vErr = glm::length(serverState.velocity - it->second.velocity);
+        const float score = pErr + vErr * 0.08f;
+        if (score < bestScore) {
+            bestScore = score;
+            bestIt = it;
+            matchedTick = candidate;
+        }
+    }
+
+    if (bestIt != m_ClientStateHistory.end()) {
+        const glm::vec2 posError = serverState.position - bestIt->second.position;
+        const glm::vec2 velError = serverState.velocity - bestIt->second.velocity;
         const float posErrLen = glm::length(posError);
         const float velErrLen = glm::length(velError);
         float rotErr = 0.0f;
         if (syncRotation) {
             constexpr float kTwoPi = 6.2831853f;
-            rotErr = std::abs(std::remainder(serverState.rotation - historyIt->second.rotation, kTwoPi));
+            rotErr = std::abs(std::remainder(serverState.rotation - bestIt->second.rotation, kTwoPi));
         }
 
-        // Small normal drift: blend smoothly without replaying physics
-        if (posErrLen < 0.22f && velErrLen < 1.25f && rotErr < 0.15f) {
-            if (posErrLen > 0.002f) {
-                const glm::vec2 correction = posError * 0.25f;
+        // Normal prediction: velocity matches -> smoothly ease any tiny positional drift without snapping
+        if (posErrLen < 1.1f && velErrLen < 2.5f && rotErr < 0.35f) {
+            if (posErrLen > 0.04f) {
+                const glm::vec2 correction = posError * 0.18f;
                 trans.position += correction;
                 for (auto& [tick, state] : m_ClientStateHistory) {
-                    if (tick >= serverTick) state.position += correction;
+                    if (tick >= matchedTick) state.position += correction;
                 }
             }
             return;
         }
 
-        // Significant mismatch (trampoline bounce, boost pad, warp dash, respawn teleport, or wall hit):
-        // Roll back to authoritative server state at serverTick and replay buffered inputs + physics forward.
+        // Real divergence (trampoline bounce, boost pad, warp dash, respawn teleport, or solid wall hit):
+        // Roll back to authoritative server state at the EXACT serverTick and replay buffered inputs + physics forward.
         trans.position = serverState.position;
         rb.SetVelocity(serverState.velocity);
         if (syncRotation) trans.rotation = serverState.rotation;
-        historyIt->second = { trans.position, rb.GetVelocity(), trans.rotation };
+        m_ClientStateHistory[serverTick] = { trans.position, rb.GetVelocity(), trans.rotation };
 
         constexpr float dt = 1.0f / 60.0f;
         const uint32_t ticksAhead = (currentTick > serverTick)
             ? std::min<uint32_t>(currentTick - serverTick, 30u)
             : 0u;
 
-        if (ticksAhead > 0 && ddScene) {
-            // Tick serverTick's physics step runs after server snapshot capture
+        // Tick -> Physics runs in lockstep on both server and client: replay from serverTick..currentTick.
+        if (ddScene && ticksAhead > 0) {
             ddScene->GetPhysics().StepBody(m_MyLocalPlayerID, dt);
         }
 
@@ -755,7 +775,7 @@ void NetworkControl::OnNetOwnState(const NetOwnState& serverState, uint32_t serv
             const uint32_t mask = (inIt != m_ClientInputHistory.end()) ? inIt->second : m_RecentInputs[0];
             OnApplyInput(m_MyLocalPlayerID, mask);
             m_ClientStateHistory[t] = { trans.position, rb.GetVelocity(), trans.rotation };
-            if (step < ticksAhead && ddScene) {
+            if (ddScene && step < ticksAhead) {
                 ddScene->GetPhysics().StepBody(m_MyLocalPlayerID, dt);
             }
         }

@@ -57,13 +57,21 @@ private:
 
     static uint32_t LeadFor(const ENetPeer* peer)
     {
-        if (!peer) return 5;
-        const float ms = peer->roundTripTime + 2.0f * peer->roundTripTimeVariance;
-        return std::min<uint32_t>(static_cast<uint32_t>(std::ceil(ms / kTickMs)) + 3, 90);
+        if (!peer) return 3;
+        // ENet initializes roundTripTime to 500ms (variance 0) before the first ping finishes;
+        // don't jump 33 ticks ahead just to snap back 500ms later.
+        if (peer->roundTripTime == ENET_PEER_DEFAULT_ROUND_TRIP_TIME && peer->roundTripTimeVariance == 0) {
+            return 4;
+        }
+        // Run ~3 frames ahead of half-RTT + jitter so inputs arrive cleanly before execution
+        // without over-predicting too far into the future.
+        const float oneWayMs = peer->roundTripTime * 0.5f + peer->roundTripTimeVariance;
+        const uint32_t ticks = static_cast<uint32_t>(std::ceil(oneWayMs / kTickMs)) + 3;
+        return std::clamp<uint32_t>(ticks, 3, 60);
     }
 
     uint32_t m_Tick = 0;
-    uint32_t m_Lead = 5;
+    uint32_t m_Lead = 3;
     float m_Drift = 0.0f;
     int m_SinceAdjust = 0;
 };

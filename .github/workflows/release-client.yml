@@ -228,7 +228,7 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: ShawntyEngine Client ${{ steps.meta.outputs.tag }}
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
-          generate_release_notes: true
+          generate_release_notes: false
           body: |
             Standalone native multiplayer clients for **ShawntyEngine** (Linux x64 & Windows x64).
             No Python installation or build tools required — extract and run!

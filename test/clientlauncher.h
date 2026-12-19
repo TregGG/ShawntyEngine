@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../services/cloudclient.h"
+#include "../services/contentsync.h"
 
 #include <functional>
 #include <string>
@@ -87,6 +88,7 @@ private:
     enum class HubTab {
         Projects,
         Join,
+        Cache,
     };
 
     void ApplyCharcoalVermilionTheme();
@@ -103,6 +105,8 @@ private:
     void DrawAuthCard();
     void DrawProjectsTab();
     void DrawJoinTab();
+    void DrawCacheTab();
+    void RefreshCacheStats();
     void DrawConnectingModal();
     void DrawPauseOverlay();
     void DrawKeybindsModal();
@@ -149,6 +153,9 @@ private:
     std::vector<CloudProject> m_Projects;
     std::vector<RecentRoom> m_RecentRooms;
     bool m_ProjectsLoaded = false;
+    CacheStats m_CacheStats;
+    bool m_CacheLoaded = false;
+    bool m_ConfirmClearAll = false;
 
     // Starting/connecting state
     bool m_Connecting = false;

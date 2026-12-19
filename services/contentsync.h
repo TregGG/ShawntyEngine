@@ -50,6 +50,28 @@ struct ClientPeerInfo
     int connectedSec = 0;
 };
 
+struct CachedGameEntry
+{
+    std::string id;
+    std::string label;
+    std::string address;
+    std::string version;
+    uint64_t totalBytes = 0;
+    size_t fileCount = 0;
+    int64_t lastPlayed = 0;
+    std::vector<std::string> hashes;
+};
+
+struct CacheStats
+{
+    std::filesystem::path cacheDir;
+    uint64_t totalBytes = 0;
+    uint64_t blobBytes = 0;
+    size_t blobCount = 0;
+    size_t staleProjectDirs = 0;
+    std::vector<CachedGameEntry> games;
+};
+
 bool IsSafeContentPath(const std::string& path);
 
 struct ContentFile
@@ -120,8 +142,16 @@ public:
     ~ContentClient();
 
     static std::filesystem::path DefaultCacheDir();
+    static CacheStats InspectCache(const std::filesystem::path& cacheDir = DefaultCacheDir());
+    static uint64_t DeleteCachedGame(const std::string& gameId, const std::filesystem::path& cacheDir = DefaultCacheDir());
+    static uint64_t ClearAllCache(const std::filesystem::path& cacheDir = DefaultCacheDir());
+    static std::string FormatBytes(uint64_t bytes);
 
     void SetJoinCode(const std::string& code) { m_JoinCode = code; }
+    void SetRoomInfo(const std::string& label, const std::string& address) {
+        m_RoomLabel = label;
+        m_RoomAddress = address;
+    }
     void SetPlayerIdentity(const std::string& name, bool isGuest) {
         m_PlayerName = name;
         m_IsGuest = isGuest;
@@ -156,6 +186,8 @@ private:
     std::filesystem::path m_CacheDir;
     std::filesystem::path m_ProjectDir;
     std::string m_JoinCode;
+    std::string m_RoomLabel;
+    std::string m_RoomAddress;
     std::string m_PlayerName = "Player";
     bool m_IsGuest = true;
     std::vector<ContentFile> m_Files;

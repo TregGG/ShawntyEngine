@@ -463,6 +463,69 @@ static void TestFuzz(int port, int rounds)
                         peakClientVy, worstBounceErr);
             CHECK(peakClientVy > 10.0f, "client never adopted trampoline velocity (peak vy=%.2f)", peakClientVy);
             CHECK(worstBounceErr < 1.2f, "client rubberbanded during bounce (worst y err=%.2f)", worstBounceErr);
+
+            // 0ms Client-Predicted PhysicsEffector test:
+            // Spawn a trigger entity with EffectorComponent on the server, verify NetLook replicates it
+            // to the client, and verify the client launches on tick 1 with zero server roundtrip lag.
+            const EntityID pad = serverScene.CreateEntity(EntityCategory::Environment, "SpringPad");
+            TransformComponent pt; pt.position = {6.0f, -1.0f}; pt.size = {2.0f, 1.0f};
+            sr.AddComponent<TransformComponent>(pad, pt);
+            ColliderComponent pc({0.0f, 0.0f}, {2.0f, 1.0f}, true);
+            pc.SetAutoBounds(true);
+            sr.AddComponent<ColliderComponent>(pad, pc);
+            EffectorComponent pe;
+            pe.enabled = true;
+            pe.mode = EffectorComponent::Mode::Bounce;
+            pe.direction = {0.0f, 1.0f};
+            pe.strength = 21.0f;
+            pe.preservePerpendicular = true;
+            sr.AddComponent<EffectorComponent>(pad, pe);
+
+            EntityID clientPad = 0;
+            for (int i = 0; i < 60 && clientPad == 0; ++i) {
+                run(1);
+                clientPad = find("SpringPad");
+            }
+            CHECK(clientPad != 0, "SpringPad never replicated to client");
+            CHECK(clientPad != 0 && cr.HasComponent<EffectorComponent>(clientPad),
+                  "EffectorComponent did not replicate to client");
+            if (clientPad != 0 && cr.HasComponent<EffectorComponent>(clientPad)) {
+                const auto& ce = cr.GetComponent<EffectorComponent>(clientPad);
+                CHECK(ce.enabled && ce.mode == EffectorComponent::Mode::Bounce && std::abs(ce.strength - 21.0f) < 0.1f,
+                      "replicated effector fields mismatch (mode=%d strength=%.2f)", (int)ce.mode, ce.strength);
+
+                // Drop both players into the pad and step 1 tick: client must predict the bounce immediately
+                str.position = {6.0f, -1.0f};
+                ctr.position = {6.0f, -1.0f};
+                srb.SetVelocity({0.0f, 0.0f});
+                crb.SetVelocity({0.0f, 0.0f});
+                run(1);
+                const float instantClientVy = crb.GetVelocity().y;
+                float prevClientY = ctr.position.y;
+                int backwardSnaps = 0;
+                float worstPredErr = 0.0f;
+                for (int i = 0; i < 15; ++i) {
+                    run(1);
+                    if (i < 10 && ctr.position.y < prevClientY - 0.01f) ++backwardSnaps;
+                    prevClientY = ctr.position.y;
+                    worstPredErr = std::max(worstPredErr, std::abs(ctr.position.y - str.position.y));
+                }
+                std::printf("0ms predicted effector bounce: tick-1 client vy=%.1f, backward snaps=%d, worst y err=%.2f (3-frame lead)\n",
+                            instantClientVy, backwardSnaps, worstPredErr);
+                CHECK(instantClientVy > 18.0f, "client did not predict bounce on tick 1 (vy=%.2f)", instantClientVy);
+                CHECK(backwardSnaps == 0, "client snapped backward %d times during predicted bounce", backwardSnaps);
+                CHECK(worstPredErr < 1.3f, "predicted effector bounce diverged (worst y err=%.2f)", worstPredErr);
+
+                // Verify live server mutation (e.g. from Python) replicates to client
+                sr.GetComponent<EffectorComponent>(pad).enabled = false;
+                sr.GetComponent<EffectorComponent>(pad).strength = 14.0f;
+                for (int i = 0; i < 60 && cr.GetComponent<EffectorComponent>(clientPad).enabled; ++i) run(1);
+                const auto& ce2 = cr.GetComponent<EffectorComponent>(clientPad);
+                CHECK(!ce2.enabled && std::abs(ce2.strength - 14.0f) < 0.1f,
+                      "effector live mutation failed to replicate (enabled=%d strength=%.2f)", (int)ce2.enabled, ce2.strength);
+            }
+            sr.Destroy(pad);
+            for (int i = 0; i < 60 && find("SpringPad") != 0; ++i) run(1);
         }
     }
     run(60);
@@ -509,6 +572,24 @@ static void TestFuzz(int port, int rounds)
     }
     for (const char* bad : {"../x.scene", "scenes/../x.scene", "/etc/passwd", "scenes/a/b.scene", "scripts/a.py", "scenes/.scene", "scenes/x.py", "textures/x.png", "server.json", "manifest.json", ""})
         CHECK(!IsSafeContentPath(bad), "unsafe path accepted: %s", bad);
+
+    // Cache inspection & deletion (per-game delete + clear all)
+    {
+        const std::filesystem::path cachePath = std::filesystem::path(root) / "cache";
+        const auto statsBefore = ContentClient::InspectCache(cachePath);
+        CHECK(!statsBefore.games.empty(), "expected at least one cached game manifest");
+        CHECK(statsBefore.blobCount > 0, "expected cached blobs on disk");
+        if (!statsBefore.games.empty()) {
+            const uint64_t freed = ContentClient::DeleteCachedGame(statsBefore.games[0].id, cachePath);
+            CHECK(freed > 0, "deleting cached game should free bytes");
+            const auto statsAfterDel = ContentClient::InspectCache(cachePath);
+            CHECK(statsAfterDel.games.empty(), "deleted game still present in cache manifest");
+        }
+        ContentClient::ClearAllCache(cachePath);
+        const auto statsCleared = ContentClient::InspectCache(cachePath);
+        CHECK(statsCleared.blobCount == 0 && statsCleared.games.empty(),
+              "ClearAllCache left %zu blobs / %zu games", statsCleared.blobCount, statsCleared.games.size());
+    }
 
     clientNet.Shutdown();
     serverNet.Shutdown();

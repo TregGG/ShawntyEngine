@@ -142,6 +142,21 @@ bool DrawSecondaryButton(const char* label, const ImVec2& size = ImVec2(0, 0), b
     return clicked;
 }
 
+bool DrawDangerButton(const char* label, const ImVec2& size = ImVec2(0, 0), bool disabled = false) {
+    if (disabled) ImGui::BeginDisabled();
+    ImGui::PushStyleColor(ImGuiCol_Button, kErrorBg);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kVermilion);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, kVermilion);
+    ImGui::PushStyleColor(ImGuiCol_Text, kErrorInk);
+    ImGui::PushStyleColor(ImGuiCol_Border, kVermilion);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    const bool clicked = ImGui::Button(label, size);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(5);
+    if (disabled) ImGui::EndDisabled();
+    return clicked;
+}
+
 void DrawBadge(const char* text, ImVec4 bg, ImVec4 fg) {
     ImGui::PushStyleColor(ImGuiCol_Button, bg);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, bg);
@@ -404,6 +419,7 @@ void ClientLauncher::NotifyDisconnected(const std::string& reason) {
     m_ConnectStatus.clear();
     m_ConnectProgress = -1.0f;
     m_Visible = true;
+    m_CacheLoaded = false;
     m_ErrorBanner = reason;
     if (!m_GuestMode && !m_AuthToken.empty()) {
         m_Cloud.FetchProjectsAsync(m_ApiUrl, m_AuthToken);
@@ -658,6 +674,19 @@ void ClientLauncher::DrawTopBar() {
                 if (DrawPrimaryButton("Join Room", ImVec2(104.0f, 34.0f))) m_HubTab = HubTab::Join;
             } else {
                 if (DrawSecondaryButton("Join Room", ImVec2(104.0f, 34.0f))) m_HubTab = HubTab::Join;
+            }
+            ImGui::SameLine(0, 8.0f);
+            const bool onCache = (m_HubTab == HubTab::Cache);
+            if (onCache) {
+                if (DrawPrimaryButton("Cached Games", ImVec2(124.0f, 34.0f))) {
+                    m_HubTab = HubTab::Cache;
+                    RefreshCacheStats();
+                }
+            } else {
+                if (DrawSecondaryButton("Cached Games", ImVec2(124.0f, 34.0f))) {
+                    m_HubTab = HubTab::Cache;
+                    RefreshCacheStats();
+                }
             }
         }
 
@@ -1165,6 +1194,158 @@ void ClientLauncher::DrawJoinTab() {
     ImGui::EndChild();
 }
 
+void ClientLauncher::RefreshCacheStats() {
+    m_CacheStats = ContentClient::InspectCache();
+    m_CacheLoaded = true;
+    m_ConfirmClearAll = false;
+}
+
+void ClientLauncher::DrawCacheTab() {
+    if (!m_CacheLoaded) RefreshCacheStats();
+
+    const float innerW = ImGui::GetContentRegionAvail().x;
+    const float maxW = std::min(820.0f, innerW);
+
+    ImGui::PushFont(m_FontDisplay);
+    ImGui::TextUnformatted("Cached Games & Storage");
+    ImGui::PopFont();
+    ImGui::TextColored(kOnSurfaceVar, "Downloaded scenes, sprites, and prefabs are cached locally for instant reconnects. Delete games you no longer play to free disk space.");
+    ImGui::Spacing();
+
+    // Storage summary card
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, kSurfCard);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 16.0f));
+    if (ImGui::BeginChild("##CacheSummary", ImVec2(maxW, 118.0f), true)) {
+        const float cw = ImGui::GetContentRegionAvail().x;
+        const std::string totalStr = ContentClient::FormatBytes(m_CacheStats.totalBytes);
+
+        ImGui::PushFont(m_FontHeading);
+        ImGui::Text("Local Cache: %s", totalStr.c_str());
+        ImGui::PopFont();
+        ImGui::SameLine(0, 12.0f);
+        char badgeBuf[64];
+        std::snprintf(badgeBuf, sizeof(badgeBuf), "%zu games  |  %zu files", m_CacheStats.games.size(), m_CacheStats.blobCount);
+        DrawBadge(badgeBuf, kSkyBg, kSkyInk);
+
+        ImGui::PushFont(m_FontMono);
+        ImGui::TextColored(kOnSurfaceVar, "%s", m_CacheStats.cacheDir.string().c_str());
+        ImGui::PopFont();
+
+        ImGui::Spacing();
+        if (DrawSecondaryButton("Refresh", ImVec2(96.0f, 32.0f))) {
+            RefreshCacheStats();
+        }
+        ImGui::SameLine(0, 10.0f);
+
+        const bool emptyCache = (m_CacheStats.totalBytes == 0 && m_CacheStats.games.empty() && m_CacheStats.blobCount == 0);
+        if (!m_ConfirmClearAll) {
+            if (DrawDangerButton("Clear All Cache", ImVec2(146.0f, 32.0f), emptyCache)) {
+                m_ConfirmClearAll = true;
+            }
+        } else {
+            if (DrawDangerButton("Confirm Clear All", ImVec2(156.0f, 32.0f))) {
+                const uint64_t freed = ContentClient::ClearAllCache();
+                RefreshCacheStats();
+                m_ToastText = "Cleared all cached games (freed " + ContentClient::FormatBytes(freed) + ")";
+                m_ToastTimer = 2.6f;
+            }
+            ImGui::SameLine(0, 8.0f);
+            if (DrawSecondaryButton("Cancel", ImVec2(80.0f, 32.0f))) {
+                m_ConfirmClearAll = false;
+            }
+        }
+        (void)cw;
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+
+    ImGui::Spacing();
+    ImGui::Spacing();
+
+    ImGui::PushFont(m_FontHeading);
+    ImGui::TextUnformatted("Downloaded Games");
+    ImGui::PopFont();
+    ImGui::Spacing();
+
+    if (m_CacheStats.games.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, kSurfLow);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 18.0f));
+        if (ImGui::BeginChild("##EmptyCache", ImVec2(maxW, 112.0f), true)) {
+            if (m_CacheStats.blobCount > 0) {
+                ImGui::PushFont(m_FontHeading);
+                ImGui::Text("Unindexed cache files (%s)", ContentClient::FormatBytes(m_CacheStats.blobBytes).c_str());
+                ImGui::PopFont();
+                ImGui::TextColored(kOnSurfaceVar, "Found %zu cached asset files from earlier sessions. Click Clear All Cache above to remove them.", m_CacheStats.blobCount);
+            } else {
+                ImGui::PushFont(m_FontHeading);
+                ImGui::TextUnformatted("No cached games on disk");
+                ImGui::PopFont();
+                ImGui::TextColored(kOnSurfaceVar, "Games you play will be listed here with their disk size and a one-click Delete button.");
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        return;
+    }
+
+    ImGui::BeginChild("##CachedGamesList", ImVec2(maxW, ImGui::GetContentRegionAvail().y), false);
+    for (size_t i = 0; i < m_CacheStats.games.size(); ++i) {
+        const CachedGameEntry& g = m_CacheStats.games[i];
+        ImGui::PushID(g.id.c_str());
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, kSurfLow);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 12.0f));
+        if (ImGui::BeginChild("##CacheRow", ImVec2(ImGui::GetContentRegionAvail().x, 66.0f), true)) {
+            const float rw = ImGui::GetContentRegionAvail().x;
+            ImGui::BeginGroup();
+            ImGui::PushFont(m_FontHeading);
+            ImGui::TextUnformatted(g.label.c_str());
+            ImGui::PopFont();
+            ImGui::PushFont(m_FontMono);
+            const std::string szStr = ContentClient::FormatBytes(g.totalBytes);
+            if (!g.address.empty() && g.address != g.label) {
+                ImGui::TextColored(kSky, "%s", g.address.c_str());
+                ImGui::SameLine(0, 10.0f);
+                ImGui::TextColored(kOnSurfaceVar, "•  %zu assets  •  %s", g.fileCount, szStr.c_str());
+            } else {
+                ImGui::TextColored(kOnSurfaceVar, "%zu assets  •  %s", g.fileCount, szStr.c_str());
+            }
+            ImGui::PopFont();
+            ImGui::EndGroup();
+
+            const bool hasAddr = !g.address.empty();
+            const float btnBlockW = hasAddr ? 166.0f : 86.0f;
+            ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 12.0f, rw - btnBlockW));
+            ImGui::SetCursorPosY(16.0f);
+            if (hasAddr) {
+                if (DrawSecondaryButton("Join", ImVec2(72.0f, 32.0f), m_Connecting)) {
+                    BeginJoin(g.address, g.label);
+                }
+                ImGui::SameLine(0, 8.0f);
+            }
+            if (DrawDangerButton("Delete", ImVec2(82.0f, 32.0f))) {
+                const std::string deletedLabel = g.label;
+                const uint64_t freed = ContentClient::DeleteCachedGame(g.id);
+                RefreshCacheStats();
+                m_ToastText = "Deleted '" + deletedLabel + "' (freed " + ContentClient::FormatBytes(freed) + ")";
+                m_ToastTimer = 2.4f;
+                ImGui::EndChild();
+                ImGui::PopStyleVar();
+                ImGui::PopStyleColor();
+                ImGui::PopID();
+                break;
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        ImGui::PopID();
+        ImGui::Spacing();
+    }
+    ImGui::EndChild();
+}
+
 void ClientLauncher::DrawConnectingModal() {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
 
@@ -1628,6 +1809,8 @@ void ClientLauncher::Render() {
 
                 if (m_HubTab == HubTab::Projects && !m_GuestMode && !m_AuthToken.empty()) {
                     DrawProjectsTab();
+                } else if (m_HubTab == HubTab::Cache) {
+                    DrawCacheTab();
                 } else {
                     DrawJoinTab();
                 }

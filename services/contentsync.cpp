@@ -5,9 +5,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iomanip>
 #include <set>
+#include <sstream>
 #include <system_error>
 #include <cerrno>
+#include <ctime>
+#include <nlohmann/json.hpp>
 #ifdef _WIN32
 #include <process.h>
 #include <windows.h>
@@ -683,9 +687,228 @@ void ContentClient::Finish()
         }
     }
     m_ProjectDir = dir;
+    // Record per-game cache manifest so the launcher can display & delete individual cached games
+    try {
+        const fs::path gamesDir = m_CacheDir / "games";
+        fs::create_directories(gamesDir, ec);
+        const std::string keySource = !m_RoomAddress.empty() ? m_RoomAddress : ToHex(m_Version);
+        const std::string gameId = ToHex(Sha256(keySource.data(), keySource.size())).substr(0, 16);
+        std::set<std::string> uniqueHashes;
+        for (const ContentFile& f : m_Files) uniqueHashes.insert(ToHex(f.hash));
+
+        nlohmann::json meta;
+        meta["id"] = gameId;
+        meta["label"] = !m_RoomLabel.empty() ? m_RoomLabel : (!m_RoomAddress.empty() ? m_RoomAddress : ("Game " + ToHex(m_Version).substr(0, 8)));
+        meta["address"] = m_RoomAddress;
+        meta["version"] = ToHex(m_Version).substr(0, 16);
+        meta["fileCount"] = m_Files.size();
+        meta["lastPlayed"] = static_cast<int64_t>(std::time(nullptr));
+        meta["hashes"] = std::vector<std::string>(uniqueHashes.begin(), uniqueHashes.end());
+
+        std::ofstream mf(gamesDir / (gameId + ".json"));
+        if (mf.is_open()) mf << meta.dump(2);
+    } catch (...) {
+    }
     PruneCache();
     if (OnContent) OnContent(dir.string());
     if (!previous.empty()) fs::remove_all(previous, ec);
+}
+
+std::string ContentClient::FormatBytes(uint64_t bytes)
+{
+    std::ostringstream oss;
+    oss << std::fixed;
+    if (bytes >= (1024ull * 1024ull * 1024ull)) {
+        oss << std::setprecision(2) << (static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0)) << " GB";
+    } else if (bytes >= (1024ull * 1024ull)) {
+        oss << std::setprecision(1) << (static_cast<double>(bytes) / (1024.0 * 1024.0)) << " MB";
+    } else if (bytes >= 1024ull) {
+        oss << std::setprecision(0) << (static_cast<double>(bytes) / 1024.0) << " KB";
+    } else {
+        oss << bytes << " B";
+    }
+    return oss.str();
+}
+
+CacheStats ContentClient::InspectCache(const fs::path& cacheDir)
+{
+    CacheStats stats;
+    stats.cacheDir = cacheDir;
+
+    std::unordered_map<std::string, uint64_t> blobSizes;
+    std::error_code ec;
+    for (fs::directory_iterator it(cacheDir / "blobs", ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e;
+        if (!it->is_regular_file(e) || e) continue;
+        const uint64_t sz = it->file_size(e);
+        if (e) continue;
+        blobSizes[it->path().filename().string()] = sz;
+        stats.blobBytes += sz;
+        stats.blobCount += 1;
+    }
+    stats.totalBytes = stats.blobBytes;
+
+    // Count stale project working directories (from crashed processes)
+    ec.clear();
+    for (fs::directory_iterator it(cacheDir / "projects", ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        const auto dash = name.find('-');
+        const int pid = dash == std::string::npos ? 0 : std::atoi(name.c_str() + dash + 1);
+        if (IsProcessDead(pid)) {
+            stats.staleProjectDirs += 1;
+        }
+        std::error_code rec;
+        for (fs::recursive_directory_iterator rit(it->path(), rec), rend; !rec && rit != rend; rit.increment(rec)) {
+            std::error_code e;
+            if (rit->is_regular_file(e) && !e) {
+                const uint64_t sz = rit->file_size(e);
+                if (!e) stats.totalBytes += sz;
+            }
+        }
+    }
+
+    // Load recorded cached games
+    ec.clear();
+    for (fs::directory_iterator it(cacheDir / "games", ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e;
+        if (!it->is_regular_file(e) || e || it->path().extension() != ".json") continue;
+        try {
+            std::ifstream f(it->path());
+            if (!f.is_open()) continue;
+            auto j = nlohmann::json::parse(f);
+            if (!j.is_object()) continue;
+            CachedGameEntry entry;
+            entry.id = j.value("id", it->path().stem().string());
+            entry.label = j.value("label", entry.id);
+            entry.address = j.value("address", "");
+            entry.version = j.value("version", "");
+            entry.fileCount = j.value("fileCount", static_cast<size_t>(0));
+            entry.lastPlayed = j.value("lastPlayed", static_cast<int64_t>(0));
+            if (j.contains("hashes") && j["hashes"].is_array()) {
+                for (const auto& h : j["hashes"]) {
+                    if (h.is_string()) {
+                        const std::string hs = h.get<std::string>();
+                        entry.hashes.push_back(hs);
+                        auto bsIt = blobSizes.find(hs);
+                        if (bsIt != blobSizes.end()) entry.totalBytes += bsIt->second;
+                    }
+                }
+            }
+            stats.games.push_back(std::move(entry));
+        } catch (...) {
+        }
+    }
+
+    std::sort(stats.games.begin(), stats.games.end(), [](const CachedGameEntry& a, const CachedGameEntry& b) {
+        return a.lastPlayed > b.lastPlayed;
+    });
+    return stats;
+}
+
+uint64_t ContentClient::DeleteCachedGame(const std::string& gameId, const fs::path& cacheDir)
+{
+    if (gameId.empty() || gameId.find('/') != std::string::npos || gameId.find('\\') != std::string::npos || gameId.find("..") != std::string::npos)
+        return 0;
+
+    uint64_t freed = 0;
+    std::vector<std::string> targetHashes;
+    std::set<std::string> keepHashes;
+    std::error_code ec;
+
+    for (fs::directory_iterator it(cacheDir / "games", ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e;
+        if (!it->is_regular_file(e) || e || it->path().extension() != ".json") continue;
+        try {
+            std::ifstream f(it->path());
+            auto j = nlohmann::json::parse(f);
+            const std::string id = j.value("id", it->path().stem().string());
+            if (j.contains("hashes") && j["hashes"].is_array()) {
+                for (const auto& h : j["hashes"]) {
+                    if (!h.is_string()) continue;
+                    if (id == gameId) targetHashes.push_back(h.get<std::string>());
+                    else keepHashes.insert(h.get<std::string>());
+                }
+            }
+        } catch (...) {
+        }
+    }
+
+    // Remove the game manifest
+    const fs::path manifestPath = cacheDir / "games" / (gameId + ".json");
+    if (fs::exists(manifestPath, ec)) {
+        const uint64_t msz = fs::file_size(manifestPath, ec);
+        if (!ec) freed += msz;
+        fs::remove(manifestPath, ec);
+    }
+
+    // Delete blobs not referenced by any other cached game
+    for (const std::string& h : targetHashes) {
+        if (keepHashes.count(h)) continue;
+        const fs::path bp = cacheDir / "blobs" / h;
+        std::error_code e;
+        if (fs::is_regular_file(bp, e) && !e) {
+            const uint64_t sz = fs::file_size(bp, e);
+            if (!e && fs::remove(bp, e)) freed += sz;
+        }
+    }
+
+    // Also clean any stale dead-PID project directories
+    ec.clear();
+    for (fs::directory_iterator it(cacheDir / "projects", ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        const auto dash = name.find('-');
+        const int pid = dash == std::string::npos ? 0 : std::atoi(name.c_str() + dash + 1);
+        if (!IsProcessDead(pid)) continue;
+        std::error_code rec;
+        for (fs::recursive_directory_iterator rit(it->path(), rec), rend; !rec && rit != rend; rit.increment(rec)) {
+            std::error_code e;
+            if (rit->is_regular_file(e) && !e) {
+                const uint64_t sz = rit->file_size(e);
+                if (!e) freed += sz;
+            }
+        }
+        fs::remove_all(it->path(), rec);
+    }
+    return freed;
+}
+
+uint64_t ContentClient::ClearAllCache(const fs::path& cacheDir)
+{
+    uint64_t freed = 0;
+    std::error_code ec;
+
+    for (fs::directory_iterator it(cacheDir / "blobs", ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e;
+        if (it->is_regular_file(e) && !e) {
+            const uint64_t sz = it->file_size(e);
+            if (!e && fs::remove(it->path(), e)) freed += sz;
+        }
+    }
+    ec.clear();
+    for (fs::directory_iterator it(cacheDir / "games", ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e;
+        if (it->is_regular_file(e) && !e) {
+            const uint64_t sz = it->file_size(e);
+            if (!e && fs::remove(it->path(), e)) freed += sz;
+        }
+    }
+    ec.clear();
+    for (fs::directory_iterator it(cacheDir / "projects", ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        const auto dash = name.find('-');
+        const int pid = dash == std::string::npos ? 0 : std::atoi(name.c_str() + dash + 1);
+        if (!IsProcessDead(pid)) continue;
+        std::error_code rec;
+        for (fs::recursive_directory_iterator rit(it->path(), rec), rend; !rec && rit != rend; rit.increment(rec)) {
+            std::error_code e;
+            if (rit->is_regular_file(e) && !e) {
+                const uint64_t sz = rit->file_size(e);
+                if (!e) freed += sz;
+            }
+        }
+        fs::remove_all(it->path(), rec);
+    }
+    return freed;
 }
 
 // Keeps the downloaded files under 512 MB, dropping the oldest.

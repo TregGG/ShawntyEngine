@@ -3,11 +3,9 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <mutex>
 #include <thread>
 #include "../core/devevents.h"
 
@@ -18,11 +16,8 @@ namespace
 
     std::atomic<int64_t> s_Started{0};  // 0: no script is running
     std::atomic<int64_t> s_NextInterrupt{0};
+    std::atomic<uint64_t> s_PokeSeq{0};
     int s_Depth = 0; // main thread only
-
-    std::mutex s_PokeMutex;
-    std::condition_variable s_PokeCv;
-    bool s_PokeRequested = false;
 
     int64_t NowMs()
     {
@@ -42,14 +37,15 @@ namespace
     // non-Python thread does not trip eval_breaker while the main thread holds the
     // GIL in a tight loop. Requesting the GIL on this separate helper thread sets
     // gil_drop_request so pending calls run promptly, without ever blocking Watch().
+    // Uses only trivially-destructible atomics so process exit never hangs.
     void PokeGil()
     {
+        uint64_t seen = 0;
         for (;;) {
-            {
-                std::unique_lock<std::mutex> lock(s_PokeMutex);
-                s_PokeCv.wait(lock, [] { return s_PokeRequested; });
-                s_PokeRequested = false;
-            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            const uint64_t seq = s_PokeSeq.load();
+            if (seq == seen) continue;
+            seen = seq;
             if (s_Started.load() == 0) continue;
             PyGILState_STATE gs = PyGILState_Ensure();
             PyGILState_Release(gs);
@@ -71,11 +67,7 @@ namespace
             if (now - started > kInterruptMs && now > s_NextInterrupt.load()) {
                 s_NextInterrupt = now + 500;
                 Py_AddPendingCall(Interrupt, nullptr);
-                {
-                    std::lock_guard<std::mutex> lock(s_PokeMutex);
-                    s_PokeRequested = true;
-                }
-                s_PokeCv.notify_one();
+                s_PokeSeq.fetch_add(1);
             }
         }
     }

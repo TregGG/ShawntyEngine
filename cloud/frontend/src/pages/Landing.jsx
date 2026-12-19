@@ -289,7 +289,7 @@ export default function Landing() {
           <div className="tf-container tf-hero-inner">
             <h1>Build, script, and host 2D multiplayer games in your browser.</h1>
             <p className="tf-hero-sub">
-              Author 2D scenes, layer-filtered physics, and Python scripts in one browser studio. Launch dedicated UDP game rooms with no local setup.
+              Author 2D scenes, layer-filtered physics, and Python scripts in your browser. Launch dedicated cloud UDP rooms and join live with the native desktop client.
             </p>
 
             <div className="tf-hero-actions">

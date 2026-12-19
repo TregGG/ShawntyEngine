@@ -357,6 +357,70 @@ void PhysicsSystem::Update(float dt) {
     }
 }
 
+void PhysicsSystem::UpdateMovers(uint32_t tick, bool carryDynamicBodies, EntityID onlyCarryEntity) {
+    if (!m_Registry) return;
+    const double timeSec = static_cast<double>(tick) / 60.0;
+
+    m_Registry->ForEachAlive([&](EntityID e) {
+        if (!m_Registry->HasComponent<MoverComponent>(e) || !m_Registry->HasComponent<TransformComponent>(e)) return;
+        auto& mover = m_Registry->GetComponent<MoverComponent>(e);
+        if (!mover.enabled) return;
+
+        auto& trans = m_Registry->GetComponent<TransformComponent>(e);
+        if (!mover.hasAnchor) {
+            mover.anchor = trans.position;
+            mover.baseRotation = trans.rotation;
+            mover.hasAnchor = true;
+        }
+
+        const glm::vec2 prevPos = trans.position;
+        const glm::vec2 nextPos = mover.EvaluatePosition(timeSec);
+        const glm::vec2 delta = nextPos - prevPos;
+
+        // Carry Dynamic bodies standing on top of solid moving platforms identically on server & client
+        if (carryDynamicBodies && mover.carryBodies && (delta.x * delta.x + delta.y * delta.y) > 1e-10f
+            && m_Registry->HasComponent<ColliderComponent>(e)) {
+            const auto& colP = m_Registry->GetComponent<ColliderComponent>(e);
+            if (!colP.IsTrigger()) {
+                const auto pBounds = colP.GetBounds(trans);
+                auto carryOne = [&](EntityID bodyEnt) {
+                    if (bodyEnt == e || !m_Registry->IsAlive(bodyEnt)) return;
+                    if (!m_Registry->HasComponent<RigidBodyComponent>(bodyEnt) ||
+                        !m_Registry->HasComponent<ColliderComponent>(bodyEnt) ||
+                        !m_Registry->HasComponent<TransformComponent>(bodyEnt)) return;
+                    const auto& rb = m_Registry->GetComponent<RigidBodyComponent>(bodyEnt);
+                    if (rb.GetType() != BodyType::Dynamic) return;
+                    const auto& colB = m_Registry->GetComponent<ColliderComponent>(bodyEnt);
+                    if (colB.IsTrigger()) return;
+                    if ((colP.GetLayerMask() & (1u << colB.GetLayer())) == 0 ||
+                        (colB.GetLayerMask() & (1u << colP.GetLayer())) == 0) return;
+
+                    auto& bTrans = m_Registry->GetComponent<TransformComponent>(bodyEnt);
+                    const auto bBounds = colB.GetBounds(bTrans);
+                    const bool horizOverlap = bBounds.maxX > pBounds.minX + 0.01f && bBounds.minX < pBounds.maxX - 0.01f;
+                    const bool standingOnTop = bBounds.minY >= pBounds.maxY - 0.14f && bBounds.minY <= pBounds.maxY + 0.14f;
+                    if (horizOverlap && standingOnTop && rb.GetVelocity().y <= 0.5f) {
+                        bTrans.position += delta;
+                    }
+                };
+
+                if (onlyCarryEntity != 0) {
+                    carryOne(onlyCarryEntity);
+                } else {
+                    for (EntityID bodyEnt : m_Registry->ViewPhysicsObjects()) {
+                        carryOne(bodyEnt);
+                    }
+                }
+            }
+        }
+
+        trans.position = nextPos;
+        if (mover.spinSpeed != 0.0f) {
+            trans.rotation = mover.EvaluateRotation(timeSec);
+        }
+    });
+}
+
 void PhysicsSystem::StepBody(EntityID entity, float dt) {
     if (!m_Registry || !m_Registry->IsAlive(entity)) return;
     if (!m_Registry->HasComponent<RigidBodyComponent>(entity) || !m_Registry->HasComponent<TransformComponent>(entity)) return;

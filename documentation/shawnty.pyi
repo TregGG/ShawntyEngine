@@ -158,6 +158,21 @@ class Entity:
     """Attach or replace a 0ms client-predicted Physics Effector (bounce, impulse, force, radial, or surface)"""
     def remove_effector(self) -> None: ...
     """Remove the Physics Effector from this entity and replicate the removal to clients"""
+    def get_mover(self) -> Optional[Mover]: ...
+    """Get the 0ms tick-deterministic Path Mover attached to this entity, or None"""
+    def add_mover(
+        self,
+        mode: str = "pingpong",
+        offset: Vec2 = ...,
+        speed: float = 1.0,
+        phase: float = 0.0,
+        spin_speed: float = 0.0,
+        carry_bodies: bool = True,
+        enabled: bool = True,
+    ) -> Mover: ...
+    """Attach or replace a 0ms client-predicted Path Mover (pingpong, linear, or orbit)"""
+    def remove_mover(self) -> None: ...
+    """Remove the Path Mover from this entity and replicate the removal to clients"""
     def get_script(self, class_name: str = "") -> Any: ...
     """The Python object attached to this entity (or the one matching class_name), or None"""
     def get_scripts(self) -> list[Any]: ...
@@ -203,6 +218,17 @@ class Effector:
     strength: float
     preserve_perpendicular: bool
     layer_mask: int
+
+class Mover:
+    """0ms tick-deterministic moving platform / orbiting obstacle (carries resting Dynamic bodies)."""
+    enabled: bool
+    mode: str
+    anchor: Vec2
+    offset: Vec2
+    speed: float
+    phase: float
+    spin_speed: float
+    carry_bodies: bool
 
 def spawn(prefab: str, position: Vec2 = ...) -> Entity: ...
 def create_entity(

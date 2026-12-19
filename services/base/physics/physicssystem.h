@@ -44,6 +44,10 @@ public:
     // or global contact queues (used for client-side prediction replay on reconciliation).
     void StepBody(EntityID entity, float dt);
 
+    // Evaluate all tick-deterministic MoverComponents at `tick` (time = tick / 60.0),
+    // optionally carrying Dynamic bodies resting on top of solid moving platforms.
+    void UpdateMovers(uint32_t tick, bool carryDynamicBodies = true, EntityID onlyCarryEntity = 0);
+
     void BindRegistry(EntityRegistryService* registry) { m_Registry = registry; }
 
     // ========================

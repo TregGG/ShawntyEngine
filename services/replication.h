@@ -43,9 +43,10 @@ struct NetMotion
 // What rarely changes.
 struct NetLook
 {
-    enum Flags : uint16_t { kSprite = 1, kAnimator = 2, kAnimLoop = 4, kAnimStopped = 8, kCollider = 16, kTrigger = 32, kBody = 64, kController = 128, kEffector = 256 };
+    enum Flags : uint16_t { kSprite = 1, kAnimator = 2, kAnimLoop = 4, kAnimStopped = 8, kCollider = 16, kTrigger = 32, kBody = 64, kController = 128, kEffector = 256, kMover = 512 };
     enum ControllerFlags : uint8_t { kCtrlFreeze = 1, kCtrlRbSync = 2, kCtrlUseGravity = 4 };
     enum EffectorFlags : uint8_t { kEffEnabled = 1, kEffPreservePerp = 2 };
+    enum MoverFlags : uint8_t { kMoverEnabled = 1, kMoverCarry = 2, kMoverHasAnchor = 4 };
     uint8_t controller = 0;
     uint8_t controllerFlags = 0;
     int32_t speed = 0, jump = 0, acceleration = 0, damping = 0, turnSpeed = 0, grip = 0; // 1/64
@@ -56,6 +57,11 @@ struct NetLook
     uint8_t effectorFlags = 0;
     int32_t effDirX = 0, effDirY = 64, effStrength = 1344; // 1/64
     uint32_t effLayerMask = 0xFFFFFFFF;
+    uint8_t moverMode = 0;
+    uint8_t moverFlags = 0;
+    int32_t moverAnchorX = 0, moverAnchorY = 0; // 1/256
+    int32_t moverOffX = 1024, moverOffY = 0;    // 1/256
+    int32_t moverSpeed = 64, moverPhase = 0, moverSpin = 0, moverBaseRot = 0; // 1/64
     uint16_t flags = 0;
     uint8_t layer = 0;
     uint8_t animCommand = 0; // changes with every Play or Stop
@@ -76,6 +82,11 @@ struct NetLook
             && effectorMode == o.effectorMode && effectorFlags == o.effectorFlags
             && effDirX == o.effDirX && effDirY == o.effDirY && effStrength == o.effStrength
             && effLayerMask == o.effLayerMask
+            && moverMode == o.moverMode && moverFlags == o.moverFlags
+            && moverAnchorX == o.moverAnchorX && moverAnchorY == o.moverAnchorY
+            && moverOffX == o.moverOffX && moverOffY == o.moverOffY
+            && moverSpeed == o.moverSpeed && moverPhase == o.moverPhase
+            && moverSpin == o.moverSpin && moverBaseRot == o.moverBaseRot
             && groundCategories == o.groundCategories
             && sprite == o.sprite && animator == o.animator && clip == o.clip;
     }

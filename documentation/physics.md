@@ -116,3 +116,15 @@ Attach an `EffectorComponent` alongside a `ColliderComponent` (typically `isTrig
   "layerMask": 4294967295
 }
 ```
+
+---
+
+## 5. Path Movers (0 ms Tick-Deterministic Moving Platforms)
+
+`MoverComponent` moves platforms, elevators, doors, and orbiting hazards deterministically from the exact integer network tick (`tick / 60.0`) on **both server and client**, and automatically carries Dynamic bodies standing on top (`carryBodies: true`). Because both sides evaluate the exact same platform position at every tick (including during rollback replay), standing near a moving platform's edge never snaps or desyncs.
+
+| Mode | Scene JSON `"mode"` | Path |
+|---|---|---|
+| `MoverComponent::Mode::PingPong` | `"pingpong"` | `anchor + offset * sin(t * speed + phase)` |
+| `MoverComponent::Mode::Linear` | `"linear"` | Constant-speed triangle back-and-forth between `anchor - offset` and `anchor + offset` |
+| `MoverComponent::Mode::Orbit` | `"orbit"` | `anchor + (offset.x * cos, offset.y * sin)` |

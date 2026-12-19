@@ -528,6 +528,56 @@ static void TestFuzz(int port, int rounds)
             }
             sr.Destroy(pad);
             for (int i = 0; i < 60 && find("SpringPad") != 0; ++i) run(1);
+
+            // 0ms Tick-Deterministic Moving Platform & Carry test:
+            // Spawn a solid platform with MoverComponent on the server, verify NetLook replicates it,
+            // stand the player on top, and verify smooth horizontal carrying with zero rollbacks!
+            const EntityID moverPlat = serverScene.CreateEntity(EntityCategory::Environment, "SyncPlat");
+            TransformComponent mt; mt.position = {-8.0f, -2.0f}; mt.size = {3.0f, 0.6f};
+            sr.AddComponent<TransformComponent>(moverPlat, mt);
+            ColliderComponent mc({0.0f, 0.0f}, {3.0f, 0.6f}, false);
+            mc.SetAutoBounds(true);
+            sr.AddComponent<ColliderComponent>(moverPlat, mc);
+            RigidBodyComponent mrb; mrb.SetType(BodyType::Static);
+            sr.AddComponent<RigidBodyComponent>(moverPlat, mrb);
+            MoverComponent mv;
+            mv.enabled = true;
+            mv.mode = MoverComponent::Mode::PingPong;
+            mv.anchor = {-8.0f, -2.0f};
+            mv.hasAnchor = true;
+            mv.offset = {4.0f, 0.0f};
+            mv.speed = 1.5f;
+            mv.carryBodies = true;
+            sr.AddComponent<MoverComponent>(moverPlat, mv);
+
+            EntityID clientPlat = 0;
+            for (int i = 0; i < 60 && clientPlat == 0; ++i) {
+                run(1);
+                clientPlat = find("SyncPlat");
+            }
+            CHECK(clientPlat != 0 && cr.HasComponent<MoverComponent>(clientPlat),
+                  "MoverComponent did not replicate to client");
+            if (clientPlat != 0 && cr.HasComponent<MoverComponent>(clientPlat)) {
+                const glm::vec2 sPlatNow = sr.GetComponent<TransformComponent>(moverPlat).position;
+                const glm::vec2 cPlatNow = cr.GetComponent<TransformComponent>(clientPlat).position;
+                str.position = {sPlatNow.x, sPlatNow.y + 0.8f};
+                ctr.position = {cPlatNow.x, cPlatNow.y + 0.8f};
+                srb.SetVelocity({0.0f, 0.0f});
+                crb.SetVelocity({0.0f, 0.0f});
+                // Let the manual test teleport settle into history, then verify 0 rollbacks while riding!
+                run(6);
+                const uint32_t rollbacksBefore = clientControl.GetRollbackCount();
+                const float startX = ctr.position.x;
+                for (int i = 0; i < 30; ++i) run(1);
+                const float carriedDist = std::abs(ctr.position.x - startX);
+                const uint32_t moverRollbacks = clientControl.GetRollbackCount() - rollbacksBefore;
+                std::printf("0ms predicted moving platform carry: moved %.2f u, rollbacks=%u\n",
+                            carriedDist, moverRollbacks);
+                CHECK(carriedDist > 0.4f, "player was not carried by moving platform (moved %.2f)", carriedDist);
+                CHECK(moverRollbacks == 0, "unexpected %u rollbacks while riding moving platform", moverRollbacks);
+            }
+            sr.Destroy(moverPlat);
+            for (int i = 0; i < 60 && find("SyncPlat") != 0; ++i) run(1);
         }
     }
     run(60);

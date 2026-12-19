@@ -12,6 +12,7 @@
 #include "../objects/components/animator.h"
 #include "../objects/components/scriptcomponent.h"
 #include "../objects/components/effectorcomponent.h"
+#include "../objects/components/movercomponent.h"
 #include "../objects/ui/uipanel.h"
 #include "../objects/ui/uitext.h"
 #include "../objects/ui/uibutton.h"
@@ -285,6 +286,29 @@ void LoadComponents(const json& compJson, EntityID entityId,
         eff.preservePerpendicular = ej.value("preservePerpendicular", true);
         eff.layerMask = ej.value("layerMask", (uint32_t)0xFFFFFFFF);
         registry.AddComponent<EffectorComponent>(entityId, eff);
+    }
+
+    // Tick-deterministic Path Mover (0ms client-predicted moving platforms / orbiting hazards)
+    if (compJson.contains("mover") && compJson["mover"].is_object()) {
+        const auto& mj = compJson["mover"];
+        MoverComponent mv;
+        mv.enabled = mj.value("enabled", true);
+        mv.mode = MoverComponent::ModeFromString(mj.value("mode", std::string("pingpong")));
+        if (mj.contains("anchor") && mj["anchor"].is_array() && mj["anchor"].size() >= 2) {
+            mv.anchor = ReadVec2(mj, "anchor");
+            mv.hasAnchor = true;
+        } else if (registry.HasComponent<TransformComponent>(entityId)) {
+            const auto& tr = registry.GetComponent<TransformComponent>(entityId);
+            mv.anchor = tr.position;
+            mv.baseRotation = tr.rotation;
+            mv.hasAnchor = true;
+        }
+        mv.offset = ReadVec2(mj, "offset", {4.0f, 0.0f});
+        mv.speed = mj.value("speed", 1.0f);
+        mv.phase = mj.value("phase", 0.0f);
+        mv.spinSpeed = mj.value("spinSpeed", 0.0f);
+        mv.carryBodies = mj.value("carryBodies", true);
+        registry.AddComponent<MoverComponent>(entityId, mv);
     }
 }
 
@@ -704,6 +728,21 @@ bool SceneSerializer::SaveScene(const std::string& filepath, const Scene* scene)
                 ej["preservePerpendicular"] = eff.preservePerpendicular;
                 ej["layerMask"] = eff.layerMask;
                 comps["effector"] = ej;
+            }
+
+            // Path Mover
+            if (scene->registry.HasComponent<MoverComponent>(eid)) {
+                const auto& mv = scene->registry.GetComponent<MoverComponent>(eid);
+                json mj;
+                mj["enabled"] = mv.enabled;
+                mj["mode"] = MoverComponent::ModeToString(mv.mode);
+                if (mv.hasAnchor) mj["anchor"] = {mv.anchor.x, mv.anchor.y};
+                mj["offset"] = {mv.offset.x, mv.offset.y};
+                mj["speed"] = mv.speed;
+                mj["phase"] = mv.phase;
+                mj["spinSpeed"] = mv.spinSpeed;
+                mj["carryBodies"] = mv.carryBodies;
+                comps["mover"] = mj;
             }
 
             entityJson["components"] = comps;

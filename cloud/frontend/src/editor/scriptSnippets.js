@@ -292,6 +292,16 @@ export const SNIPPET_CATEGORIES = [
             eff.strength = 24.0
             eff.direction = shawnty.Vec2(0.0, 1.0)`,
       },
+      {
+        label: 'Predicted Moving Platform / Elevator (Mover)',
+        desc: 'Attach or tune a 0ms tick-deterministic Path Mover that carries players smoothly',
+        tags: 'mover moving platform elevator orbit pingpong linear carry predicted',
+        code: `mv = entity.get_mover()
+        if not mv:
+            mv = entity.add_mover(mode="pingpong", offset=shawnty.Vec2(4.0, 0.0), speed=1.2, carry_bodies=True)
+        else:
+            mv.enabled = not mv.enabled`,
+      },
     ],
   },
   {

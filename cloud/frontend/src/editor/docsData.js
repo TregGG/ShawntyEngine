@@ -435,6 +435,83 @@ class GravityGun:
     ],
   },
   {
+    id: 'comp-mover',
+    category: 'component',
+    title: 'Path Mover',
+    subtitle: '0ms tick-deterministic moving platforms, doors, and orbiting hazards with automatic player carrying',
+    summary: 'Attach a Path Mover to any platform, door, or hazard to animate it deterministically from the exact server tick on both server and client. Players standing on a moving platform are carried automatically without sliding or edge-fall desync, and Python scripts can still toggle, speed up, or re-target the path live.',
+    seeAlso: ['comp-collider', 'comp-effector', 'api-mover'],
+    properties: [
+      {
+        name: 'Mode',
+        py: 'mv.mode',
+        type: '"pingpong" | "linear" | "orbit"',
+        desc: 'Selects the deterministic motion path around the entity’s starting position (Anchor).',
+        parts: [
+          { name: 'pingpong', desc: 'Smooth sine-wave oscillation between anchor - offset and anchor + offset' },
+          { name: 'linear', desc: 'Constant-speed back-and-forth motion between anchor - offset and anchor + offset' },
+          { name: 'orbit', desc: 'Circular or elliptical orbit around anchor using offset as (radiusX, radiusY)' },
+        ],
+      },
+      {
+        name: 'Travel Offset',
+        py: 'mv.offset',
+        type: 'Vec2',
+        desc: 'How far the entity travels from its starting Anchor position along X and Y.',
+        parts: [
+          { name: '.x', desc: 'Horizontal travel amplitude (or horizontal orbit radius)' },
+          { name: '.y', desc: 'Vertical travel amplitude (or vertical orbit radius)' },
+        ],
+        example: `from shawnty import Vec2
+mv = entity.get_mover()
+if mv:
+    mv.offset = Vec2(0.0, 3.5)  # Switch to a vertical elevator`,
+      },
+      {
+        name: 'Speed',
+        py: 'mv.speed',
+        type: 'float',
+        desc: 'Oscillation speed in radians/sec (higher = faster cycles).',
+      },
+      {
+        name: 'Phase (rad)',
+        py: 'mv.phase',
+        type: 'float',
+        desc: 'Starting phase offset in radians (use 3.14159 to start two platforms out of sync).',
+      },
+      {
+        name: 'Spin Speed',
+        py: 'mv.spin_speed',
+        type: 'float',
+        desc: 'Optional continuous rotation speed in radians/sec (great for spinning saws or asteroids).',
+      },
+      {
+        name: 'Carry Players on Top',
+        py: 'mv.carry_bodies',
+        type: 'bool',
+        desc: 'Automatically moves Dynamic bodies standing on top of this solid platform by the exact platform delta each tick.',
+      },
+    ],
+    examples: [
+      {
+        title: 'Toggle a bridge mover with a switch in Python',
+        code: `import shawnty
+
+class BridgeSwitch:
+    bridge: shawnty.Entity = "Moving Platform"
+
+    def OnTriggerEnter(self, entity, other, input):
+        if other.get_category() != "Player":
+            return
+        target = shawnty.find(self.bridge)
+        if target:
+            mv = target.get_mover()
+            if mv:
+                mv.enabled = not mv.enabled`,
+      },
+    ],
+  },
+  {
     id: 'comp-controller',
     category: 'component',
     title: 'Controller',
@@ -1073,6 +1150,9 @@ entity.position = Vec2(x + 2.0, y)`,
       { name: 'get_effector', sig: 'entity.get_effector() -> Effector | None', desc: 'Get the Physics Effector attached to this entity to toggle, aim, or tune strength live (replicated to all clients).' },
       { name: 'add_effector', sig: 'entity.add_effector(mode="bounce", direction=Vec2(0,1), strength=21.0, preserve_perpendicular=True, enabled=True, layer_mask=0xFFFFFFFF) -> Effector', desc: 'Attach or replace a 0ms client-predicted Physics Effector on this entity at runtime.' },
       { name: 'remove_effector', sig: 'entity.remove_effector() -> None', desc: 'Remove the Physics Effector from this entity and replicate the removal to clients.' },
+      { name: 'get_mover', sig: 'entity.get_mover() -> Mover | None', desc: 'Get the tick-deterministic Path Mover attached to this entity to toggle, speed up, or change path live.' },
+      { name: 'add_mover', sig: 'entity.add_mover(mode="pingpong", offset=Vec2(4,0), speed=1.0, phase=0.0, spin_speed=0.0, carry_bodies=True, enabled=True) -> Mover', desc: 'Attach or replace a 0ms client-predicted Path Mover on this entity at runtime.' },
+      { name: 'remove_mover', sig: 'entity.remove_mover() -> None', desc: 'Remove the Path Mover from this entity and replicate the removal to clients.' },
       {
         name: 'get_script',
         sig: 'entity.get_script(class_name="") -> Any | None',
@@ -1273,6 +1353,35 @@ class TimedFan:
             if eff:
                 eff.enabled = not eff.enabled
         shawnty.every(2.0, toggle)`,
+      },
+    ],
+  },
+  {
+    id: 'api-mover',
+    category: 'class',
+    title: 'Mover',
+    subtitle: 'Runtime proxy for a 0ms tick-deterministic Path Mover component',
+    summary: 'Returned by entity.get_mover() or entity.add_mover(...). Any changes replicate automatically to all clients so moving platforms and obstacles stay bit-for-bit aligned across the network.',
+    seeAlso: ['comp-mover', 'api-entity', 'comp-effector'],
+    properties: [
+      { name: 'enabled', py: 'mv.enabled', type: 'bool', desc: 'Pause or resume movement live.' },
+      { name: 'mode', py: 'mv.mode', type: 'str', desc: 'One of "pingpong", "linear", or "orbit".' },
+      { name: 'anchor', py: 'mv.anchor', type: 'Vec2', desc: 'Center point of the motion path in world units.' },
+      { name: 'offset', py: 'mv.offset', type: 'Vec2', desc: 'Travel amplitude (pingpong/linear) or ellipse radii (orbit).' },
+      { name: 'speed', py: 'mv.speed', type: 'float', desc: 'Oscillation speed in radians/sec.' },
+      { name: 'phase', py: 'mv.phase', type: 'float', desc: 'Phase offset in radians.' },
+      { name: 'spin_speed', py: 'mv.spin_speed', type: 'float', desc: 'Continuous rotation speed in radians/sec.' },
+      { name: 'carry_bodies', py: 'mv.carry_bodies', type: 'bool', desc: 'Carry Dynamic bodies resting on top.' },
+    ],
+    methods: [],
+    examples: [
+      {
+        title: 'Spawn a predicted moving elevator from Python',
+        code: `import shawnty
+from shawnty import Vec2
+
+plat = shawnty.create_entity("Elevator", Vec2(0, 0), Vec2(3.0, 0.6), sprite="moving_plat", collider="solid", body="static")
+plat.add_mover(mode="linear", offset=Vec2(0.0, 3.0), speed=1.2, carry_bodies=True)`,
       },
     ],
   },
@@ -2111,6 +2220,8 @@ const PREFIX_TO_DOC = {
   sensor: 'api-raycast',
   eff: 'api-effector',
   effector: 'api-effector',
+  mv: 'api-mover',
+  mover: 'api-mover',
   hit: 'api-raycasthit',
   Vec2: 'api-vec2',
 };
@@ -2122,6 +2233,7 @@ const DIRECT_SYMBOLS = {
   Raycast: 'api-raycast',
   RaycastHit: 'api-raycasthit',
   Effector: 'api-effector',
+  Mover: 'api-mover',
   Transform: 'api-transform',
   RigidBody: 'api-rigidbody',
   Collider: 'api-collider',
@@ -2206,4 +2318,9 @@ export const INSPECTOR_TOOLTIPS = {
   'effector.strength': 'Launch speed, boost target, acceleration, radial force (+push/-pull), or surface multiplier (Python: eff.strength)',
   'effector.preservePerpendicular': 'Keep perpendicular speed on Bounce (Python: eff.preserve_perpendicular)',
   'effector.layerMask': 'Only affect bodies on these Physics Layers (Python: eff.layer_mask)',
+  'mover.mode': 'Path motion mode: pingpong (smooth sine), linear (constant speed), or orbit (Python: mv.mode)',
+  'mover.speed': 'Oscillation speed in radians/sec (Python: mv.speed)',
+  'mover.phase': 'Starting phase offset in radians (Python: mv.phase)',
+  'mover.spinSpeed': 'Optional continuous rotation in radians/sec (Python: mv.spin_speed)',
+  'mover.carryBodies': 'Carry Dynamic players/bodies resting on top of this solid platform (Python: mv.carry_bodies)',
 };

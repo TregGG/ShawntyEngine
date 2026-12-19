@@ -80,6 +80,17 @@ shawnty.after(3.0, lambda: well.is_alive() and well.destroy())
 
 Use `entity.remove_effector()` to remove an effector at runtime. You can still attach Python scripts to the same entity for HUD messages, scoring, cooldowns, or dynamic aiming while the C++ effector handles 0 ms prediction on both server and client.
 
+### Moving Platforms & Path Movers (0 ms Tick-Deterministic)
+
+Setting `entity.position` from Python on a moving platform relies on dead reckoning, which can lag slightly near platform edges. Instead, attach a **Path Mover** component (`pingpong`, `linear`, or `orbit`) in the Inspector — or add/tune one from Python via `entity.get_mover()` / `entity.add_mover()` / `entity.remove_mover()` — so server and client evaluate the exact same position at every tick and automatically carry players standing on top:
+
+```python
+mv = entity.get_mover()
+if mv:
+    mv.speed = 1.5
+    mv.carry_bodies = True
+```
+
 ### Creating and finding
 
 ```python

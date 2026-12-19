@@ -146,7 +146,8 @@ function platformerScene() {
           sprite: { objectId: 'moving_plat', frameIndex: 0, layer: 'Background' },
           collider: { autoBounds: true, isTrigger: false },
           rigidbody: { bodyType: 'Static' },
-          script: { path: 'scripts/mover.py', class: 'Mover', properties: { distance: 4.0, speed: 1.0 } },
+          mover: { enabled: true, mode: 'pingpong', offset: [4.0, 0.0], speed: 1.0, phase: 0.0, spinSpeed: 0.0, carryBodies: true },
+          script: { path: 'scripts/mover.py', class: 'Mover', properties: {} },
         },
       },
       // Stepped world ledges (x = -8 column stays clear for Physics API tests)

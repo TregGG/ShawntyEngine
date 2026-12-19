@@ -11,6 +11,7 @@
 #include "../objects/components/collidercomponent.h"
 #include "../objects/components/raycastcomponent.h"
 #include "../objects/components/effectorcomponent.h"
+#include "../objects/components/movercomponent.h"
 #include "../objects/components/animator.h"
 #include "../core/input.h"
 #include "../services/networkservice.h"
@@ -747,6 +748,110 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         });
 
     // ========================================
+    // Mover — 0ms tick-deterministic moving platform / orbiting obstacle
+    // ========================================
+    auto parseMoverMode = [](const std::string& mode) -> MoverComponent::Mode {
+        if (mode == "pingpong") return MoverComponent::Mode::PingPong;
+        if (mode == "linear")   return MoverComponent::Mode::Linear;
+        if (mode == "orbit")    return MoverComponent::Mode::Orbit;
+        throw py::value_error("mover mode must be pingpong, linear or orbit");
+    };
+
+    py::class_<MoverProxy>(m, "Mover")
+        .def_property("enabled",
+            [](const MoverProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<MoverComponent>(p.entityId)
+                    && p.registry->GetComponent<MoverComponent>(p.entityId).enabled;
+            },
+            [](MoverProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<MoverComponent>(p.entityId))
+                    p.registry->GetComponent<MoverComponent>(p.entityId).enabled = v;
+            })
+        .def_property("mode",
+            [](const MoverProxy& p) -> std::string {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<MoverComponent>(p.entityId))
+                    return "pingpong";
+                return MoverComponent::ModeToString(p.registry->GetComponent<MoverComponent>(p.entityId).mode);
+            },
+            [parseMoverMode](MoverProxy& p, const std::string& mode) {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<MoverComponent>(p.entityId)) return;
+                p.registry->GetComponent<MoverComponent>(p.entityId).mode = parseMoverMode(mode);
+            })
+        .def_property("anchor",
+            [](const MoverProxy& p) -> glm::vec2 {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<MoverComponent>(p.entityId))
+                    return {0.0f, 0.0f};
+                return p.registry->GetComponent<MoverComponent>(p.entityId).anchor;
+            },
+            [](MoverProxy& p, const glm::vec2& v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<MoverComponent>(p.entityId)) {
+                    auto& mv = p.registry->GetComponent<MoverComponent>(p.entityId);
+                    mv.anchor = Finite(v);
+                    mv.hasAnchor = true;
+                }
+            })
+        .def_property("offset",
+            [](const MoverProxy& p) -> glm::vec2 {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<MoverComponent>(p.entityId))
+                    return {4.0f, 0.0f};
+                return p.registry->GetComponent<MoverComponent>(p.entityId).offset;
+            },
+            [](MoverProxy& p, const glm::vec2& v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<MoverComponent>(p.entityId))
+                    p.registry->GetComponent<MoverComponent>(p.entityId).offset = Finite(v);
+            })
+        .def_property("speed",
+            [](const MoverProxy& p) -> float {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<MoverComponent>(p.entityId))
+                    return 0.0f;
+                return p.registry->GetComponent<MoverComponent>(p.entityId).speed;
+            },
+            [](MoverProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<MoverComponent>(p.entityId))
+                    p.registry->GetComponent<MoverComponent>(p.entityId).speed = Finite(v);
+            })
+        .def_property("phase",
+            [](const MoverProxy& p) -> float {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<MoverComponent>(p.entityId))
+                    return 0.0f;
+                return p.registry->GetComponent<MoverComponent>(p.entityId).phase;
+            },
+            [](MoverProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<MoverComponent>(p.entityId))
+                    p.registry->GetComponent<MoverComponent>(p.entityId).phase = Finite(v);
+            })
+        .def_property("spin_speed",
+            [](const MoverProxy& p) -> float {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<MoverComponent>(p.entityId))
+                    return 0.0f;
+                return p.registry->GetComponent<MoverComponent>(p.entityId).spinSpeed;
+            },
+            [](MoverProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<MoverComponent>(p.entityId))
+                    p.registry->GetComponent<MoverComponent>(p.entityId).spinSpeed = Finite(v);
+            })
+        .def_property("carry_bodies",
+            [](const MoverProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<MoverComponent>(p.entityId)
+                    && p.registry->GetComponent<MoverComponent>(p.entityId).carryBodies;
+            },
+            [](MoverProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<MoverComponent>(p.entityId))
+                    p.registry->GetComponent<MoverComponent>(p.entityId).carryBodies = v;
+            })
+        .def("__bool__", [](const MoverProxy& p) -> bool {
+            return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<MoverComponent>(p.entityId);
+        })
+        .def("__repr__", [](const MoverProxy& p) -> std::string {
+            if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<MoverComponent>(p.entityId))
+                return "Mover(invalid)";
+            const auto& mv = p.registry->GetComponent<MoverComponent>(p.entityId);
+            return std::string("Mover(mode='") + MoverComponent::ModeToString(mv.mode)
+                 + "', speed=" + std::to_string(mv.speed)
+                 + ", enabled=" + (mv.enabled ? "True" : "False") + ")";
+        });
+
+    // ========================================
     // Entity — handle to an engine entity
     // ========================================
     py::class_<EntityHandle>(m, "Entity")
@@ -816,6 +921,38 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         .def("remove_effector", [](EntityHandle& e) {
             if (e.registry && e.registry->IsAlive(e.entityId) && e.registry->HasComponent<EffectorComponent>(e.entityId))
                 e.registry->RemoveComponent<EffectorComponent>(e.entityId);
+        })
+        .def("get_mover", [](const EntityHandle& e) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId) || !e.registry->HasComponent<MoverComponent>(e.entityId))
+                return py::none();
+            return py::cast(MoverProxy{e.registry, e.entityId});
+        })
+        .def("add_mover", [parseMoverMode](EntityHandle& e, const std::string& mode, const glm::vec2& offset,
+                                           float speed, float phase, float spinSpeed, bool carryBodies, bool enabled) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId))
+                throw std::runtime_error("cannot add mover to an invalid entity");
+            MoverComponent mv;
+            mv.mode = parseMoverMode(mode);
+            if (e.registry->HasComponent<TransformComponent>(e.entityId)) {
+                const auto& tr = e.registry->GetComponent<TransformComponent>(e.entityId);
+                mv.anchor = tr.position;
+                mv.baseRotation = tr.rotation;
+                mv.hasAnchor = true;
+            }
+            mv.offset = Finite(offset);
+            mv.speed = Finite(speed);
+            mv.phase = Finite(phase);
+            mv.spinSpeed = Finite(spinSpeed);
+            mv.carryBodies = carryBodies;
+            mv.enabled = enabled;
+            e.registry->AddComponent<MoverComponent>(e.entityId, mv);
+            return py::cast(MoverProxy{e.registry, e.entityId});
+        }, py::arg("mode") = "pingpong", py::arg("offset") = glm::vec2(4.0f, 0.0f),
+           py::arg("speed") = 1.0f, py::arg("phase") = 0.0f, py::arg("spin_speed") = 0.0f,
+           py::arg("carry_bodies") = true, py::arg("enabled") = true)
+        .def("remove_mover", [](EntityHandle& e) {
+            if (e.registry && e.registry->IsAlive(e.entityId) && e.registry->HasComponent<MoverComponent>(e.entityId))
+                e.registry->RemoveComponent<MoverComponent>(e.entityId);
         })
         .def("get_raycast", [](const EntityHandle& e, const py::object& nameOrRef) -> py::object {
             if (py::isinstance<RaycastProxy>(nameOrRef)) return nameOrRef;

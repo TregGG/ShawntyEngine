@@ -761,6 +761,47 @@ export default function SceneViewport({
       }
 
       // Raycast sensor gizmos (always drawn in world space matching C++ physics!)
+      if (!uiMode && gizmos.colliders && entity.components?.mover && entity.components.mover.enabled !== false) {
+        const mv = entity.components.mover;
+        const ePos = t.position || [0, 0];
+        const off = Array.isArray(mv.offset) && mv.offset.length >= 2 ? mv.offset : [4, 0];
+        const ox = Number(off[0]) || 0;
+        const oy = Number(off[1]) || 0;
+        const mode = mv.mode || 'pingpong';
+
+        ctx.save();
+        ctx.strokeStyle = isSelected ? '#a78bfa' : 'rgba(167, 139, 250, 0.58)';
+        ctx.fillStyle = isSelected ? '#a78bfa' : 'rgba(167, 139, 250, 0.58)';
+        ctx.lineWidth = isSelected ? 2 : 1.25;
+        ctx.setLineDash([5, 4]);
+
+        if (mode === 'orbit') {
+          const c = worldToScreen(ePos[0], ePos[1], w, h);
+          const rx = Math.abs(ox) * zoom;
+          const ry = Math.abs(oy) * zoom;
+          if (rx > 1 || ry > 1) {
+            ctx.beginPath();
+            ctx.ellipse(c.x, c.y, Math.max(1, rx), Math.max(1, ry), 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        } else {
+          const pA = worldToScreen(ePos[0] - ox, ePos[1] - oy, w, h);
+          const pB = worldToScreen(ePos[0] + ox, ePos[1] + oy, w, h);
+          ctx.beginPath();
+          ctx.moveTo(pA.x, pA.y);
+          ctx.lineTo(pB.x, pB.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          for (const pt of [pA, pB]) {
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, isSelected ? 4 : 3, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
       if (!uiMode && gizmos.colliders) {
         const rays = getEntityRaycasts(entity);
         if (rays.length > 0) {

@@ -59,6 +59,9 @@ const ENTITY_MEMBERS = [
   { label: 'get_effector', type: 'method', detail: '() -> Effector | None' },
   { label: 'add_effector', type: 'method', detail: '(mode="bounce", direction=Vec2(0,1), strength=21.0, ...) -> Effector' },
   { label: 'remove_effector', type: 'method', detail: '() -> None' },
+  { label: 'get_mover', type: 'method', detail: '() -> Mover | None' },
+  { label: 'add_mover', type: 'method', detail: '(mode="pingpong", offset=Vec2(4,0), speed=1.0, ...) -> Mover' },
+  { label: 'remove_mover', type: 'method', detail: '() -> None' },
   { label: 'get_script', type: 'method', detail: '(class_name="") -> Any' },
   { label: 'get_scripts', type: 'method', detail: '() -> list[Any]' },
   { label: 'get_input', type: 'method', detail: '() -> Input' },
@@ -155,6 +158,17 @@ const EFFECTOR_MEMBERS = [
   { label: 'layer_mask', type: 'property', detail: 'int' },
 ];
 
+const MOVER_MEMBERS = [
+  { label: 'enabled', type: 'property', detail: 'bool' },
+  { label: 'mode', type: 'property', detail: '"pingpong"|"linear"|"orbit"' },
+  { label: 'anchor', type: 'property', detail: 'Vec2' },
+  { label: 'offset', type: 'property', detail: 'Vec2' },
+  { label: 'speed', type: 'property', detail: 'float' },
+  { label: 'phase', type: 'property', detail: 'float' },
+  { label: 'spin_speed', type: 'property', detail: 'float' },
+  { label: 'carry_bodies', type: 'property', detail: 'bool' },
+];
+
 const TRANSFORM_MEMBERS = [
   { label: 'position', type: 'property', detail: 'Vec2' },
   { label: 'local_position', type: 'property', detail: 'Vec2' },
@@ -230,6 +244,7 @@ export function createShawntyCompletionSource({ prefabs = [], scenes = [], sprit
         return { from, options: RAYCAST_MEMBERS };
       }
       if (low === 'eff' || low === 'effector') return { from, options: EFFECTOR_MEMBERS };
+      if (low === 'mv' || low === 'mover') return { from, options: MOVER_MEMBERS };
       if (low === 'tr' || low === 'trans' || low === 'transform') return { from, options: TRANSFORM_MEMBERS };
       return null;
     }

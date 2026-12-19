@@ -46,6 +46,11 @@ void NetworkControl::Update(float dt) {
         for (auto& [netId, remote] : m_Remote) {
             if (!m_Scene->registry.HasComponent<TransformComponent>(remote.entity)) continue;
             auto& trans = m_Scene->registry.GetComponent<TransformComponent>(remote.entity);
+            // Tick-deterministic MoverComponent entities are positioned directly by UpdateMovers(tick)
+            if (m_Scene->registry.HasComponent<MoverComponent>(remote.entity) &&
+                m_Scene->registry.GetComponent<MoverComponent>(remote.entity).enabled) {
+                continue;
+            }
             glm::vec2& position = trans.parentTransform ? trans.localPosition : trans.position;
             if (!remote.body) position += remote.velocity * dt;
 
@@ -54,8 +59,9 @@ void NetworkControl::Update(float dt) {
                 // Apply the correction velocity to the physical position
                 position += it->second * dt;
 
-                // Decay the correction so it smoothly stops
-                it->second *= std::exp(-5.0f * dt);
+                // Decay the correction cleanly (faster for solid platforms/obstacles)
+                const float decay = remote.player ? 5.0f : 12.0f;
+                it->second *= std::exp(-decay * dt);
                 if (glm::length(it->second) < 0.01f) m_VelocityCorrections.erase(it);
             }
         }
@@ -68,7 +74,12 @@ void NetworkControl::Tick(float tickInterval) {
     if (m_NetService->GetMode() == NetworkMode::Server) {
         m_ServerTick++;
         if (m_ContentServer) m_ContentServer->Update(*m_NetService);
-        
+
+        // 0. Advance tick-deterministic moving platforms & carry resting players BEFORE input/ground checks
+        if (auto* ddScene = dynamic_cast<DataDrivenScene*>(m_Scene)) {
+            ddScene->GetPhysics().UpdateMovers(m_ServerTick, true);
+        }
+
         // 1. Process client inputs (SimulateServerTick logic)
         for (auto const& [peer, entID] : m_PeerToEntity) {
             uint32_t lastInput = m_LastExecutedInputs[peer];
@@ -178,14 +189,18 @@ void NetworkControl::RunClientTick(uint32_t inputMask, float tickInterval) {
         else ++it;
     }
 
+    // Advance tick-deterministic moving platforms & carry local player BEFORE input/ground checks (exact match with server!)
+    auto* ddScene = dynamic_cast<DataDrivenScene*>(m_Scene);
+    if (ddScene) {
+        ddScene->GetPhysics().UpdateMovers(tick, true, m_MyLocalPlayerID);
+    }
+
     // Apply input locally, then step physics in 1-to-1 lockstep, then record POST-PHYSICS state
     if (m_MyLocalPlayerID != 0) {
         OnApplyInput(m_MyLocalPlayerID, inputMask);
     }
-    if (auto* ddScene = dynamic_cast<DataDrivenScene*>(m_Scene)) {
-        if (ddScene->IsExternalPhysicsStepping()) {
-            ddScene->StepFixedTick(tickInterval);
-        }
+    if (ddScene && ddScene->IsExternalPhysicsStepping()) {
+        ddScene->StepFixedTick(tickInterval);
     }
     if (m_MyLocalPlayerID != 0) {
         if (m_Scene->registry.HasComponent<TransformComponent>(m_MyLocalPlayerID) && m_Scene->registry.HasComponent<RigidBodyComponent>(m_MyLocalPlayerID)) {
@@ -640,6 +655,32 @@ void NetworkControl::OnNetLook(uint32_t netId, const NetLook& look) {
         registry.RemoveComponent<EffectorComponent>(e);
     }
 
+    if (look.flags & NetLook::kMover) {
+        MoverComponent mv;
+        mv.mode = look.moverMode <= static_cast<uint8_t>(MoverComponent::Mode::Orbit)
+            ? static_cast<MoverComponent::Mode>(look.moverMode)
+            : MoverComponent::Mode::PingPong;
+        mv.enabled = (look.moverFlags & NetLook::kMoverEnabled) != 0;
+        mv.carryBodies = (look.moverFlags & NetLook::kMoverCarry) != 0;
+        mv.hasAnchor = (look.moverFlags & NetLook::kMoverHasAnchor) != 0;
+        mv.anchor = {look.moverAnchorX / 256.0f, look.moverAnchorY / 256.0f};
+        mv.offset = {look.moverOffX / 256.0f, look.moverOffY / 256.0f};
+        mv.speed = look.moverSpeed / 64.0f;
+        mv.phase = look.moverPhase / 64.0f;
+        mv.spinSpeed = look.moverSpin / 64.0f;
+        mv.baseRotation = look.moverBaseRot / 64.0f;
+        registry.AddComponent<MoverComponent>(e, mv);
+        if (mv.enabled && mv.hasAnchor && registry.HasComponent<TransformComponent>(e)) {
+            auto& tr = registry.GetComponent<TransformComponent>(e);
+            const double t = static_cast<double>(GetClientTick()) / 60.0;
+            tr.position = mv.EvaluatePosition(t);
+            if (mv.spinSpeed != 0.0f) tr.rotation = mv.EvaluateRotation(t);
+            m_VelocityCorrections.erase(e);
+        }
+    } else if (registry.HasComponent<MoverComponent>(e)) {
+        registry.RemoveComponent<MoverComponent>(e);
+    }
+
     if ((look.flags & NetLook::kSprite) && registry.HasComponent<SpriteComponent2D>(e)) {
         auto& sprite = registry.GetComponent<SpriteComponent2D>(e);
         sprite.frameIndex = look.frame;
@@ -684,6 +725,12 @@ void NetworkControl::OnNetMotion(uint32_t netId, const NetMotion& motion, uint32
     auto& registry = m_Scene->registry;
     const bool own = remote.entity == m_MyLocalPlayerID;
     if ((own && OwnIsPredicted()) || !registry.HasComponent<TransformComponent>(remote.entity)) return;
+    // Tick-deterministic MoverComponent entities stay locked to UpdateMovers(clientTick) — never drift/ease them!
+    if (registry.HasComponent<MoverComponent>(remote.entity) &&
+        registry.GetComponent<MoverComponent>(remote.entity).enabled) {
+        m_VelocityCorrections.erase(remote.entity);
+        return;
+    }
     auto& trans = registry.GetComponent<TransformComponent>(remote.entity);
     glm::vec2& position = trans.parentTransform ? trans.localPosition : trans.position;
     const glm::vec2 velocity = motion.Velocity();
@@ -700,7 +747,8 @@ void NetworkControl::OnNetMotion(uint32_t netId, const NetMotion& motion, uint32
     const glm::vec2 error = projected - position;
     const float dist = glm::length(error);
 
-    if (dist > 2.0f) {
+    const float snapDist = remote.player ? 2.0f : 0.8f;
+    if (dist > snapDist) {
         // Completely desynced or first spawn: snap
         position = projected;
         m_VelocityCorrections.erase(remote.entity);
@@ -709,8 +757,8 @@ void NetworkControl::OnNetMotion(uint32_t netId, const NetMotion& motion, uint32
         // DO NOT moonwalk them backward. Hide the error until they start moving again!
         m_VelocityCorrections.erase(remote.entity);
     } else {
-        // A velocity that smoothly closes the gap over ~0.2s
-        m_VelocityCorrections[remote.entity] = error * 5.0f;
+        // Close gap quickly for solid moving platforms/obstacles, smoothly for remote players
+        m_VelocityCorrections[remote.entity] = error * (remote.player ? 5.0f : 12.0f);
     }
 }
 
@@ -796,12 +844,18 @@ void NetworkControl::OnNetOwnState(const NetOwnState& serverState, uint32_t serv
             : 0u;
 
         const bool lockstep = ddScene && ddScene->IsExternalPhysicsStepping();
+        if (ddScene) {
+            ddScene->GetPhysics().UpdateMovers(serverTick, false);
+        }
         if (ddScene && !lockstep && ticksAhead > 0) {
             ddScene->GetPhysics().StepBody(m_MyLocalPlayerID, dt);
         }
 
         for (uint32_t step = 1; step <= ticksAhead; ++step) {
             const uint32_t t = serverTick + step;
+            if (ddScene) {
+                ddScene->GetPhysics().UpdateMovers(t, true, m_MyLocalPlayerID);
+            }
             const auto inIt = m_ClientInputHistory.find(t);
             const uint32_t mask = (inIt != m_ClientInputHistory.end()) ? inIt->second : m_RecentInputs[0];
             OnApplyInput(m_MyLocalPlayerID, mask);
@@ -809,6 +863,9 @@ void NetworkControl::OnNetOwnState(const NetOwnState& serverState, uint32_t serv
                 ddScene->GetPhysics().StepBody(m_MyLocalPlayerID, dt);
             }
             m_ClientStateHistory[t] = { trans.position, rb.GetVelocity(), trans.rotation };
+        }
+        if (ddScene) {
+            ddScene->GetPhysics().UpdateMovers(currentTick, false);
         }
         return;
     }

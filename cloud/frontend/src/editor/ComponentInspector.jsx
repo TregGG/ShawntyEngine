@@ -40,6 +40,7 @@ import {
   Unlink,
   HelpCircle,
   Zap,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { editorApi } from './editorApi';
 import { getSelectedIndices, getUiAtPath, radToDeg, degToRad } from './sceneUtils';
@@ -62,6 +63,11 @@ const EFFECTOR_MODES = [
   { value: 'force', label: 'Wind / Conveyor (Force)' },
   { value: 'radial', label: 'Radial Well / Repulsor' },
   { value: 'surface', label: 'Surface (Slow / Speed)' },
+];
+const MOVER_MODES = [
+  { value: 'pingpong', label: 'Ping-Pong (Smooth Sine)' },
+  { value: 'linear', label: 'Linear (Constant Speed)' },
+  { value: 'orbit', label: 'Orbit / Ellipse' },
 ];
 const UI_TYPES = ['Panel', 'Text', 'Button', 'Input'];
 const UI_ACTIONS = ['', 'Join', 'Host', 'Quit', 'ToggleActive'];
@@ -951,8 +957,8 @@ function AddComponentMenu({ singularComponents, scripts, onAddBuiltin, onAttachS
     { key: 'raycast', label: 'Raycast Sensor', icon: Crosshair },
     ...singularComponents.map((k) => ({
       key: k,
-      label: k === 'rigidbody' ? 'RigidBody' : k === 'effector' ? 'Physics Effector' : k.charAt(0).toUpperCase() + k.slice(1),
-      icon: k === 'sprite' ? ImageIcon : k === 'collider' ? Box : k === 'rigidbody' ? Gauge : k === 'controller' ? Gamepad2 : k === 'effector' ? Zap : Film,
+      label: k === 'rigidbody' ? 'RigidBody' : k === 'effector' ? 'Physics Effector' : k === 'mover' ? 'Path Mover' : k.charAt(0).toUpperCase() + k.slice(1),
+      icon: k === 'sprite' ? ImageIcon : k === 'collider' ? Box : k === 'rigidbody' ? Gauge : k === 'controller' ? Gamepad2 : k === 'effector' ? Zap : k === 'mover' ? ArrowLeftRight : Film,
     })),
   ].filter((b) => !lower || b.label.toLowerCase().includes(lower));
 
@@ -1456,6 +1462,7 @@ export default function ComponentInspector({
     },
     animator: { objectId: comps.sprite?.objectId || defaultObj, defaultClip: 'idle', speed: 1.0, loop: true },
     effector: { enabled: true, mode: 'bounce', direction: [0, 1], strength: 21, preservePerpendicular: true, layerMask: 0xFFFFFFFF },
+    mover: { enabled: true, mode: 'pingpong', offset: [4, 0], speed: 1, phase: 0, spinSpeed: 0, carryBodies: true },
   };
 
   const updateEntity = (patch, ck = null) => onUpdateEntity(entityIdx, { ...entity, ...patch }, ck);
@@ -1540,7 +1547,7 @@ export default function ComponentInspector({
     }
   };
 
-  const singularComponents = ['sprite', 'collider', 'rigidbody', 'controller', 'effector', 'animator'].filter((k) => !comps[k]);
+  const singularComponents = ['sprite', 'collider', 'rigidbody', 'controller', 'effector', 'mover', 'animator'].filter((k) => !comps[k]);
   const spritePreview = comps.sprite?.objectId
     ? spriteCache.resolveSprite(comps.sprite.objectId, comps.sprite.frameIndex || 0)
     : null;
@@ -2497,6 +2504,77 @@ export default function ComponentInspector({
 
               <p className="ed-help-text">
                 Runs identically on client and server for 0ms predicted trampolines, boost pads, wind tunnels, and gravity wells. Tune dynamically from Python via <code>entity.get_effector()</code>.
+              </p>
+            </Section>
+          );
+        })()}
+
+        {/* Path Mover (0ms tick-deterministic moving platforms & orbiting obstacles) */}
+        {comps.mover && (() => {
+          const mv = comps.mover;
+          const mode = mv.mode || 'pingpong';
+          const off = Array.isArray(mv.offset) && mv.offset.length >= 2 ? mv.offset : [4, 0];
+          return (
+            <Section
+              title="Path Mover"
+              icon={ArrowLeftRight}
+              enabled={mv.enabled !== false}
+              onToggleEnabled={(enabled) => updateComp('mover', { enabled })}
+              onHelp={onOpenDocs ? () => onOpenDocs('comp-mover') : undefined}
+              {...makeCompMenuProps('mover')}
+              onRemove={() => removeComp('mover')}
+            >
+              <label className="ed-field">
+                <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['mover.mode']}>Mode</span>
+                <select
+                  className="ed-select"
+                  value={mode}
+                  onChange={(e) => updateComp('mover', { mode: e.target.value })}
+                >
+                  {MOVER_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                </select>
+              </label>
+
+              <Vec2Field
+                label={mode === 'orbit' ? 'Orbit Radius' : 'Travel Offset'}
+                value={off}
+                step={0.5}
+                onChange={(offset) => updateComp('mover', { offset }, `mv_off_${entityIdx}`)}
+              />
+
+              <NumField
+                label="Speed"
+                tooltip={INSPECTOR_TOOLTIPS['mover.speed']}
+                value={mv.speed ?? 1}
+                step={0.1}
+                onChange={(speed) => updateComp('mover', { speed }, `mv_spd_${entityIdx}`)}
+              />
+
+              <NumField
+                label="Phase (rad)"
+                tooltip={INSPECTOR_TOOLTIPS['mover.phase']}
+                value={mv.phase ?? 0}
+                step={0.25}
+                onChange={(phase) => updateComp('mover', { phase }, `mv_ph_${entityIdx}`)}
+              />
+
+              <NumField
+                label="Spin Speed"
+                tooltip={INSPECTOR_TOOLTIPS['mover.spinSpeed']}
+                value={mv.spinSpeed ?? 0}
+                step={0.25}
+                onChange={(spinSpeed) => updateComp('mover', { spinSpeed }, `mv_spn_${entityIdx}`)}
+              />
+
+              <CheckField
+                label="Carry Players on Top"
+                tooltip={INSPECTOR_TOOLTIPS['mover.carryBodies']}
+                checked={mv.carryBodies !== false}
+                onChange={(carryBodies) => updateComp('mover', { carryBodies })}
+              />
+
+              <p className="ed-help-text">
+                Moves deterministically from the server tick on both client and server with automatic player carrying — zero edge-fall desync or lag. Tune live in Python via <code>entity.get_mover()</code>.
               </p>
             </Section>
           );

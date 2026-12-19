@@ -183,6 +183,18 @@ namespace
             o.Signed(l.effStrength);
             o.Value(l.effLayerMask);
         }
+        if (l.flags & NetLook::kMover) {
+            o.Value(l.moverMode);
+            o.Value(l.moverFlags);
+            o.Signed(l.moverAnchorX);
+            o.Signed(l.moverAnchorY);
+            o.Signed(l.moverOffX);
+            o.Signed(l.moverOffY);
+            o.Signed(l.moverSpeed);
+            o.Signed(l.moverPhase);
+            o.Signed(l.moverSpin);
+            o.Signed(l.moverBaseRot);
+        }
     }
 
     NetLook ReadLook(In& in)
@@ -230,6 +242,19 @@ namespace
             l.effStrength = in.Signed();
             l.effLayerMask = in.Value<uint32_t>();
             if (l.effectorMode > static_cast<uint8_t>(EffectorComponent::Mode::Surface)) in.Fail();
+        }
+        if (l.flags & NetLook::kMover) {
+            l.moverMode = in.Value<uint8_t>();
+            l.moverFlags = in.Value<uint8_t>();
+            l.moverAnchorX = in.Signed();
+            l.moverAnchorY = in.Signed();
+            l.moverOffX = in.Signed();
+            l.moverOffY = in.Signed();
+            l.moverSpeed = in.Signed();
+            l.moverPhase = in.Signed();
+            l.moverSpin = in.Signed();
+            l.moverBaseRot = in.Signed();
+            if (l.moverMode > static_cast<uint8_t>(MoverComponent::Mode::Orbit)) in.Fail();
         }
         return l;
     }
@@ -378,6 +403,22 @@ NetState CaptureNetState(const EntityRegistryService& registry, EntityID e, bool
         s.look.effDirY = ToFixed(eff.direction.y, 64.0f);
         s.look.effStrength = ToFixed(eff.strength, 64.0f);
         s.look.effLayerMask = eff.layerMask;
+    }
+    if (registry.HasComponent<MoverComponent>(e)) {
+        const auto& mv = registry.GetComponent<MoverComponent>(e);
+        s.look.flags |= NetLook::kMover;
+        s.look.moverMode = static_cast<uint8_t>(mv.mode);
+        s.look.moverFlags = (mv.enabled ? NetLook::kMoverEnabled : 0)
+                          | (mv.carryBodies ? NetLook::kMoverCarry : 0)
+                          | (mv.hasAnchor ? NetLook::kMoverHasAnchor : 0);
+        s.look.moverAnchorX = ToFixed(mv.anchor.x, 256.0f);
+        s.look.moverAnchorY = ToFixed(mv.anchor.y, 256.0f);
+        s.look.moverOffX = ToFixed(mv.offset.x, 256.0f);
+        s.look.moverOffY = ToFixed(mv.offset.y, 256.0f);
+        s.look.moverSpeed = ToFixed(mv.speed, 64.0f);
+        s.look.moverPhase = ToFixed(mv.phase, 64.0f);
+        s.look.moverSpin = ToFixed(mv.spinSpeed, 64.0f);
+        s.look.moverBaseRot = ToFixed(mv.baseRotation, 64.0f);
     }
     return s;
 }
@@ -564,9 +605,9 @@ void ReplicationServer::Sample(Entry& e, uint32_t tick)
         if (e.lastTick == 0 || teleported || e.stillSamples >= 2) {
             e.derivedVelocity = glm::vec2(0.0f);
         } else {
-            // Scripts run once per frame, not per tick, so single samples are uneven
+            // Scripts run once per frame, not per tick; track speed responsively so moving platforms don't lag turns
             const glm::vec2 v = moved * (60.0f / static_cast<float>(elapsed));
-            e.derivedVelocity = e.derivedVelocity == glm::vec2(0.0f) ? v : e.derivedVelocity + (v - e.derivedVelocity) * 0.35f;
+            e.derivedVelocity = e.derivedVelocity == glm::vec2(0.0f) ? v : e.derivedVelocity + (v - e.derivedVelocity) * 0.65f;
         }
         now.motion.SetVelocity(e.derivedVelocity);
     } else if (elapsed > 0) {
@@ -586,9 +627,9 @@ void ReplicationServer::Sample(Entry& e, uint32_t tick)
     const glm::vec2 velocityChange = now.motion.Velocity() - old.Velocity();
     const bool moving = old.vx || old.vy || now.motion.vx || now.motion.vy;
     const bool stopped = moving && !now.motion.vx && !now.motion.vy;
-    const float tolerance = moving ? 0.03f : 0.004f;
-    // Derived velocities are noisy, so they only count when they change clearly
-    const float velocityTolerance = (now.look.flags & NetLook::kBody) ? 0.05f : 0.5f;
+    const float tolerance = moving ? 0.025f : 0.004f;
+    // Keep scripted-entity velocity responsive so reversals replicate quickly
+    const float velocityTolerance = (now.look.flags & NetLook::kBody) ? 0.05f : 0.15f;
     if (std::abs(error.x) > tolerance || std::abs(error.y) > tolerance || now.motion.rotation != old.rotation
         || std::abs(velocityChange.x) > velocityTolerance || std::abs(velocityChange.y) > velocityTolerance || stopped) {
         e.published.motion = now.motion;

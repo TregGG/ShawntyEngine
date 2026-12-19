@@ -1,9 +1,12 @@
 import { useState, useMemo } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
-import { BookOpen, Search, ArrowLeft, Box, Code2, Lightbulb } from 'lucide-react';
+import { Search, Box, Code2, Lightbulb, ExternalLink } from 'lucide-react';
 import { DOC_CATEGORIES, DOCS_ENTRIES, DOCS_BY_ID, searchDocs } from '../editor/docsData';
 import { DocsArticle } from '../editor/DocsDrawer';
+import BrandMark from '../components/BrandMark';
 import '../editor/editor.css';
+
+const GITHUB_URL = 'https://github.com/TregGG/ShawntyEngine';
 
 export default function Docs() {
   const { docId } = useParams();
@@ -23,31 +26,43 @@ export default function Docs() {
   };
 
   return (
-    <div className="ed-docs-page">
-      <header className="ed-docs-page-header">
-        <div className="ed-docs-title-row">
-          <Link to="/dashboard" className="ed-btn ed-btn-ghost ed-btn-sm">
-            <ArrowLeft size={14} />
-            <span>Projects</span>
-          </Link>
-          <div className="ed-divider" />
-          <BookOpen size={16} className="ed-accent-icon" />
-          <h1 className="ed-docs-page-brand">ShawntyEngine Reference</h1>
-        </div>
-        <div className="ed-search-wrap ed-docs-page-search">
-          <Search size={14} className="ed-search-icon" />
-          <input
-            type="search"
-            className="ed-search-input"
-            placeholder="Search components, Python API, methods, recipes..."
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            aria-label="Search documentation"
-          />
+    <div className="ed-docs-page tf-docs-shell">
+      <header className="tf-nav">
+        <div className="tf-container tf-nav-inner">
+          <div className="tf-nav-left">
+            <Link to="/" className="tf-brand">
+              <BrandMark size={32} />
+              <span className="tf-brand-name">ShawntyEngine</span>
+            </Link>
+            <nav aria-label="Documentation navigation" className="tf-shell-tabs">
+              <Link to="/docs" className="tf-shell-tab is-active">Documentation</Link>
+              <Link to="/dashboard" className="tf-shell-tab">Projects</Link>
+              <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" className="tf-shell-tab tf-nav-ext">
+                <span>GitHub</span>
+                <ExternalLink size={13} strokeWidth={1.5} aria-hidden="true" />
+              </a>
+            </nav>
+          </div>
+
+          <div className="tf-nav-right">
+            <div className="tf-docs-search-wrap">
+              <Search size={15} strokeWidth={1.5} className="tf-input-left-icon" aria-hidden="true" />
+              <input
+                type="search"
+                placeholder="Search docs..."
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                aria-label="Search documentation"
+              />
+            </div>
+            <Link to="/dashboard" className="tf-btn-primary tf-btn-sm">
+              <span>Open Editor</span>
+            </Link>
+          </div>
         </div>
       </header>
 
-      <div className="ed-docs-page-layout">
+      <div className="ed-docs-page-layout tf-docs-body">
         <aside className="ed-docs-page-sidebar" aria-label="Documentation topics">
           <div className="ed-docs-cats" role="tablist">
             {DOC_CATEGORIES.map((c) => (
@@ -78,7 +93,7 @@ export default function Docs() {
                     className={`ed-doc-result-row ${isSelected ? 'is-active' : ''}`}
                     onClick={() => openEntry(r.entryId, r.member)}
                   >
-                    <Icon size={14} className={`ed-doc-res-icon is-${r.kind}`} />
+                    <Icon size={15} strokeWidth={1.5} className={`ed-doc-res-icon is-${r.kind}`} aria-hidden="true" />
                     <div className="ed-doc-res-text">
                       <span className="ed-doc-res-title">{r.title}</span>
                       <span className="ed-doc-res-sub">{r.subtitle}</span>

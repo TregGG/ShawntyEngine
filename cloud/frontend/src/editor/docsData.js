@@ -18,28 +18,113 @@ export const DOCS_ENTRIES = [
     category: 'component',
     title: 'Transform',
     subtitle: 'Position, size, and rotation in 2D world space',
-    summary: 'Every entity in a scene has a Transform. Position is in world units (+X right, +Y up). Rotation is displayed in degrees in the Inspector and stored in radians for C++/Python physics.',
+    summary: 'Every entity in a scene has a Transform that controls where it sits, how large it is, and how it is rotated. Coordinates use world units where +X points right and +Y points up. Every vector property (Position, Size, Local Offset) is a Vec2 made of two numbers: .x and .y.',
     seeAlso: ['api-transform', 'api-vec2', 'comp-controller'],
     properties: [
-      { name: 'Position', py: 'entity.position / tr.position', type: 'Vec2', desc: 'World-space center coordinates in units.' },
-      { name: 'Size', py: 'tr.size', type: 'Vec2', desc: 'Width and height of the entity in world units.' },
-      { name: 'Rotation', py: 'tr.rotation', type: 'float (rad)', desc: 'Counter-clockwise rotation angle. Inspector shows degrees; Python reads/writes radians.' },
-      { name: 'Local Offset', py: 'tr.local_position', type: 'Vec2', desc: 'Offset relative to parent entity when nested in Hierarchy.' },
+      {
+        name: 'Position',
+        py: 'entity.position / tr.position',
+        type: 'Vec2',
+        desc: 'The world-space center of the entity in scene units. Move an entity left/right by changing X, or up/down by changing Y.',
+        parts: [
+          { name: '.x', desc: 'Horizontal position (+X is right, -X is left)' },
+          { name: '.y', desc: 'Vertical position (+Y is up, -Y is down)' },
+        ],
+        note: 'Reading entity.position returns a copy of the Vec2. Writing entity.position.x = 5 will NOT move the entity — always assign a new Vec2 back when updating only X or only Y.',
+        example: `from shawnty import Vec2
+
+# Read the whole position or just one part
+pos = entity.position
+x_only = entity.position.x
+y_only = entity.position.y
+
+# Set both X and Y at once
+entity.position = Vec2(4.0, 2.5)
+
+# Modify ONLY X while keeping Y unchanged
+pos = entity.position
+entity.position = Vec2(pos.x + 3.0 * dt, pos.y)
+
+# Modify ONLY Y while keeping X unchanged
+entity.position = Vec2(pos.x, 1.0)`,
+      },
+      {
+        name: 'Size',
+        py: 'tr.size',
+        type: 'Vec2',
+        desc: 'Width and height of the entity in world units. Controls how big the sprite renders and (when Match Size is on) how big the Collider box is.',
+        parts: [
+          { name: '.x', desc: 'Width of the entity in world units' },
+          { name: '.y', desc: 'Height of the entity in world units' },
+        ],
+        note: 'Like Position, tr.size returns a Vec2 copy. Reassign tr.size with a new Vec2 to change width or height alone.',
+        example: `from shawnty import Vec2
+
+tr = entity.get_transform()
+if tr:
+    # Read width and height separately
+    width = tr.size.x
+    height = tr.size.y
+
+    # Double ONLY the width, keep height the same
+    tr.size = Vec2(width * 2.0, height)
+
+    # Set both width and height together
+    tr.size = Vec2(2.0, 1.5)`,
+      },
+      {
+        name: 'Rotation',
+        py: 'tr.rotation',
+        type: 'float (rad)',
+        desc: 'Counter-clockwise angle around the entity center. Positive values rotate counter-clockwise; negative values rotate clockwise.',
+        note: 'The Inspector displays degrees (0°–360°), while Python reads and writes radians. Use math.radians(deg) and math.degrees(rad) to convert.',
+        example: `import math
+
+tr = entity.get_transform()
+if tr:
+    # Read current angle in degrees
+    angle_deg = math.degrees(tr.rotation)
+
+    # Set an exact angle (90 degrees counter-clockwise)
+    tr.rotation = math.radians(90)
+
+    # Spin continuously every frame
+    tr.rotation += 2.0 * dt`,
+      },
+      {
+        name: 'Local Offset',
+        py: 'tr.local_position',
+        type: 'Vec2',
+        desc: 'Offset from the parent entity when this entity is nested inside another in the Hierarchy (for example, a weapon held by a player).',
+        parts: [
+          { name: '.x', desc: 'Horizontal offset relative to the parent' },
+          { name: '.y', desc: 'Vertical offset relative to the parent' },
+        ],
+        note: 'If the entity has no parent, edit entity.position instead. Reassign a new Vec2 to change only .x or .y.',
+        example: `from shawnty import Vec2
+
+tr = entity.get_transform()
+if tr:
+    # Flip a child weapon to the left or right side of its parent
+    off = tr.local_position
+    tr.local_position = Vec2(-abs(off.x), off.y)`,
+      },
     ],
     examples: [
       {
-        title: 'Move and rotate an entity in Python',
-        code: `import math
-from shawnty import Vec2
+        title: 'Move horizontally and spin an entity in Python',
+        code: `from shawnty import Vec2
 
 class Spinner:
     speed = 2.0
+    move_x = 1.5
 
     def OnUpdate(self, entity, dt, input):
         tr = entity.get_transform()
         if tr:
             tr.rotation += self.speed * dt
-        entity.position = entity.position + Vec2(1.0 * dt, 0.0)`,
+        pos = entity.position
+        entity.position = Vec2(pos.x + self.move_x * dt, pos.y)`,
       },
     ],
   },
@@ -48,20 +133,56 @@ class Spinner:
     category: 'component',
     title: 'Sprite',
     subtitle: '2D textured visual rendered from a spritesheet',
-    summary: 'Displays a frame from a Sprite asset (object + spritesheet + texture). Use the Edit Sheet button to slice multi-frame spritesheets or configure animation clips.',
+    summary: 'Draws a 2D image or a single frame from a sliced spritesheet. Use the Edit Sheet button in the Inspector to slice multi-frame sheets or create animation clips. Change Sprite properties in Python to swap outfits, damage states, or draw order at runtime.',
     seeAlso: ['comp-animator', 'api-sprite'],
     properties: [
-      { name: 'Sprite Asset', py: 'sprite.object_id', type: 'str', desc: 'Name of the Sprite asset to draw.' },
-      { name: 'Frame', py: 'sprite.frame', type: 'int', desc: '0-based frame index inside the spritesheet.' },
-      { name: 'Layer', py: 'sprite.layer', type: 'str', desc: 'Render draw order: Background, Foreground, Player, or UI (visual sorting only — not physics layers).' },
+      {
+        name: 'Sprite Asset',
+        py: 'sprite.object_id',
+        type: 'str',
+        desc: 'Name of the Sprite asset (from your Assets drawer) currently rendered by this entity.',
+        example: `sp = entity.get_sprite()
+if sp:
+    current = sp.object_id       # Read active sprite name
+    sp.object_id = "chest_open"  # Swap to another sprite asset`,
+      },
+      {
+        name: 'Frame',
+        py: 'sprite.frame',
+        type: 'int',
+        desc: '0-based frame index inside the spritesheet (0 is the first frame, 1 is the second, and so on).',
+        note: 'If an Animator component is actively playing a clip, it will overwrite sprite.frame each tick — call anim.stop() first if you want manual frame control.',
+        example: `sp = entity.get_sprite()
+if sp:
+    sp.frame = 0                 # Reset to first frame
+    sp.frame = (sp.frame + 1) % 4  # Cycle frames 0..3`,
+      },
+      {
+        name: 'Layer',
+        py: 'sprite.layer',
+        type: 'str',
+        desc: 'Visual draw order controlling which sprites appear in front of others.',
+        parts: [
+          { name: '"Background"', desc: 'Drawn furthest back (skies, walls, backdrops)' },
+          { name: '"Foreground"', desc: 'Standard world props and platforms' },
+          { name: '"Player"', desc: 'Characters and interactive actors' },
+          { name: '"UI"', desc: 'Drawn on top of world sprites' },
+        ],
+        note: 'Visual sorting only — this does NOT affect physics collisions. Use Collider → Physics Layer for collision filtering.',
+        example: `sp = entity.get_sprite()
+if sp:
+    sp.layer = "Foreground"  # Move in front of Background sprites`,
+      },
     ],
     examples: [
       {
-        title: 'Swap sprite or frame on hit',
-        code: `sp = entity.get_sprite()
-if sp:
-    sp.frame = 1
-    sp.layer = "Foreground"`,
+        title: 'Swap sprite frame and bring to front when touched',
+        code: `class Switch:
+    def OnTriggerEnter(self, entity, other, input):
+        sp = entity.get_sprite()
+        if sp:
+            sp.frame = 1
+            sp.layer = "Foreground"`,
       },
     ],
   },
@@ -70,17 +191,70 @@ if sp:
     category: 'component',
     title: 'Collider',
     subtitle: '2D solid box or trigger hitbox with 32-bit Physics Layers',
-    summary: 'Gives an entity physical collision bounds. Enable Is Trigger for non-blocking overlap zones (pickups, checkpoints, portals). Assign a Physics Layer and toggle Collides With chips to control which layers interact. Define custom layer names in Project Settings → Physics Collision Layers.',
+    summary: 'Defines the physical hitbox of an entity. Solid colliders block movement and fire OnCollisionEnter/Exit. Trigger colliders let objects pass through while firing OnTriggerEnter/Exit (great for coins, checkpoints, and damage zones). Use Physics Layers to control exactly which groups collide.',
     seeAlso: ['comp-rigidbody', 'comp-raycast', 'api-collider', 'guide-raycast'],
     properties: [
-      { name: 'Is Trigger', py: 'col.is_trigger', type: 'bool', desc: 'Trigger colliders fire OnTriggerEnter/Exit without blocking movement.' },
-      { name: 'Match Size', py: 'autoBounds', type: 'bool', desc: 'Automatically matches Transform Size. Uncheck or click Edit Collider Bounds to drag custom bounds in Viewport.' },
-      { name: 'Physics Layer', py: 'col.layer', type: 'int (0-31)', desc: 'Which Physics Layer this collider occupies. Edit layer names in Project Settings.' },
-      { name: 'Collides With', py: 'col.layer_mask', type: 'int (bitmask)', desc: 'Bitmask of Physics Layers this collider can collide with (bit i = 1 << i).' },
+      {
+        name: 'Is Trigger',
+        py: 'col.is_trigger',
+        type: 'bool',
+        desc: 'Switches between a solid blocking wall (False) and a pass-through sensor zone (True).',
+        example: `col = entity.get_collider()
+if col:
+    col.is_trigger = True   # Turn solid door into pass-through zone
+    col.is_trigger = False  # Make it solid again`,
+      },
+      {
+        name: 'Match Size',
+        py: 'autoBounds',
+        type: 'bool',
+        desc: 'Inspector option that keeps the collider box automatically matched to Transform Size. Uncheck or click Edit Collider Bounds to drag a tighter custom hitbox in the Viewport.',
+        note: 'Configured in the Inspector (not modified at runtime in Python). Resize Transform tr.size if Match Size is enabled.',
+      },
+      {
+        name: 'Physics Layer',
+        py: 'col.layer',
+        type: 'int (0-31)',
+        desc: 'The single layer slot (0 to 31) that this collider belongs to. Rename layers in Project Settings → Physics Collision Layers.',
+        parts: [
+          { name: '0', desc: 'Default' },
+          { name: '1', desc: 'Ground' },
+          { name: '2', desc: 'Player' },
+          { name: '3', desc: 'Enemy' },
+          { name: '4', desc: 'Projectile' },
+        ],
+        example: `col = entity.get_collider()
+if col:
+    current_layer = col.layer
+    col.layer = 4  # Move collider onto Projectile layer`,
+      },
+      {
+        name: 'Collides With',
+        py: 'col.layer_mask',
+        type: 'int (32-bit bitmask)',
+        desc: 'Bitmask choosing which Physics Layers this collider can hit. Layer i corresponds to bit (1 << i). Two colliders interact only when each includes the other in its mask.',
+        parts: [
+          { name: '1 << i', desc: 'Bit value for layer i (e.g. layer 1 = 2, layer 3 = 8)' },
+          { name: '0xFFFFFFFF', desc: 'All 32 layers enabled' },
+        ],
+        example: `col = entity.get_collider()
+if col:
+    # Check if layer 3 (Enemy) is enabled
+    hits_enemies = bool(col.layer_mask & (1 << 3))
+
+    # Disable ONLY layer 3 (e.g. temporary invincibility)
+    col.layer_mask &= ~(1 << 3)
+
+    # Enable ONLY layer 3 again
+    col.layer_mask |= (1 << 3)
+
+    # Collide ONLY with layer 1 (Ground) and layer 2 (Player)
+    col.layer_mask = (1 << 1) | (1 << 2)`,
+      },
     ],
     examples: [
       {
-        title: 'React to trigger pickups or solid collisions',
+        title: 'Collectible coin using a Trigger Collider',
         code: `class Coin:
     def OnTriggerEnter(self, entity, other, input):
         if other.get_category() == "Player":
@@ -94,24 +268,81 @@ if sp:
     category: 'component',
     title: 'RigidBody',
     subtitle: 'Physics simulation body (Static, Dynamic, or Kinematic)',
-    summary: 'Controls how physics moves an entity. Static bodies never move (floors, walls). Dynamic bodies respond to gravity, velocity, forces, impulses, and collisions. Kinematic bodies are moved directly by scripts/controllers without physics pushing them.',
+    summary: 'Gives an entity motion, gravity, friction, and bounce under the 60 Hz physics engine. Pair it with a Collider so it can land on floors or bump into walls.',
     seeAlso: ['comp-collider', 'comp-controller', 'api-rigidbody'],
     properties: [
-      { name: 'Body Type', py: 'bodyType', type: 'Static | Dynamic | Kinematic', desc: 'Simulation mode. Use Static for walls/floors and Dynamic for players/crates.' },
-      { name: 'Use Gravity', py: 'rb.use_gravity', type: 'bool', desc: 'Apply downward gravity (-9.81 * Gravity Scale). Turn off for top-down/car/spaceship games.' },
-      { name: 'Gravity Scale', py: 'rb.gravity_scale', type: 'float', desc: 'Multiplier on world gravity (-9.81 u/s²).' },
-      { name: 'Mass', py: 'rb.mass', type: 'float', desc: 'Inertial mass affecting forces and impulses.' },
-      { name: 'Linear Damping', py: 'rb.drag / rb.damping', type: 'float', desc: 'Air/ground friction slowing velocity smoothly each second.' },
-      { name: 'Bounce', py: 'rb.elasticity', type: 'float (0-1)', desc: 'Restitution coefficient: 0 = no bounce, 1 = full elastic bounce.' },
+      {
+        name: 'Body Type',
+        py: 'bodyType (Inspector)',
+        type: 'Static | Dynamic | Kinematic',
+        desc: 'Chooses how the physics engine treats this body.',
+        parts: [
+          { name: 'Static', desc: 'Never moves (floors, walls, terrain)' },
+          { name: 'Dynamic', desc: 'Affected by gravity, velocity, forces, and collisions (players, crates)' },
+          { name: 'Kinematic', desc: 'Moved directly by scripts/velocity without physics pushing it (moving platforms, bullets)' },
+        ],
+      },
+      {
+        name: 'Use Gravity',
+        py: 'rb.use_gravity',
+        type: 'bool',
+        desc: 'Turns downward world gravity (-9.81 × Gravity Scale) on or off for this body. Disable it for top-down shooters, cars, or space games.',
+        example: `rb = entity.get_rigidbody()
+if rb:
+    rb.use_gravity = False  # Enter zero-gravity / flying mode`,
+      },
+      {
+        name: 'Gravity Scale',
+        py: 'rb.gravity_scale',
+        type: 'float',
+        desc: 'Multiplies world gravity (-9.81 u/s²). Use 2.0 for heavier platformer jumps, 0.3 for moon physics, or negative values to fall upward.',
+        example: `rb = entity.get_rigidbody()
+if rb:
+    rb.gravity_scale = 0.4   # Low-gravity moon jump
+    rb.gravity_scale = -1.0  # Flip gravity upside down`,
+      },
+      {
+        name: 'Mass',
+        py: 'rb.mass',
+        type: 'float',
+        desc: 'How heavy the body is. Heavier bodies accelerate slower from add_force() and apply_impulse().',
+        example: `rb = entity.get_rigidbody()
+if rb:
+    rb.mass = 2.5  # Make crate heavier to push`,
+      },
+      {
+        name: 'Linear Damping',
+        py: 'rb.drag / rb.damping',
+        type: 'float',
+        desc: 'Smooth air/ground drag that slows velocity down over time. Higher values stop faster; 0 glides forever like ice.',
+        example: `rb = entity.get_rigidbody()
+if rb:
+    rb.damping = 0.2  # Slippery ice surface
+    rb.damping = 5.0  # Thick mud`,
+      },
+      {
+        name: 'Bounce',
+        py: 'rb.elasticity',
+        type: 'float (0-1)',
+        desc: 'How much speed is kept after bouncing off a solid surface (0.0 = dead stop, 1.0 = full elastic bounce).',
+        example: `rb = entity.get_rigidbody()
+if rb:
+    rb.elasticity = 0.85  # Bouncy rubber ball`,
+      },
     ],
     examples: [
       {
-        title: 'Launch a Dynamic entity with an impulse',
+        title: 'Launch a Dynamic entity upward without changing horizontal speed',
         code: `from shawnty import Vec2
 
 rb = entity.get_rigidbody()
 if rb:
-    rb.apply_impulse(Vec2(0.0, 14.0))`,
+    # Instant upward kick (adds to current velocity)
+    rb.apply_impulse(Vec2(0.0, 14.0))
+
+    # Or overwrite ONLY vertical velocity while preserving horizontal speed
+    v = rb.velocity
+    rb.velocity = Vec2(v.x, 12.0)`,
       },
     ],
   },
@@ -120,19 +351,115 @@ if rb:
     category: 'component',
     title: 'Controller',
     subtitle: 'Client-predicted multiplayer movement (Platformer, Top-Down, Car, Spaceship, or None)',
-    summary: 'Runs identical movement physics on both client (for zero-lag prediction) and server (authoritative). Choose None to drive movement purely from Python scripts. Every parameter can also be modified live at runtime from Python (e.g. nitro boosts, ice physics, stun).',
+    summary: 'Handles responsive player movement identically on both the player client (zero-lag prediction) and the authoritative server. Set Mode to None if you want to script 100% custom movement in Python. Any Controller field can be changed live in Python for power-ups, nitro, ice, or stuns.',
     seeAlso: ['api-controller', 'guide-platformer', 'guide-car'],
     properties: [
-      { name: 'Mode', py: 'ctrl.type', type: 'str', desc: '"platformer", "topdown", "car", "spaceship", or "none".' },
-      { name: 'Move / Top Speed', py: 'ctrl.speed', type: 'float', desc: 'Target movement speed in units/sec.' },
-      { name: 'Acceleration', py: 'ctrl.acceleration', type: 'float', desc: '0 = instant arcade acceleration; > 0 = smooth ramp up.' },
-      { name: 'Move / Coast Damping', py: 'ctrl.damping', type: 'float', desc: 'Deceleration when no directional input is held.' },
-      { name: 'Jump Impulse', py: 'ctrl.jump', type: 'float', desc: 'Platformer: upward velocity applied on jump.' },
-      { name: 'Fall Gravity ×', py: 'ctrl.fall_gravity', type: 'float', desc: 'Platformer: extra gravity multiplier while falling for snappy jumps.' },
-      { name: 'Air Control', py: 'ctrl.air_control', type: 'float', desc: 'Platformer: horizontal acceleration factor while airborne (0-1).' },
-      { name: 'Coyote Time (s)', py: 'ctrl.coyote_time', type: 'float', desc: 'Platformer: grace window after walking off a ledge where jump still fires.' },
-      { name: 'What is Ground', py: 'ctrl.ground_categories', type: 'list[str]', desc: 'Platformer: entity categories that allow jumping (empty = any solid collider).' },
-      { name: 'Turn Speed / Tire Grip', py: 'ctrl.turn_speed / ctrl.grip', type: 'float', desc: 'Car/Spaceship: steering rad/s and lateral drift traction (lower grip = driftier).' },
+      {
+        name: 'Mode',
+        py: 'ctrl.type',
+        type: 'str',
+        desc: 'Selects which built-in movement physics model runs on this player.',
+        parts: [
+          { name: '"platformer"', desc: 'Left/right run, jump, coyote time, fall gravity' },
+          { name: '"topdown"', desc: '8-way WASD movement with no gravity' },
+          { name: '"car"', desc: 'Throttle, brake, steering, and tire drift grip' },
+          { name: '"spaceship"', desc: 'Rotational thrust with low-drag inertia' },
+          { name: '"none"', desc: 'Disabled — drive movement fully from Python' },
+        ],
+        example: `ctrl = entity.get_controller()
+if ctrl:
+    ctrl.type = "topdown"  # Switch to swimming / overhead mode`,
+      },
+      {
+        name: 'Move / Top Speed',
+        py: 'ctrl.speed',
+        type: 'float',
+        desc: 'Maximum target speed in world units per second.',
+        example: `ctrl = entity.get_controller()
+if ctrl:
+    ctrl.speed = 14.0  # Sprint or nitro boost`,
+      },
+      {
+        name: 'Acceleration',
+        py: 'ctrl.acceleration',
+        type: 'float',
+        desc: 'How quickly the player reaches top speed. Use 0 for crisp instant arcade movement, or a positive number for gradual ramp-up.',
+        example: `ctrl = entity.get_controller()
+if ctrl:
+    ctrl.acceleration = 28.0  # Smooth ramp-up`,
+      },
+      {
+        name: 'Move / Coast Damping',
+        py: 'ctrl.damping',
+        type: 'float',
+        desc: 'How fast the player slows down when no movement key is held.',
+        example: `ctrl = entity.get_controller()
+if ctrl:
+    ctrl.damping = 1.0   # Slide further on ice
+    ctrl.damping = 12.0  # Crisp instant stop`,
+      },
+      {
+        name: 'Jump Impulse',
+        py: 'ctrl.jump',
+        type: 'float',
+        desc: 'Platformer mode: upward launch speed applied when pressing Space/W on ground.',
+        example: `ctrl = entity.get_controller()
+if ctrl:
+    ctrl.jump = 22.0  # High-jump powerup`,
+      },
+      {
+        name: 'Fall Gravity ×',
+        py: 'ctrl.fall_gravity',
+        type: 'float',
+        desc: 'Platformer mode: extra gravity multiplier while falling downward so jumps feel snappy instead of floaty.',
+        example: `ctrl = entity.get_controller()
+if ctrl:
+    ctrl.fall_gravity = 1.8  # Snappy descent`,
+      },
+      {
+        name: 'Air Control',
+        py: 'ctrl.air_control',
+        type: 'float (0-1)',
+        desc: 'Platformer mode: fraction of horizontal acceleration available while in mid-air (0 = locked jump arc, 1 = full steering in air).',
+        example: `ctrl = entity.get_controller()
+if ctrl:
+    ctrl.air_control = 0.85`,
+      },
+      {
+        name: 'Coyote Time (s)',
+        py: 'ctrl.coyote_time',
+        type: 'float',
+        desc: 'Platformer mode: short grace window (in seconds) after walking off a ledge where jumping still works.',
+        example: `ctrl = entity.get_controller()
+if ctrl:
+    ctrl.coyote_time = 0.1  # 100 ms forgiveness window`,
+      },
+      {
+        name: 'What is Ground',
+        py: 'ctrl.ground_categories',
+        type: 'list[str]',
+        desc: 'Platformer mode: list of entity category names the player is allowed to jump off. Leave empty to treat any solid collider as ground.',
+        example: `ctrl = entity.get_controller()
+if ctrl:
+    # Replace the list
+    ctrl.ground_categories = ["Ground", "MovingPlatform"]
+
+    # Add one category without removing existing ones
+    cats = list(ctrl.ground_categories)
+    if "Ice" not in cats:
+        cats.append("Ice")
+        ctrl.ground_categories = cats`,
+      },
+      {
+        name: 'Turn Speed / Tire Grip',
+        py: 'ctrl.turn_speed / ctrl.grip',
+        type: 'float',
+        desc: 'Car & Spaceship modes: turn_speed is steering speed in radians/sec; grip controls sideways tire traction (lower = wider drift).',
+        example: `ctrl = entity.get_controller()
+if ctrl:
+    ctrl.turn_speed = 3.8  # Faster steering
+    ctrl.grip = 2.5        # Drift mode (default ~6.0)`,
+      },
     ],
     examples: [
       {
@@ -156,17 +483,46 @@ class Nitro:
     category: 'component',
     title: 'Animator',
     subtitle: 'Frame-based spritesheet clip playback',
-    summary: 'Plays named animation clips defined in the Sprite & Animation Editor. Toggle Gizmos → Preview Animations in the toolbar to watch clips animate directly in the Viewport.',
+    summary: 'Plays named frame animations (like "idle", "run", or "jump") created inside the Sprite & Animation Editor. Enable Gizmos → Preview Animations in the Editor toolbar to watch clips play in real time.',
     seeAlso: ['comp-sprite', 'api-animator'],
     properties: [
-      { name: 'Sprite Object', py: 'objectId', type: 'str', desc: 'Sprite object whose animation set is bound.' },
-      { name: 'Default Clip', py: 'defaultClip', type: 'str', desc: 'Clip started automatically when the entity spawns.' },
-      { name: 'Speed', py: 'anim.set_speed(v)', type: 'float', desc: 'Playback speed multiplier (1.0 = normal).' },
-      { name: 'Loop', py: 'loop', type: 'bool', desc: 'Whether the default clip loops continuously.' },
+      {
+        name: 'Sprite Object',
+        py: 'objectId (Inspector)',
+        type: 'str',
+        desc: 'The Sprite asset whose animation clips are loaded into this Animator.',
+      },
+      {
+        name: 'Default Clip',
+        py: 'defaultClip (Inspector)',
+        type: 'str',
+        desc: 'Clip played automatically as soon as the entity enters the scene. Switch clips later using anim.play("name").',
+        example: `anim = entity.get_animator()
+if anim and anim.has_animation("run"):
+    anim.play("run", loop=True)`,
+      },
+      {
+        name: 'Speed',
+        py: 'anim.set_speed(v)',
+        type: 'float',
+        desc: 'Playback speed multiplier: 1.0 is normal speed, 2.0 is double speed, 0.5 is slow motion.',
+        example: `anim = entity.get_animator()
+if anim:
+    anim.set_speed(1.5)  # Speed up animation while sprinting`,
+      },
+      {
+        name: 'Loop',
+        py: 'anim.play(clip, loop)',
+        type: 'bool',
+        desc: 'Whether the clip repeats endlessly (True) or stops on the final frame (False, ideal for attack or death animations).',
+        example: `anim = entity.get_animator()
+if anim and anim.has_animation("attack"):
+    anim.play("attack", loop=False)  # Play once and hold last frame`,
+      },
     ],
     examples: [
       {
-        title: 'Switch animations based on horizontal speed',
+        title: 'Switch between idle and run based on horizontal speed',
         code: `anim = entity.get_animator()
 rb = entity.get_rigidbody()
 if anim and rb:
@@ -182,16 +538,84 @@ if anim and rb:
     category: 'component',
     title: 'Raycast Sensor',
     subtitle: 'Visual line-of-sight & ground/wall sensor usable directly from Python',
-    summary: 'Attach one or more named Raycast Sensors to any entity or prefab. Each ray renders as a cyan arrow in the Viewport with a draggable tip handle (hold Shift to snap 45°). Bind it in Python via sight: shawnty.Raycast = "sight" or entity.get_raycast("sight").',
+    summary: 'Casts an invisible physics laser from an entity to detect walls, ledges, floors, or players. Each sensor appears as a cyan arrow in the Viewport with a draggable tip handle (hold Shift to snap 45°). Bind it in Python using sight: shawnty.Raycast = "sight" or entity.get_raycast("sight").',
     seeAlso: ['api-raycast', 'api-raycasthit', 'comp-collider', 'guide-raycast'],
     properties: [
-      { name: 'Name', py: 'ray.name', type: 'str', desc: 'Identifier used to bind or look up this sensor in Python.' },
-      { name: 'Offset', py: 'ray.offset', type: 'Vec2', desc: 'Local start offset relative to the entity center.' },
-      { name: 'Direction', py: 'ray.direction', type: 'Vec2', desc: 'Ray direction vector (auto-normalized at cast time).' },
-      { name: 'Length', py: 'ray.length', type: 'float', desc: 'Maximum detection range in world units.' },
-      { name: 'Rotate w/ Entity', py: 'ray.rotate_with_entity', type: 'bool', desc: 'Rotate offset and direction with the entity Transform rotation.' },
-      { name: 'Hit Triggers', py: 'ray.hit_triggers', type: 'bool', desc: 'Include trigger colliders in hits (false = solid colliders only).' },
-      { name: 'Target Layers', py: 'ray.layer_mask', type: 'int (bitmask)', desc: 'Only detect colliders whose Physics Layer is enabled in this mask.' },
+      {
+        name: 'Name',
+        py: 'ray.name',
+        type: 'str',
+        desc: 'Unique sensor label on this entity, used to look up the raycast from Python.',
+        example: `ray = entity.get_raycast("ground_ray")
+if ray and ray.is_colliding():
+    print("Standing on:", ray.get_collider().get_name())`,
+      },
+      {
+        name: 'Offset',
+        py: 'ray.offset',
+        type: 'Vec2',
+        desc: 'Starting point of the ray relative to the entity center (for example, right in front of the character or at their feet).',
+        parts: [
+          { name: '.x', desc: 'Horizontal local offset from entity center' },
+          { name: '.y', desc: 'Vertical local offset from entity center' },
+        ],
+        note: 'Returns a Vec2 copy — assign a new Vec2 back to flip only .x or .y.',
+        example: `from shawnty import Vec2
+
+# Flip ONLY the horizontal offset when turning around
+off = self.wall_ray.offset
+self.wall_ray.offset = Vec2(-off.x, off.y)`,
+      },
+      {
+        name: 'Direction',
+        py: 'ray.direction',
+        type: 'Vec2',
+        desc: 'Direction the ray points (automatically normalized when cast). Vec2(1, 0) is right, Vec2(-1, 0) is left, Vec2(0, -1) is down.',
+        parts: [
+          { name: '.x', desc: 'Horizontal direction component' },
+          { name: '.y', desc: 'Vertical direction component' },
+        ],
+        note: 'Returns a Vec2 copy — assign a new Vec2 back to change direction.',
+        example: `from shawnty import Vec2
+
+# Aim ray straight right, or flip ONLY X to point left
+self.wall_ray.direction = Vec2(1.0, 0.0)
+d = self.wall_ray.direction
+self.wall_ray.direction = Vec2(-d.x, d.y)`,
+      },
+      {
+        name: 'Length',
+        py: 'ray.length',
+        type: 'float',
+        desc: 'Maximum detection reach in world units.',
+        example: `self.sight.length = 12.0  # Extend vision range to 12 units`,
+      },
+      {
+        name: 'Rotate w/ Entity',
+        py: 'ray.rotate_with_entity',
+        type: 'bool',
+        desc: 'When True, both offset and direction rotate automatically as the entity rotates (ideal for turrets, cars, and spaceships).',
+        example: `self.sight.rotate_with_entity = True`,
+      },
+      {
+        name: 'Hit Triggers',
+        py: 'ray.hit_triggers',
+        type: 'bool',
+        desc: 'Set True to detect trigger zones as well as solid colliders; False ignores triggers.',
+        example: `self.sight.hit_triggers = False  # Solid walls & actors only`,
+      },
+      {
+        name: 'Target Layers',
+        py: 'ray.layer_mask',
+        type: 'int (32-bit bitmask)',
+        desc: 'Bitmask selecting which Physics Layers this ray can hit. Layer i is bit (1 << i).',
+        parts: [
+          { name: '1 << i', desc: 'Enable layer index i' },
+          { name: '0xFFFFFFFF', desc: 'Detect all layers' },
+        ],
+        example: `# Detect ONLY Ground (layer 1) and Player (layer 2)
+self.sight.layer_mask = (1 << 1) | (1 << 2)`,
+      },
     ],
     examples: [
       {
@@ -214,13 +638,41 @@ class Guard:
     category: 'component',
     title: 'Python Script',
     subtitle: 'Server-authoritative gameplay behavior with Inspector-exposed variables',
-    summary: 'Attach multiple composable Python scripts to any entity (e.g. health.py + weapon.py + ai.py). Class-level attributes automatically appear as editable fields in the Inspector. Scripts run sandboxed on the server and hot-reload on save.',
+    summary: 'Attach one or more Python scripts to any entity (for example health.py + weapon.py + ai.py). Any class-level variable becomes an editable field in the Inspector so you can tune each instance without duplicating code. Scripts run sandboxed on the server and hot-reload on save.',
     seeAlso: ['api-lifecycle', 'api-exports', 'api-shawnty', 'api-entity'],
     properties: [
-      { name: 'Script File', py: 'path', type: 'str', desc: 'Python script under scripts/.' },
-      { name: 'Class', py: 'class', type: 'str', desc: 'Python class inside the script to instantiate per entity.' },
-      { name: 'Enabled', py: 'enabled', type: 'bool', desc: 'Uncheck to disable the script without losing its configured properties.' },
-      { name: 'Properties', py: 'self.<name>', type: 'any', desc: 'Override class-level variables per entity or prefab instance.' },
+      {
+        name: 'Script File',
+        py: 'scripts/<name>.py',
+        type: 'str',
+        desc: 'Path to the Python file inside your project scripts/ folder.',
+      },
+      {
+        name: 'Class',
+        py: 'class <Name>:',
+        type: 'str',
+        desc: 'The Python class inside the file that gets instantiated for this entity.',
+      },
+      {
+        name: 'Enabled',
+        py: 'enabled (Inspector)',
+        type: 'bool',
+        desc: 'Uncheck to temporarily turn off a script without deleting its Inspector property values.',
+      },
+      {
+        name: 'Properties',
+        py: 'self.<name>',
+        type: 'any',
+        desc: 'Class attributes exposed in the Inspector. Override values per entity or prefab instance and read them via self.<name> in Python.',
+        example: `class Health:
+    max_hp = 100  # Editable in Inspector
+
+    def OnStart(self, entity, input):
+        self.hp = self.max_hp
+
+    def take_damage(self, amount):
+        self.hp = max(0, self.hp - amount)`,
+      },
     ],
     examples: [
       {
@@ -251,13 +703,45 @@ class Turret:
     category: 'component',
     title: 'Main Camera & Player Spawn',
     subtitle: 'Per-scene camera framing, follow smoothness, and multiplayer spawn point',
-    summary: 'Every scene has a built-in Main Camera (dashed 16:9 frame) and draggable blue Player Spawn marker. Select either in the Hierarchy or click their handles in the Viewport.',
+    summary: 'Every scene automatically includes a Main Camera (shown as a dashed 16:9 viewport frame) and a blue Player Spawn marker. Select either in the Hierarchy or drag their handles directly in the Viewport.',
     seeAlso: ['comp-transform', 'guide-platformer'],
     properties: [
-      { name: 'Camera Position', py: 'scene.camera.position', type: 'Vec2', desc: 'Initial world center of the camera.' },
-      { name: 'Zoom Scale', py: 'scene.camera.scale', type: 'float', desc: '1.0 shows 17.8 x 10.0 world units; higher values zoom out.' },
-      { name: 'Follow Player', py: 'scene.camera.followPlayer', type: 'bool', desc: 'Smoothly track the local player entity.' },
-      { name: 'Spawn Position', py: 'scene.settings.spawnPosition', type: 'Vec2', desc: 'World position where joining players spawn in this scene.' },
+      {
+        name: 'Camera Position',
+        py: 'scene.camera.position (Inspector)',
+        type: 'Vec2',
+        desc: 'Initial world-space center of the camera when the scene loads.',
+        parts: [
+          { name: 'X', desc: 'Initial horizontal camera center' },
+          { name: 'Y', desc: 'Initial vertical camera center' },
+        ],
+      },
+      {
+        name: 'Zoom Scale',
+        py: 'scene.camera.scale (Inspector)',
+        type: 'float',
+        desc: 'Viewport zoom factor. Scale 1.0 shows 17.8 × 10.0 world units; larger numbers zoom further out to reveal more of the map.',
+      },
+      {
+        name: 'Follow Player',
+        py: 'scene.camera.followPlayer (Inspector)',
+        type: 'bool',
+        desc: 'When enabled, the camera smoothly tracks each connected client’s own player entity.',
+      },
+      {
+        name: 'Spawn Position',
+        py: 'scene.settings.spawnPosition (Inspector)',
+        type: 'Vec2',
+        desc: 'World coordinates where joining players appear when entering this scene.',
+        parts: [
+          { name: 'X', desc: 'Horizontal spawn coordinate' },
+          { name: 'Y', desc: 'Vertical spawn coordinate' },
+        ],
+        example: `from shawnty import Vec2
+
+# Respawn a player back at a checkpoint coordinate in Python
+player.position = Vec2(0.0, 2.0)`,
+      },
     ],
     examples: [],
   },
@@ -270,32 +754,177 @@ class Turret:
     category: 'class',
     title: 'shawnty (Module)',
     subtitle: 'Global engine functions, physics queries, timers, on-screen HUD, and key constants',
-    summary: 'Import shawnty in any Python script to spawn prefabs, find entities, run physics casts, schedule timers, switch scenes, and display multiplayer HUD elements.',
+    summary: 'Import shawnty in any Python script to spawn prefabs, find entities, run ad-hoc physics casts, schedule timers, switch scenes, and display synced multiplayer HUD text.',
     seeAlso: ['api-entity', 'api-vec2', 'api-raycast', 'api-lifecycle'],
     properties: [
-      { name: 'KEY_W / A / S / D / SPACE / SHIFT / E / F / Q / R', type: 'int', desc: 'Keyboard key constants for input.is_key_down / pressed / released.' },
-      { name: 'KEY_UP / DOWN / LEFT / RIGHT / 1..5 / ENTER / TAB / ESCAPE', type: 'int', desc: 'Arrow, number, and control key constants.' },
-      { name: 'MOUSE_LEFT / MOUSE_RIGHT / MOUSE_MIDDLE', type: 'int', desc: 'Mouse button constants for input.is_mouse_down / pressed.' },
-      { name: 'Prefab / Sprite / Scene / Entity / Raycast', type: 'type', desc: 'Type annotations that turn class variables into Inspector pickers.' },
+      {
+        name: 'KEY_W / A / S / D / SPACE / SHIFT / E / F / Q / R',
+        type: 'int',
+        desc: 'Keyboard key constants passed to input.is_key_down(), is_key_pressed(), and is_key_released().',
+        example: `import shawnty
+
+if input.is_key_down(shawnty.KEY_D):
+    print("Holding D")
+if input.is_key_pressed(shawnty.KEY_SPACE):
+    print("Pressed Space this frame")`,
+      },
+      {
+        name: 'KEY_UP / DOWN / LEFT / RIGHT / 1..5 / ENTER / TAB / ESCAPE',
+        type: 'int',
+        desc: 'Arrow, number-row, and control key constants.',
+      },
+      {
+        name: 'MOUSE_LEFT / MOUSE_RIGHT / MOUSE_MIDDLE',
+        type: 'int',
+        desc: 'Mouse button constants passed to input.is_mouse_down() and input.is_mouse_pressed().',
+        example: `import shawnty
+
+if input.is_mouse_pressed(shawnty.MOUSE_LEFT):
+    aim_point = input.get_aim()  # Vec2(x, y) in world coordinates`,
+      },
+      {
+        name: 'Prefab / Sprite / Scene / Entity / Raycast',
+        type: 'type',
+        desc: 'Type annotations that turn Python class attributes into visual pickers in the Inspector.',
+        example: `import shawnty
+
+class Spawner:
+    enemy: shawnty.Prefab = "slime"
+    sight: shawnty.Raycast = "sight"`,
+      },
     ],
     methods: [
-      { name: 'spawn', sig: 'shawnty.spawn(prefab: str, position: Vec2 = Vec2(0,0)) -> Entity', desc: 'Instantiate a saved prefab by name at a world position.' },
-      { name: 'create_entity', sig: 'shawnty.create_entity(name, position=..., size=..., sprite="", category="Environment", layer="Foreground", collider="", body="", gravity=False, script="", script_class="", properties={}) -> Entity', desc: 'Create a new entity dynamically from code (collider: "solid"|"trigger", body: "static"|"dynamic"|"kinematic").' },
-      { name: 'find', sig: 'shawnty.find(name: str) -> Entity | None', desc: 'Find the first alive entity matching name.' },
-      { name: 'find_all', sig: 'shawnty.find_all(name=None, category=None) -> list[Entity]', desc: 'List all alive entities matching optional name and/or category.' },
-      { name: 'get_players', sig: 'shawnty.get_players() -> list[Entity]', desc: 'Return all currently connected player entities.' },
-      { name: 'raycast', sig: 'shawnty.raycast(origin: Vec2, direction: Vec2, length: float, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF) -> RaycastHit | None', desc: 'Cast an ad-hoc physics ray and return the closest hit.' },
-      { name: 'box_cast', sig: 'shawnty.box_cast(start: Vec2, end: Vec2, size: Vec2, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF) -> RaycastHit | None', desc: 'Sweep an axis-aligned box along a segment.' },
-      { name: 'circle_cast', sig: 'shawnty.circle_cast(start: Vec2, end: Vec2, radius: float, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF) -> RaycastHit | None', desc: 'Sweep a circle along a segment.' },
-      { name: 'overlap_box', sig: 'shawnty.overlap_box(center: Vec2, size: Vec2) -> list[Entity]', desc: 'Return all entities with colliders overlapping the box.' },
-      { name: 'time', sig: 'shawnty.time() -> float', desc: 'Elapsed scene time in seconds.' },
-      { name: 'after', sig: 'shawnty.after(seconds: float, callback) -> int', desc: 'Run callback once after delay; returns a timer ID.' },
-      { name: 'every', sig: 'shawnty.every(seconds: float, callback) -> int', desc: 'Run callback repeatedly every N seconds; returns a timer ID.' },
-      { name: 'cancel', sig: 'shawnty.cancel(timer_id: int) -> None', desc: 'Cancel a timer created by after() or every().' },
-      { name: 'change_scene', sig: 'shawnty.change_scene(path: str) -> None', desc: 'Transition all players to another scene (e.g. "scenes/level_2.scene").' },
-      { name: 'set_hud', sig: 'shawnty.set_hud(id: str, text: str, x=24, y=24, color=(1,1,1), scale=1.0, player=None) -> None', desc: 'Show or update synced HUD text at 1280x720 canvas coords for all players or one player.' },
-      { name: 'clear_hud', sig: 'shawnty.clear_hud(id: str, player=None) -> None', desc: 'Remove a HUD text element by id.' },
-      { name: 'is_server', sig: 'shawnty.is_server() -> bool', desc: 'True when running on the authoritative server.' },
+      {
+        name: 'spawn',
+        sig: 'shawnty.spawn(prefab: str, position: Vec2 = Vec2(0,0)) -> Entity',
+        desc: 'Instantiate a saved prefab by name at a world position and return the new Entity handle.',
+        example: `from shawnty import Vec2
+import shawnty
+
+bullet = shawnty.spawn("bullet", entity.position + Vec2(1.0, 0.0))`,
+      },
+      {
+        name: 'create_entity',
+        sig: 'shawnty.create_entity(name, position=..., size=..., sprite="", category="Environment", layer="Foreground", collider="", body="", gravity=False, script="", script_class="", properties={}) -> Entity',
+        desc: 'Build a brand-new entity purely from Python without needing a prefab (collider: "solid"|"trigger", body: "static"|"dynamic"|"kinematic").',
+        example: `from shawnty import Vec2
+import shawnty
+
+crate = shawnty.create_entity(
+    "Crate",
+    position=Vec2(2.0, 4.0),
+    size=Vec2(1.0, 1.0),
+    sprite="box",
+    collider="solid",
+    body="dynamic",
+    gravity=True,
+)`,
+      },
+      {
+        name: 'find',
+        sig: 'shawnty.find(name: str) -> Entity | None',
+        desc: 'Return the first alive entity matching the exact name, or None if not found.',
+        example: `door = shawnty.find("ExitDoor")
+if door:
+    door.destroy()`,
+      },
+      {
+        name: 'find_all',
+        sig: 'shawnty.find_all(name=None, category=None) -> list[Entity]',
+        desc: 'Return a list of every alive entity matching an optional name and/or category.',
+        example: `enemies = shawnty.find_all(category="Enemy")
+print("Enemies remaining:", len(enemies))`,
+      },
+      {
+        name: 'get_players',
+        sig: 'shawnty.get_players() -> list[Entity]',
+        desc: 'Return all currently connected player entities.',
+        example: `for p in shawnty.get_players():
+    print(p.get_name(), p.position.x, p.position.y)`,
+      },
+      {
+        name: 'raycast',
+        sig: 'shawnty.raycast(origin: Vec2, direction: Vec2, length: float, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF) -> RaycastHit | None',
+        desc: 'Cast an ad-hoc physics ray from origin along direction and return the closest RaycastHit (or None). Pass ignore=entity so the ray does not hit itself.',
+        example: `from shawnty import Vec2
+import shawnty
+
+hit = shawnty.raycast(entity.position, Vec2(0.0, -1.0), 1.2, ignore=entity)
+if hit:
+    print("Hit:", hit.entity.get_name(), "at Y =", hit.point.y)`,
+      },
+      {
+        name: 'box_cast',
+        sig: 'shawnty.box_cast(start: Vec2, end: Vec2, size: Vec2, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF) -> RaycastHit | None',
+        desc: 'Sweep an axis-aligned rectangle of width/height size from start to end.',
+      },
+      {
+        name: 'circle_cast',
+        sig: 'shawnty.circle_cast(start: Vec2, end: Vec2, radius: float, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF) -> RaycastHit | None',
+        desc: 'Sweep a circle of the given radius from start to end.',
+      },
+      {
+        name: 'overlap_box',
+        sig: 'shawnty.overlap_box(center: Vec2, size: Vec2) -> list[Entity]',
+        desc: 'Return every entity whose collider overlaps a box centered at center with width size.x and height size.y.',
+        example: `from shawnty import Vec2
+import shawnty
+
+for other in shawnty.overlap_box(entity.position, Vec2(4.0, 4.0)):
+    if other.get_category() == "Enemy":
+        other.destroy()`,
+      },
+      {
+        name: 'time',
+        sig: 'shawnty.time() -> float',
+        desc: 'Total elapsed scene time in seconds (great for sine-wave floating or cooldowns).',
+        example: `import math, shawnty
+from shawnty import Vec2
+
+# Smoothly bob up and down on Y only
+y = math.sin(shawnty.time() * 3.0) * 0.5
+entity.position = Vec2(entity.position.x, y)`,
+      },
+      {
+        name: 'after',
+        sig: 'shawnty.after(seconds: float, callback) -> int',
+        desc: 'Run callback once after seconds have elapsed; returns a timer ID you can cancel.',
+        example: `timer_id = shawnty.after(2.0, lambda: entity.is_alive() and entity.destroy())`,
+      },
+      {
+        name: 'every',
+        sig: 'shawnty.every(seconds: float, callback) -> int',
+        desc: 'Run callback repeatedly every N seconds; returns a timer ID.',
+        example: `self.wave_timer = shawnty.every(5.0, self.spawn_enemy)`,
+      },
+      {
+        name: 'cancel',
+        sig: 'shawnty.cancel(timer_id: int) -> None',
+        desc: 'Cancel an active timer returned by after() or every().',
+      },
+      {
+        name: 'change_scene',
+        sig: 'shawnty.change_scene(path: str) -> None',
+        desc: 'Transition all connected players to another scene file in your project.',
+        example: `shawnty.change_scene("scenes/level_2.scene")`,
+      },
+      {
+        name: 'set_hud',
+        sig: 'shawnty.set_hud(id: str, text: str, x=24, y=24, color=(1,1,1), scale=1.0, player=None) -> None',
+        desc: 'Show or update synced on-screen HUD text using 1280×720 canvas coordinates. Color is an (r, g, b) tuple from 0.0 to 1.0. Pass player=entity to show only to one player.',
+        example: `# Show gold score text in top-left for one player
+shawnty.set_hud("score", f"Score: {self.score}", x=24, y=24, color=(1.0, 0.85, 0.3), player=entity)`,
+      },
+      {
+        name: 'clear_hud',
+        sig: 'shawnty.clear_hud(id: str, player=None) -> None',
+        desc: 'Remove a HUD text element by its id.',
+      },
+      {
+        name: 'is_server',
+        sig: 'shawnty.is_server() -> bool',
+        desc: 'Returns True when executing on the authoritative server.',
+      },
     ],
     examples: [
       {
@@ -317,28 +946,58 @@ shawnty.after(1.5, lambda: explode(entity.position))`,
     category: 'class',
     title: 'Entity',
     subtitle: 'Safe handle to a scene entity and its attached components',
-    summary: 'Passed as the entity argument to every lifecycle callback. Checks liveness safely before accessing components so stale handles never crash the server.',
+    summary: 'Passed as the entity argument to every lifecycle callback. Use it to read or set position, check liveness, inspect attached components, or talk to sibling Python scripts.',
     seeAlso: ['api-transform', 'api-rigidbody', 'api-collider', 'api-controller', 'api-raycast'],
     properties: [
-      { name: 'position', type: 'Vec2', desc: 'Shortcut to read world position or set Transform position.' },
+      {
+        name: 'position',
+        py: 'entity.position',
+        type: 'Vec2',
+        desc: 'Shortcut for Transform position in world units (+X right, +Y up).',
+        parts: [
+          { name: '.x', desc: 'Horizontal world coordinate' },
+          { name: '.y', desc: 'Vertical world coordinate' },
+        ],
+        note: 'Returns a Vec2 copy — assign a new Vec2 back to modify only X or only Y.',
+        example: `from shawnty import Vec2
+
+# Read X or Y individually
+x = entity.position.x
+y = entity.position.y
+
+# Move right by 2 units without changing Y
+entity.position = Vec2(x + 2.0, y)`,
+      },
     ],
     methods: [
-      { name: 'get_name', sig: 'entity.get_name() -> str', desc: 'Return the entity name.' },
-      { name: 'get_id', sig: 'entity.get_id() -> int', desc: 'Unique numeric EntityID.' },
-      { name: 'get_category', sig: 'entity.get_category() -> str', desc: 'Entity category name (e.g. "Player", "Ground", "Enemy", or custom).' },
-      { name: 'is_alive', sig: 'entity.is_alive() -> bool', desc: 'False after the entity has been destroyed.' },
-      { name: 'get_transform', sig: 'entity.get_transform() -> Transform | None', desc: 'Get Transform component proxy.' },
-      { name: 'get_rigidbody', sig: 'entity.get_rigidbody() -> RigidBody | None', desc: 'Get RigidBody component proxy.' },
-      { name: 'get_collider', sig: 'entity.get_collider() -> Collider | None', desc: 'Get Collider component proxy.' },
-      { name: 'get_controller', sig: 'entity.get_controller() -> Controller | None', desc: 'Get Controller component proxy.' },
-      { name: 'get_animator', sig: 'entity.get_animator() -> Animator | None', desc: 'Get Animator component proxy.' },
-      { name: 'get_sprite', sig: 'entity.get_sprite() -> Sprite | None', desc: 'Get Sprite component proxy.' },
-      { name: 'get_raycast', sig: 'entity.get_raycast(name="") -> Raycast | None', desc: 'Get a Raycast Sensor attached to this entity by name (or the first one if omitted).' },
+      { name: 'get_name', sig: 'entity.get_name() -> str', desc: 'Return the entity name shown in the Hierarchy.' },
+      { name: 'get_id', sig: 'entity.get_id() -> int', desc: 'Return the unique numeric EntityID.' },
+      { name: 'get_category', sig: 'entity.get_category() -> str', desc: 'Return the category name (e.g. "Player", "Ground", "Enemy", or custom).' },
+      { name: 'is_alive', sig: 'entity.is_alive() -> bool', desc: 'False after the entity has been destroyed. Always check inside delayed shawnty.after() timers.' },
+      { name: 'get_transform', sig: 'entity.get_transform() -> Transform | None', desc: 'Get Transform component proxy to read/edit position, size, rotation, or local_position.' },
+      { name: 'get_rigidbody', sig: 'entity.get_rigidbody() -> RigidBody | None', desc: 'Get RigidBody proxy to edit velocity, gravity, damping, or apply impulses.' },
+      { name: 'get_collider', sig: 'entity.get_collider() -> Collider | None', desc: 'Get Collider proxy to toggle triggers or update Physics Layer bitmasks.' },
+      { name: 'get_controller', sig: 'entity.get_controller() -> Controller | None', desc: 'Get Controller proxy to tune speed, jump, or vehicle handling live.' },
+      { name: 'get_animator', sig: 'entity.get_animator() -> Animator | None', desc: 'Get Animator proxy to play, stop, or speed-scale sprite animations.' },
+      { name: 'get_sprite', sig: 'entity.get_sprite() -> Sprite | None', desc: 'Get Sprite proxy to swap sprite assets, frames, or visual draw layer.' },
+      { name: 'get_raycast', sig: 'entity.get_raycast(name="") -> Raycast | None', desc: 'Get a Raycast Sensor attached to this entity by name (or the first sensor if omitted).' },
       { name: 'get_raycasts', sig: 'entity.get_raycasts() -> list[Raycast]', desc: 'Return all Raycast Sensors attached to this entity.' },
-      { name: 'get_script', sig: 'entity.get_script(class_name="") -> Any | None', desc: 'Access another Python script instance attached to this entity.' },
-      { name: 'get_scripts', sig: 'entity.get_scripts() -> list[Any]', desc: 'Return all Python script instances on this entity.' },
+      {
+        name: 'get_script',
+        sig: 'entity.get_script(class_name="") -> Any | None',
+        desc: 'Access another Python script instance attached to this entity so scripts can call methods on each other.',
+        example: `health = other.get_script("Health")
+if health:
+    health.take_damage(25)`,
+      },
+      { name: 'get_scripts', sig: 'entity.get_scripts() -> list[Any]', desc: 'Return all Python script instances attached to this entity.' },
       { name: 'get_input', sig: 'entity.get_input() -> Input', desc: 'Get this player entity input state (empty for non-players).' },
-      { name: 'destroy', sig: 'entity.destroy() -> None', desc: 'Schedule entity (and its children) for removal at end of frame. Players cannot be destroyed.' },
+      {
+        name: 'destroy',
+        sig: 'entity.destroy() -> None',
+        desc: 'Schedule this entity (and all nested children) for removal at the end of the current frame.',
+        note: 'Player entities cannot be destroyed — teleport players back to spawn via player.position = Vec2(0, 2) instead.',
+      },
     ],
     examples: [
       {
@@ -354,25 +1013,84 @@ if health:
     category: 'class',
     title: 'Vec2',
     subtitle: '2D floating-point vector with math operators',
-    summary: 'Used for positions, velocities, sizes, directions, and offsets. Supports +, -, *, unary -, .length(), .normalized(), Vec2.distance(a, b), and Vec2.dot(a, b).',
+    summary: 'Represents any 2D pair of numbers — positions, velocities, sizes, offsets, and directions. A Vec2 has two float components: .x and .y. Supports +, -, *, unary -, .length(), .normalized(), Vec2.distance(a, b), and Vec2.dot(a, b).',
     seeAlso: ['api-transform', 'api-rigidbody'],
     properties: [
-      { name: 'x', type: 'float', desc: 'Horizontal component (+X right).' },
-      { name: 'y', type: 'float', desc: 'Vertical component (+Y up).' },
+      {
+        name: 'x',
+        py: 'v.x',
+        type: 'float',
+        desc: 'Horizontal component (+X points right, or Width when used for Transform.size).',
+        example: `from shawnty import Vec2
+
+v = Vec2(3.0, 4.0)
+print(v.x)  # 3.0
+v.x = 10.0  # OK on a local Vec2 variable`,
+      },
+      {
+        name: 'y',
+        py: 'v.y',
+        type: 'float',
+        desc: 'Vertical component (+Y points up, or Height when used for Transform.size).',
+        note: 'You can edit .x or .y directly on a local Vec2 variable, then assign that Vec2 back to entity.position or rb.velocity.',
+        example: `from shawnty import Vec2
+
+pos = entity.position
+pos.y += 1.5           # Edit only Y on your local Vec2 copy
+entity.position = pos  # Assign back to actually move the entity`,
+      },
     ],
     methods: [
-      { name: 'Vec2', sig: 'Vec2(x: float = 0.0, y: float = 0.0)', desc: 'Construct a 2D vector.' },
-      { name: 'length', sig: 'v.length() -> float', desc: 'Euclidean magnitude sqrt(x² + y²).' },
-      { name: 'normalized', sig: 'v.normalized() -> Vec2', desc: 'Unit-length copy (returns Vec2(0,0) if zero).' },
-      { name: 'distance', sig: 'Vec2.distance(a: Vec2, b: Vec2) -> float', desc: 'Distance between two points.' },
-      { name: 'dot', sig: 'Vec2.dot(a: Vec2, b: Vec2) -> float', desc: 'Dot product a.x*b.x + a.y*b.y.' },
-      { name: 'zero / one / up / right', sig: 'Vec2.zero() | Vec2.one() | Vec2.up() | Vec2.right()', desc: 'Convenience constant vector constructors.' },
+      {
+        name: 'Vec2',
+        sig: 'Vec2(x: float = 0.0, y: float = 0.0)',
+        desc: 'Create a new 2D vector with x and y components.',
+        example: `from shawnty import Vec2
+vel = Vec2(5.0, 0.0)  # 5 units/sec to the right`,
+      },
+      {
+        name: 'length',
+        sig: 'v.length() -> float',
+        desc: 'Euclidean magnitude sqrt(x² + y²) — useful for measuring speed from rb.velocity.',
+        example: `speed = rb.velocity.length()`,
+      },
+      {
+        name: 'normalized',
+        sig: 'v.normalized() -> Vec2',
+        desc: 'Returns a unit-length (length 1.0) copy pointing the same direction, or Vec2(0, 0) if zero.',
+        example: `dir_to_target = (target.position - entity.position).normalized()`,
+      },
+      {
+        name: 'distance',
+        sig: 'Vec2.distance(a: Vec2, b: Vec2) -> float',
+        desc: 'Straight-line distance between two 2D points.',
+        example: `if Vec2.distance(entity.position, player.position) < 3.0:
+    print("Player is close!")`,
+      },
+      {
+        name: 'dot',
+        sig: 'Vec2.dot(a: Vec2, b: Vec2) -> float',
+        desc: 'Dot product (a.x * b.x + a.y * b.y) — positive if pointing the same way, negative if opposite.',
+      },
+      {
+        name: 'zero / one / up / right',
+        sig: 'Vec2.zero() | Vec2.one() | Vec2.up() | Vec2.right()',
+        desc: 'Built-in shorthand constructors for (0,0), (1,1), (0,1), and (1,0).',
+      },
     ],
     examples: [
       {
-        title: 'Move toward a target position',
-        code: `direction = (target.position - entity.position).normalized()
-dist = Vec2.distance(entity.position, target.position)`,
+        title: 'Move toward a target and read single components',
+        code: `from shawnty import Vec2
+
+delta = target.position - entity.position
+dist = delta.length()
+if dist > 0.1:
+    direction = delta.normalized()
+    # Keep only horizontal chase, let gravity control Y:
+    rb = entity.get_rigidbody()
+    if rb:
+        rb.velocity = Vec2(direction.x * 4.0, rb.velocity.y)`,
       },
     ],
   },
@@ -381,27 +1099,71 @@ dist = Vec2.distance(entity.position, target.position)`,
     category: 'class',
     title: 'Raycast',
     subtitle: 'Live proxy to a Raycast Sensor component on an entity',
-    summary: 'Returned by entity.get_raycast("name") or auto-hydrated onto any script field annotated with shawnty.Raycast (e.g. sight: shawnty.Raycast = "sight"). Each query casts live against current physics state using the sensor offset, direction, rotation, length, trigger flag, and layer_mask.',
+    summary: 'Returned by entity.get_raycast("name") or automatically hydrated onto any script field typed as shawnty.Raycast (e.g. sight: shawnty.Raycast = "sight"). Every query casts live against the current physics world.',
     seeAlso: ['comp-raycast', 'api-raycasthit', 'api-collider', 'guide-raycast'],
     properties: [
-      { name: 'name', type: 'str', desc: 'Sensor name.' },
-      { name: 'enabled', type: 'bool', desc: 'Disabled sensors always report no collision.' },
-      { name: 'offset', type: 'Vec2', desc: 'Local origin offset from entity center.' },
-      { name: 'direction', type: 'Vec2', desc: 'Local (or world) ray direction.' },
-      { name: 'length', type: 'float', desc: 'Maximum cast distance in world units.' },
-      { name: 'rotate_with_entity', type: 'bool', desc: 'Rotate offset & direction with entity rotation.' },
-      { name: 'hit_triggers', type: 'bool', desc: 'Whether to detect trigger colliders.' },
-      { name: 'layer_mask', type: 'int', desc: '32-bit Physics Layer filter mask.' },
+      { name: 'name', py: 'ray.name', type: 'str', desc: 'Sensor name on the entity.' },
+      {
+        name: 'enabled',
+        py: 'ray.enabled',
+        type: 'bool',
+        desc: 'Disabled sensors always return False from is_colliding() and None from cast().',
+        example: `self.sight.enabled = False  # Blind the enemy temporarily`,
+      },
+      {
+        name: 'offset',
+        py: 'ray.offset',
+        type: 'Vec2',
+        desc: 'Local ray start point relative to entity center.',
+        parts: [
+          { name: '.x', desc: 'Horizontal local start offset' },
+          { name: '.y', desc: 'Vertical local start offset' },
+        ],
+        note: 'Returns a Vec2 copy — assign a new Vec2 to update only .x or .y.',
+        example: `from shawnty import Vec2
+off = self.ledge_ray.offset
+self.ledge_ray.offset = Vec2(0.6 * self.facing, off.y)`,
+      },
+      {
+        name: 'direction',
+        py: 'ray.direction',
+        type: 'Vec2',
+        desc: 'Ray direction vector (normalized automatically when cast).',
+        parts: [
+          { name: '.x', desc: 'Horizontal direction' },
+          { name: '.y', desc: 'Vertical direction' },
+        ],
+        note: 'Returns a Vec2 copy — assign a new Vec2 to update direction.',
+        example: `from shawnty import Vec2
+self.wall_ray.direction = Vec2(self.facing, 0.0)`,
+      },
+      { name: 'length', py: 'ray.length', type: 'float', desc: 'Maximum cast distance in world units.', example: `self.sight.length = 8.0` },
+      { name: 'rotate_with_entity', py: 'ray.rotate_with_entity', type: 'bool', desc: 'Rotate offset and direction with the entity Transform rotation.' },
+      { name: 'hit_triggers', py: 'ray.hit_triggers', type: 'bool', desc: 'Whether trigger colliders are detected.' },
+      {
+        name: 'layer_mask',
+        py: 'ray.layer_mask',
+        type: 'int (bitmask)',
+        desc: '32-bit Physics Layer filter mask (layer i = 1 << i).',
+        example: `self.sight.layer_mask = (1 << 1) | (1 << 2)  # Ground + Player`,
+      },
     ],
     methods: [
-      { name: 'cast', sig: 'ray.cast() -> RaycastHit | None', desc: 'Perform the raycast and return full RaycastHit details or None.' },
-      { name: 'is_colliding', sig: 'ray.is_colliding() -> bool', desc: 'Quick boolean check: True if the ray hits a matching collider.' },
+      {
+        name: 'cast',
+        sig: 'ray.cast() -> RaycastHit | None',
+        desc: 'Run the raycast once and get the full RaycastHit object (entity, point, normal, distance), or None.',
+        example: `hit = self.sight.cast()
+if hit:
+    print(hit.entity.get_name(), hit.point.x, hit.point.y, hit.distance)`,
+      },
+      { name: 'is_colliding', sig: 'ray.is_colliding() -> bool', desc: 'Fast True/False check for whether the ray currently hits a matching collider.' },
       { name: 'get_collider', sig: 'ray.get_collider() -> Entity | None', desc: 'Return the hit Entity, or None.' },
-      { name: 'get_point', sig: 'ray.get_point() -> Vec2', desc: 'World-space hit point (Vec2(0,0) if no hit).' },
-      { name: 'get_normal', sig: 'ray.get_normal() -> Vec2', desc: 'Surface normal at hit point.' },
+      { name: 'get_point', sig: 'ray.get_point() -> Vec2', desc: 'World-space hit point (.x, .y) — Vec2(0, 0) if nothing was hit.' },
+      { name: 'get_normal', sig: 'ray.get_normal() -> Vec2', desc: 'Outward unit surface normal (.x, .y) at the hit point.' },
       { name: 'get_distance', sig: 'ray.get_distance() -> float', desc: 'Distance from ray origin to hit point (0.0 if no hit).' },
-      { name: 'get_origin', sig: 'ray.get_origin() -> Vec2', desc: 'Computed world-space ray start point (great for muzzle spawns).' },
-      { name: 'get_world_direction', sig: 'ray.get_world_direction() -> Vec2', desc: 'Normalized world-space ray direction.' },
+      { name: 'get_origin', sig: 'ray.get_origin() -> Vec2', desc: 'Computed world-space ray start point (ideal for spawning muzzle bullets).' },
+      { name: 'get_world_direction', sig: 'ray.get_world_direction() -> Vec2', desc: 'Normalized world-space ray direction after entity rotation.' },
     ],
     examples: [
       {
@@ -423,7 +1185,8 @@ class PatrolEnemy:
             if self.wall_ray:
                 self.wall_ray.direction = Vec2(self.facing, 0.0)
             if self.ledge_ray:
-                self.ledge_ray.offset = Vec2(0.6 * self.facing, 0.0)
+                off = self.ledge_ray.offset
+                self.ledge_ray.offset = Vec2(0.6 * self.facing, off.y)
         rb = entity.get_rigidbody()
         if rb:
             rb.velocity = Vec2(self.facing * self.speed, rb.velocity.y)`,
@@ -435,13 +1198,37 @@ class PatrolEnemy:
     category: 'class',
     title: 'RaycastHit',
     subtitle: 'Result returned by shawnty.raycast(), box_cast(), circle_cast(), or ray.cast()',
-    summary: 'Contains the hit entity, exact world impact point, surface normal, and distance from origin.',
+    summary: 'Read-only impact snapshot describing what a physics cast struck, where it hit, and how far away it was.',
     seeAlso: ['api-raycast', 'api-shawnty'],
     properties: [
-      { name: 'entity', type: 'Entity', desc: 'The Entity whose collider was hit.' },
-      { name: 'point', type: 'Vec2', desc: 'World-space impact point.' },
-      { name: 'normal', type: 'Vec2', desc: 'Outward unit surface normal at impact.' },
-      { name: 'distance', type: 'float', desc: 'Distance from origin to impact point.' },
+      { name: 'entity', py: 'hit.entity', type: 'Entity', desc: 'The Entity whose collider was struck.' },
+      {
+        name: 'point',
+        py: 'hit.point',
+        type: 'Vec2',
+        desc: 'Exact world-space impact coordinates.',
+        parts: [
+          { name: '.x', desc: 'Impact X coordinate' },
+          { name: '.y', desc: 'Impact Y coordinate' },
+        ],
+        example: `hit = self.sight.cast()
+if hit:
+    shawnty.spawn("spark", hit.point)
+    hit_x = hit.point.x`,
+      },
+      {
+        name: 'normal',
+        py: 'hit.normal',
+        type: 'Vec2',
+        desc: 'Unit vector pointing straight out of the hit surface (for example Vec2(0, 1) on a flat floor, Vec2(-1, 0) on a right wall).',
+        parts: [
+          { name: '.x', desc: 'Horizontal normal component' },
+          { name: '.y', desc: 'Vertical normal component' },
+        ],
+        example: `if hit and hit.normal.y > 0.7:
+    print("Landed on a flat floor")`,
+      },
+      { name: 'distance', py: 'hit.distance', type: 'float', desc: 'Distance in world units from the ray start to the impact point.' },
     ],
     examples: [],
   },
@@ -450,16 +1237,65 @@ class PatrolEnemy:
     category: 'class',
     title: 'Transform (API)',
     subtitle: 'Python proxy returned by entity.get_transform()',
-    summary: 'Read or modify position, local offset, size, and rotation in radians.',
+    summary: 'Read or modify an entity’s position, parent-relative offset, size, and rotation in radians from Python.',
     seeAlso: ['comp-transform', 'api-vec2'],
     properties: [
-      { name: 'position', type: 'Vec2', desc: 'World position.' },
-      { name: 'local_position', type: 'Vec2', desc: 'Local position relative to parent.' },
-      { name: 'size', type: 'Vec2', desc: 'Width and height in world units.' },
-      { name: 'rotation', type: 'float', desc: 'Rotation in radians (CCW).' },
+      {
+        name: 'position',
+        py: 'tr.position',
+        type: 'Vec2',
+        desc: 'World-space center position in units.',
+        parts: [
+          { name: '.x', desc: 'Horizontal position (+X right)' },
+          { name: '.y', desc: 'Vertical position (+Y up)' },
+        ],
+        note: 'Returns a Vec2 copy — assign a new Vec2 back to change only .x or .y.',
+        example: `from shawnty import Vec2
+tr = entity.get_transform()
+if tr:
+    tr.position = Vec2(tr.position.x + 1.0, tr.position.y)`,
+      },
+      {
+        name: 'local_position',
+        py: 'tr.local_position',
+        type: 'Vec2',
+        desc: 'Position relative to the parent entity when nested in Hierarchy.',
+        parts: [
+          { name: '.x', desc: 'Local X offset from parent' },
+          { name: '.y', desc: 'Local Y offset from parent' },
+        ],
+        example: `from shawnty import Vec2
+tr.local_position = Vec2(0.5, tr.local_position.y)`,
+      },
+      {
+        name: 'size',
+        py: 'tr.size',
+        type: 'Vec2',
+        desc: 'Width and height in world units.',
+        parts: [
+          { name: '.x', desc: 'Width in world units' },
+          { name: '.y', desc: 'Height in world units' },
+        ],
+        example: `from shawnty import Vec2
+tr.size = Vec2(tr.size.x, 2.0)  # Change height only`,
+      },
+      {
+        name: 'rotation',
+        py: 'tr.rotation',
+        type: 'float (rad)',
+        desc: 'Counter-clockwise rotation angle in radians.',
+        example: `import math
+tr.rotation = math.radians(45)`,
+      },
     ],
     methods: [
-      { name: 'get_world_position', sig: 'tr.get_world_position() -> Vec2', desc: 'Compute world-space position including parent transforms.' },
+      {
+        name: 'get_world_position',
+        sig: 'tr.get_world_position() -> Vec2',
+        desc: 'Compute world-space position including any parent transforms.',
+        example: `world_pos = tr.get_world_position()
+print(world_pos.x, world_pos.y)`,
+      },
     ],
     examples: [],
   },
@@ -468,19 +1304,84 @@ class PatrolEnemy:
     category: 'class',
     title: 'RigidBody (API)',
     subtitle: 'Python proxy returned by entity.get_rigidbody()',
-    summary: 'Drive physics velocity, apply forces or instant impulses, and adjust gravity or damping at runtime.',
+    summary: 'Read or set physics velocity, apply forces or instant impulses, and adjust gravity, drag, mass, or bounce at runtime.',
     seeAlso: ['comp-rigidbody', 'api-vec2'],
     properties: [
-      { name: 'velocity', type: 'Vec2', desc: 'Current linear velocity in units/sec.' },
-      { name: 'drag / damping', type: 'float', desc: 'Linear velocity damping.' },
-      { name: 'gravity_scale', type: 'float', desc: 'Gravity multiplier.' },
-      { name: 'use_gravity', type: 'bool', desc: 'Enable or disable gravity on this body.' },
-      { name: 'elasticity', type: 'float', desc: 'Bounce restitution (0..1).' },
-      { name: 'mass', type: 'float', desc: 'Body mass.' },
+      {
+        name: 'velocity',
+        py: 'rb.velocity',
+        type: 'Vec2',
+        desc: 'Current linear speed in world units per second.',
+        parts: [
+          { name: '.x', desc: 'Horizontal velocity (+ right, - left)' },
+          { name: '.y', desc: 'Vertical velocity (+ up, - falling down)' },
+        ],
+        note: 'Returns a Vec2 copy — to change ONLY horizontal speed without breaking gravity/jumping, copy rb.velocity.y into a new Vec2.',
+        example: `from shawnty import Vec2
+
+rb = entity.get_rigidbody()
+if rb:
+    # Read single axis speed
+    vx = rb.velocity.x
+    vy = rb.velocity.y
+
+    # Change ONLY horizontal speed, keep vertical velocity untouched
+    rb.velocity = Vec2(6.0, vy)
+
+    # Stop vertical fall only
+    rb.velocity = Vec2(vx, 0.0)`,
+      },
+      {
+        name: 'drag / damping',
+        py: 'rb.drag / rb.damping',
+        type: 'float',
+        desc: 'Linear velocity damping slowing movement each second (drag and damping are aliases).',
+        example: `rb.damping = 3.0`,
+      },
+      {
+        name: 'gravity_scale',
+        py: 'rb.gravity_scale',
+        type: 'float',
+        desc: 'Multiplier on world gravity (-9.81 u/s²).',
+        example: `rb.gravity_scale = 0.5`,
+      },
+      {
+        name: 'use_gravity',
+        py: 'rb.use_gravity',
+        type: 'bool',
+        desc: 'Enable or disable gravity on this body.',
+        example: `rb.use_gravity = False`,
+      },
+      {
+        name: 'elasticity',
+        py: 'rb.elasticity',
+        type: 'float (0-1)',
+        desc: 'Bounce restitution (0 = no bounce, 1 = full elastic bounce).',
+        example: `rb.elasticity = 0.7`,
+      },
+      {
+        name: 'mass',
+        py: 'rb.mass',
+        type: 'float',
+        desc: 'Inertial mass used when applying forces and impulses.',
+        example: `rb.mass = 1.5`,
+      },
     ],
     methods: [
-      { name: 'add_force', sig: 'rb.add_force(force: Vec2) -> None', desc: 'Apply continuous force for this physics step.' },
-      { name: 'apply_impulse', sig: 'rb.apply_impulse(impulse: Vec2) -> None', desc: 'Apply an instant velocity change scaled by mass.' },
+      {
+        name: 'add_force',
+        sig: 'rb.add_force(force: Vec2) -> None',
+        desc: 'Apply a continuous push for this frame (use inside OnUpdate for thrusters, wind, or conveyor belts).',
+        example: `from shawnty import Vec2
+rb.add_force(Vec2(0.0, 25.0))  # Upward jetpack thrust`,
+      },
+      {
+        name: 'apply_impulse',
+        sig: 'rb.apply_impulse(impulse: Vec2) -> None',
+        desc: 'Apply a one-shot instant velocity kick scaled by mass (ideal for jumps, dash bursts, and knockback).',
+        example: `from shawnty import Vec2
+rb.apply_impulse(Vec2(-8.0, 6.0))  # Knockback up-left`,
+      },
     ],
     examples: [],
   },
@@ -489,12 +1390,31 @@ class PatrolEnemy:
     category: 'class',
     title: 'Collider (API)',
     subtitle: 'Python proxy returned by entity.get_collider()',
-    summary: 'Toggle trigger behavior or dynamically switch Physics Layer and Collides With bitmask at runtime.',
+    summary: 'Toggle trigger behavior or dynamically switch Physics Layer and Collides With bitmasks from Python.',
     seeAlso: ['comp-collider', 'api-raycast'],
     properties: [
-      { name: 'is_trigger', type: 'bool', desc: 'True = overlap events only; False = solid physics blocking.' },
-      { name: 'layer', type: 'int (0-31)', desc: 'Physics Layer index occupied by this collider.' },
-      { name: 'layer_mask', type: 'int (32-bit)', desc: 'Bitmask of Physics Layers this collider interacts with.' },
+      {
+        name: 'is_trigger',
+        py: 'col.is_trigger',
+        type: 'bool',
+        desc: 'True = overlap events only (no blocking); False = solid physics blocking.',
+        example: `col.is_trigger = True`,
+      },
+      {
+        name: 'layer',
+        py: 'col.layer',
+        type: 'int (0-31)',
+        desc: 'Physics Layer slot occupied by this collider.',
+        example: `col.layer = 2`,
+      },
+      {
+        name: 'layer_mask',
+        py: 'col.layer_mask',
+        type: 'int (32-bit)',
+        desc: 'Bitmask of Physics Layers this collider interacts with (layer i = 1 << i).',
+        example: `col.layer_mask &= ~(1 << 3)  # Ignore layer 3
+col.layer_mask |= (1 << 3)   # Re-enable layer 3`,
+      },
     ],
     examples: [
       {
@@ -510,22 +1430,35 @@ if col:
     category: 'class',
     title: 'Controller (API)',
     subtitle: 'Python proxy returned by entity.get_controller()',
-    summary: 'Modify movement mode and tuning values live from Python; changes replicate cleanly to the owning client so prediction stays in sync.',
+    summary: 'Modify movement mode and tuning values live from Python; changes automatically replicate to the owning client so movement prediction stays synchronized.',
     seeAlso: ['comp-controller', 'guide-car', 'guide-platformer'],
     properties: [
-      { name: 'type', type: 'str', desc: '"platformer" | "topdown" | "car" | "spaceship" | "none".' },
-      { name: 'speed', type: 'float', desc: 'Move / top speed.' },
-      { name: 'acceleration', type: 'float', desc: 'Acceleration rate (0 = instant).' },
-      { name: 'damping', type: 'float', desc: 'Coasting / movement damping.' },
-      { name: 'jump', type: 'float', desc: 'Jump impulse.' },
-      { name: 'fall_gravity', type: 'float', desc: 'Extra gravity multiplier when falling.' },
-      { name: 'max_fall_speed', type: 'float', desc: 'Terminal fall speed cap (0 = unlimited).' },
-      { name: 'air_control', type: 'float', desc: 'Airborne control factor.' },
-      { name: 'coyote_time', type: 'float', desc: 'Coyote jump window in seconds.' },
-      { name: 'ground_check_dist', type: 'float', desc: 'Ground probe distance below feet.' },
-      { name: 'ground_categories', type: 'list[str]', desc: 'Categories treated as jumpable ground.' },
-      { name: 'turn_speed / grip / brake_force / reverse_factor / min_steer_speed', type: 'float', desc: 'Vehicle & spaceship handling tuning.' },
-      { name: 'freeze', type: 'bool', desc: 'Enable F-key freeze toggle.' },
+      { name: 'type', py: 'ctrl.type', type: 'str', desc: '"platformer" | "topdown" | "car" | "spaceship" | "none".', example: `ctrl.type = "car"` },
+      { name: 'speed', py: 'ctrl.speed', type: 'float', desc: 'Target move / top speed in units/sec.', example: `ctrl.speed = 16.0` },
+      { name: 'acceleration', py: 'ctrl.acceleration', type: 'float', desc: 'Acceleration rate (0 = instant).' },
+      { name: 'damping', py: 'ctrl.damping', type: 'float', desc: 'Coasting / movement damping.' },
+      { name: 'jump', py: 'ctrl.jump', type: 'float', desc: 'Platformer jump impulse.' },
+      { name: 'fall_gravity', py: 'ctrl.fall_gravity', type: 'float', desc: 'Extra gravity multiplier when falling.' },
+      { name: 'max_fall_speed', py: 'ctrl.max_fall_speed', type: 'float', desc: 'Terminal fall speed cap (0 = unlimited).' },
+      { name: 'air_control', py: 'ctrl.air_control', type: 'float', desc: 'Airborne control factor (0–1).' },
+      { name: 'coyote_time', py: 'ctrl.coyote_time', type: 'float', desc: 'Coyote jump window in seconds.' },
+      { name: 'ground_check_dist', py: 'ctrl.ground_check_dist', type: 'float', desc: 'Ground probe distance below feet.' },
+      {
+        name: 'ground_categories',
+        py: 'ctrl.ground_categories',
+        type: 'list[str]',
+        desc: 'List of entity categories treated as jumpable ground.',
+        example: `ctrl.ground_categories = ["Ground", "Platform"]`,
+      },
+      {
+        name: 'turn_speed / grip / brake_force / reverse_factor / min_steer_speed',
+        py: 'ctrl.turn_speed, ctrl.grip, ...',
+        type: 'float',
+        desc: 'Vehicle & spaceship steering, drift grip, braking, reverse ratio, and minimum steer speed.',
+        example: `ctrl.turn_speed = 3.5
+ctrl.grip = 4.0`,
+      },
+      { name: 'freeze', py: 'ctrl.freeze', type: 'bool', desc: 'Enable F-key freeze toggle.' },
     ],
     examples: [],
   },
@@ -534,16 +1467,28 @@ if col:
     category: 'class',
     title: 'Animator (API)',
     subtitle: 'Python proxy returned by entity.get_animator()',
-    summary: 'Play, stop, check, and speed-adjust spritesheet animation clips.',
+    summary: 'Play, stop, check, and speed-adjust spritesheet animation clips from Python.',
     seeAlso: ['comp-animator', 'api-sprite'],
     properties: [
-      { name: 'is_playing', type: 'bool (read-only)', desc: 'True while an animation clip is active.' },
+      {
+        name: 'is_playing',
+        py: 'anim.is_playing',
+        type: 'bool (read-only)',
+        desc: 'True while an animation clip is currently playing.',
+        example: `if not anim.is_playing:
+    anim.play("idle", loop=True)`,
+      },
     ],
     methods: [
-      { name: 'play', sig: 'anim.play(clip_name: str, loop: bool = True) -> None', desc: 'Start playing a named animation clip.' },
-      { name: 'stop', sig: 'anim.stop() -> None', desc: 'Stop playback.' },
+      {
+        name: 'play',
+        sig: 'anim.play(clip_name: str, loop: bool = True) -> None',
+        desc: 'Start playing a named animation clip. Calling play() with the already-active clip keeps it running smoothly.',
+        example: `anim.play("run", loop=True)`,
+      },
+      { name: 'stop', sig: 'anim.stop() -> None', desc: 'Stop playback immediately.' },
       { name: 'has_animation', sig: 'anim.has_animation(clip_name: str) -> bool', desc: 'Check whether a clip exists before playing it.' },
-      { name: 'set_speed', sig: 'anim.set_speed(speed: float) -> None', desc: 'Adjust playback speed multiplier.' },
+      { name: 'set_speed', sig: 'anim.set_speed(speed: float) -> None', desc: 'Adjust playback speed multiplier (1.0 = normal).' },
     ],
     examples: [],
   },
@@ -552,12 +1497,12 @@ if col:
     category: 'class',
     title: 'Sprite (API)',
     subtitle: 'Python proxy returned by entity.get_sprite()',
-    summary: 'Swap sprite assets, frames, or render sorting layer at runtime.',
+    summary: 'Swap sprite assets, frames, or visual render sorting layer at runtime.',
     seeAlso: ['comp-sprite', 'api-animator'],
     properties: [
-      { name: 'object_id', type: 'str', desc: 'Active sprite object asset name.' },
-      { name: 'frame', type: 'int', desc: 'Active frame index.' },
-      { name: 'layer', type: 'str', desc: '"Background" | "Foreground" | "Player" | "UI".' },
+      { name: 'object_id', py: 'sprite.object_id', type: 'str', desc: 'Active sprite asset name.', example: `sp.object_id = "hero_damaged"` },
+      { name: 'frame', py: 'sprite.frame', type: 'int', desc: '0-based active frame index inside the spritesheet.', example: `sp.frame = 2` },
+      { name: 'layer', py: 'sprite.layer', type: 'str', desc: 'Visual draw layer: "Background" | "Foreground" | "Player" | "UI".', example: `sp.layer = "Player"` },
     ],
     examples: [],
   },
@@ -569,13 +1514,33 @@ if col:
     summary: 'Passed into OnStart, OnUpdate, OnCollisionEnter/Exit, and OnTriggerEnter/Exit (or fetched via player.get_input()). For non-player entities, input is empty.',
     seeAlso: ['api-shawnty', 'guide-shoot'],
     methods: [
-      { name: 'is_key_down', sig: 'input.is_key_down(key: int) -> bool', desc: 'True every frame while key is held.' },
-      { name: 'is_key_pressed', sig: 'input.is_key_pressed(key: int) -> bool', desc: 'True only on the frame the key was pressed.' },
-      { name: 'is_key_released', sig: 'input.is_key_released(key: int) -> bool', desc: 'True only on the frame the key was released.' },
-      { name: 'is_mouse_down', sig: 'input.is_mouse_down(button: int) -> bool', desc: 'True while mouse button is held.' },
+      {
+        name: 'is_key_down',
+        sig: 'input.is_key_down(key: int) -> bool',
+        desc: 'True every frame while the key is held down (best for continuous movement or sprinting).',
+        example: `if input.is_key_down(shawnty.KEY_SHIFT):
+    print("Sprinting...")`,
+      },
+      {
+        name: 'is_key_pressed',
+        sig: 'input.is_key_pressed(key: int) -> bool',
+        desc: 'True only on the single tick the key was first pressed (best for jumping, interacting, or firing once).',
+        example: `if input.is_key_pressed(shawnty.KEY_E):
+    print("Interact pressed!")`,
+      },
+      { name: 'is_key_released', sig: 'input.is_key_released(key: int) -> bool', desc: 'True only on the tick the key was released.' },
+      { name: 'is_mouse_down', sig: 'input.is_mouse_down(button: int) -> bool', desc: 'True every frame while the mouse button is held (e.g. automatic fire).' },
       { name: 'is_mouse_pressed', sig: 'input.is_mouse_pressed(button: int) -> bool', desc: 'True only on the frame the mouse button was clicked.' },
-      { name: 'get_aim', sig: 'input.get_aim() -> Vec2', desc: 'World-space point under the player cursor (ideal for aiming projectiles).' },
-      { name: 'get_mouse_position', sig: 'input.get_mouse_position() -> Vec2', desc: 'Screen-space mouse position.' },
+      {
+        name: 'get_aim',
+        sig: 'input.get_aim() -> Vec2',
+        desc: 'World-space point (.x, .y) directly under the player’s mouse cursor (ideal for aiming projectiles or facing the cursor).',
+        example: `aim = input.get_aim()
+direction = (aim - entity.position).normalized()
+# Check if cursor is to the left or right of player
+facing_right = aim.x >= entity.position.x`,
+      },
+      { name: 'get_mouse_position', sig: 'input.get_mouse_position() -> Vec2', desc: 'Screen-space mouse position (.x, .y) in pixels.' },
     ],
     examples: [],
   },
@@ -587,14 +1552,42 @@ if col:
     summary: 'Define only the callbacks you need on your script class. All callbacks run on the authoritative server.',
     seeAlso: ['comp-script', 'api-exports', 'api-entity'],
     methods: [
-      { name: 'OnStart', sig: 'def OnStart(self, entity, input):', desc: 'Called once when the entity enters the scene or spawns.' },
-      { name: 'OnUpdate', sig: 'def OnUpdate(self, entity, dt, input):', desc: 'Called every server tick with delta time dt in seconds.' },
-      { name: 'OnDestroy', sig: 'def OnDestroy(self, entity):', desc: 'Called when the entity is destroyed or the scene unloads.' },
-      { name: 'OnCollisionEnter', sig: 'def OnCollisionEnter(self, entity, other, input):', desc: 'Called when two solid colliders start touching.' },
-      { name: 'OnCollisionExit', sig: 'def OnCollisionExit(self, entity, other, input):', desc: 'Called when two solid colliders separate.' },
-      { name: 'OnTriggerEnter', sig: 'def OnTriggerEnter(self, entity, other, input):', desc: 'Called when another collider enters a trigger zone.' },
+      {
+        name: 'OnStart',
+        sig: 'def OnStart(self, entity, input):',
+        desc: 'Called once when the entity enters the scene or spawns. Use it to initialize per-instance state like self.hp.',
+        example: `def OnStart(self, entity, input):
+    self.start_pos = entity.position
+    self.hp = 100`,
+      },
+      {
+        name: 'OnUpdate',
+        sig: 'def OnUpdate(self, entity, dt, input):',
+        desc: 'Called every server tick (60 Hz) with delta time dt in seconds. Multiply speeds by dt so motion stays frame-rate independent.',
+        example: `def OnUpdate(self, entity, dt, input):
+    pos = entity.position
+    entity.position = Vec2(pos.x + 2.0 * dt, pos.y)`,
+      },
+      { name: 'OnDestroy', sig: 'def OnDestroy(self, entity):', desc: 'Called when the entity is destroyed or the scene unloads (clean up timers or spawn loot here).' },
+      {
+        name: 'OnCollisionEnter',
+        sig: 'def OnCollisionEnter(self, entity, other, input):',
+        desc: 'Called once when two solid colliders start touching.',
+        example: `def OnCollisionEnter(self, entity, other, input):
+    if other.get_category() == "Hazard":
+        entity.position = self.start_pos`,
+      },
+      { name: 'OnCollisionExit', sig: 'def OnCollisionExit(self, entity, other, input):', desc: 'Called when two solid colliders stop touching.' },
+      {
+        name: 'OnTriggerEnter',
+        sig: 'def OnTriggerEnter(self, entity, other, input):',
+        desc: 'Called when another collider enters a trigger zone (Is Trigger = True).',
+        example: `def OnTriggerEnter(self, entity, other, input):
+    if other.get_category() == "Player":
+        entity.destroy()`,
+      },
       { name: 'OnTriggerExit', sig: 'def OnTriggerExit(self, entity, other, input):', desc: 'Called when another collider leaves a trigger zone.' },
-      { name: 'OnPlayerJoined', sig: 'def OnPlayerJoined(self, entity, player):', desc: 'Called on every script when a multiplayer client joins.' },
+      { name: 'OnPlayerJoined', sig: 'def OnPlayerJoined(self, entity, player):', desc: 'Called on every script when a multiplayer client connects.' },
       { name: 'OnPlayerLeft', sig: 'def OnPlayerLeft(self, entity, player):', desc: 'Called on every script when a multiplayer client disconnects.' },
     ],
     examples: [],
@@ -607,16 +1600,42 @@ if col:
     summary: 'Declare typed class attributes or comment decorators inside your Python class to turn them into rich Inspector controls automatically.',
     seeAlso: ['comp-script', 'comp-raycast'],
     properties: [
-      { name: 'var: shawnty.Prefab = "bullet"', type: 'Prefab Slot', desc: 'Drag-and-drop Prefab picker (pass to shawnty.spawn).' },
+      {
+        name: 'var: shawnty.Prefab = "bullet"',
+        type: 'Prefab Slot',
+        desc: 'Drag-and-drop Prefab picker. Pass self.var directly to shawnty.spawn().',
+        example: `bullet: shawnty.Prefab = "bullet"
+# Later in OnUpdate:
+shawnty.spawn(self.bullet, entity.position)`,
+      },
       { name: 'var: shawnty.Sprite = "box"', type: 'Sprite Slot', desc: 'Drag-and-drop Sprite picker with thumbnail preview.' },
-      { name: 'var: shawnty.Scene = "scenes/main.scene"', type: 'Scene Slot', desc: 'Scene picker (pass to shawnty.change_scene).' },
-      { name: 'var: shawnty.Entity = "Door"', type: 'Entity Slot', desc: 'Pick an entity name from the current scene.' },
-      { name: 'var: shawnty.Raycast = "sight"', type: 'Raycast Slot', desc: 'Pick a Raycast Sensor on this entity; auto-hydrated to a live shawnty.Raycast object!' },
-      { name: 'var: shawnty.Vec2 = Vec2(0, 1)', type: 'Vec2 Field', desc: 'Editable X / Y vector field; hydrated to shawnty.Vec2.' },
-      { name: '# @export_range(0, 100, 1) hp', type: 'Range Slider', desc: 'Renders a slider + numeric input.' },
+      { name: 'var: shawnty.Scene = "scenes/main.scene"', type: 'Scene Slot', desc: 'Scene dropdown picker (pass to shawnty.change_scene).' },
+      { name: 'var: shawnty.Entity = "Door"', type: 'Entity Slot', desc: 'Pick an entity name from the current scene (pass to shawnty.find).' },
+      {
+        name: 'var: shawnty.Raycast = "sight"',
+        type: 'Raycast Slot',
+        desc: 'Pick a Raycast Sensor on this entity; automatically hydrated to a live shawnty.Raycast object at runtime.',
+        example: `sight: shawnty.Raycast = "sight"
+# In OnUpdate:
+if self.sight and self.sight.is_colliding():
+    print("Hit!")`,
+      },
+      {
+        name: 'var: shawnty.Vec2 = Vec2(0, 1)',
+        type: 'Vec2 Field',
+        desc: 'Editable X / Y vector input in the Inspector; hydrated to a shawnty.Vec2 with .x and .y.',
+        parts: [
+          { name: '.x', desc: 'Horizontal value editable in Inspector' },
+          { name: '.y', desc: 'Vertical value editable in Inspector' },
+        ],
+        example: `muzzle: shawnty.Vec2 = Vec2(0.8, 0.2)
+# Access one part:
+spawn_x = entity.position.x + self.muzzle.x`,
+      },
+      { name: '# @export_range(0, 100, 1) hp', type: 'Range Slider', desc: 'Renders a slider + numeric input clamped to (min, max, step).' },
       { name: '# @export_color tint', type: 'Color Picker', desc: 'Renders a hex color swatch picker.' },
-      { name: '# @export_enum(Red, Blue) team', type: 'Dropdown', desc: 'Renders a custom dropdown list.' },
-      { name: '# @header("Combat")', type: 'Section Header', desc: 'Adds a clean divider heading above the next property.' },
+      { name: '# @export_enum(Red, Blue) team', type: 'Dropdown', desc: 'Renders a custom dropdown list of string options.' },
+      { name: '# @header("Combat")', type: 'Section Header', desc: 'Adds a visual divider heading above the next property in the Inspector.' },
     ],
     examples: [
       {

@@ -53,8 +53,22 @@ router.use(authenticateToken);
 // Get user's projects
 router.get('/', (req, res) => {
     try {
-        const stmt = db.prepare('SELECT id, name, server_token, created_at FROM projects WHERE owner_id = ? ORDER BY created_at DESC');
-        const projects = stmt.all(req.user.id);
+        const stmt = db.prepare(`
+            SELECT p.id, p.name, p.server_token, p.join_code, p.created_at,
+                   (SELECT COUNT(*) FROM assets_text a WHERE a.project_id = p.id) AS asset_count
+            FROM projects p
+            WHERE p.owner_id = ?
+            ORDER BY p.created_at DESC
+        `);
+        const projects = stmt.all(req.user.id).map((p) => {
+            const st = serverManager.getStatus(p.id);
+            return {
+                ...p,
+                running: st.running,
+                address: st.address,
+                player_count: st.playerCount || 0,
+            };
+        });
         res.json(projects);
     } catch (err) {
         res.status(500).json({ error: "Server error" });

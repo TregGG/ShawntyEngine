@@ -1,6 +1,6 @@
 import { API_URL } from '../api';
-import React, { useState, useEffect, useCallback } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Plus,
   Copy,
@@ -13,45 +13,77 @@ import {
   FilePlus2,
   X,
   LogOut,
-  ArrowUpRight,
-  BookOpen,
+  Search,
+  AlertCircle,
+  RefreshCw,
+  Loader2,
+  ExternalLink,
 } from 'lucide-react';
+import BrandMark from '../components/BrandMark';
+
+const GITHUB_URL = 'https://github.com/TregGG/ShawntyEngine';
 
 const TEMPLATES = [
   {
     id: 'platformer',
-    name: 'Platformer',
-    desc: 'Gravity, jump physics, moving platform, and click-to-shoot starter.',
+    name: 'Platformer Starter',
+    desc: 'Includes Floor, Moving Platform, Player Spawn, projectile script, and Camera.',
     icon: Gamepad2,
+    tone: 'primary',
   },
   {
     id: 'car',
     name: '2D Car Racer',
     desc: 'Top-down track with car steering, drift grip, nitro boost, and speed HUD.',
     icon: Car,
+    tone: 'secondary',
   },
   {
     id: 'topdown',
     name: 'Top-Down Shooter',
-    desc: '8-way movement arena with cover walls and mouse-aimed projectiles.',
+    desc: '8-way movement arena with cover walls, raycast aim, and projectile layers.',
     icon: Crosshair,
+    tone: 'tertiary',
   },
   {
     id: 'blank',
-    name: 'Blank Project',
-    desc: 'Empty scene with camera and minimal player prefab ready to build from scratch.',
+    name: 'Blank 2D Scene',
+    desc: 'Empty world grid with a default Main Camera and minimal player prefab at (0, 0).',
     icon: FilePlus2,
+    tone: 'neutral',
   },
 ];
 
+const TEMPLATE_IDS = new Set(TEMPLATES.map((t) => t.id));
+
+function formatDate(raw) {
+  if (!raw) return '—';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function getInitials(email) {
+  if (!email) return 'SE';
+  const local = email.split('@')[0] || 'SE';
+  const parts = local.split(/[._-]+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return local.slice(0, 2).toUpperCase();
+}
+
 const Dashboard = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [user, setUser] = useState(() => {
     try { return JSON.parse(localStorage.getItem('user')); } catch { return null; }
   });
-  const [projects, setProjects] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [projects, setProjects] = useState(null);
+  const [fetchError, setFetchError] = useState(null);
   const [copiedId, setCopiedId] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Tabs & search
+  const [activeTab, setActiveTab] = useState('all'); // 'all' | 'live' | 'templates'
+  const [search, setSearch] = useState('');
 
   // Create modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -81,18 +113,19 @@ const Dashboard = () => {
   }, [navigate]);
 
   const fetchProjects = useCallback(async () => {
+    setFetchError(null);
     try {
       const res = await fetch(`${API_URL}/api/projects`, { credentials: 'include' });
       if (res.ok) {
         const data = await res.json();
-        setProjects(data);
+        setProjects(Array.isArray(data) ? data : []);
       } else if (res.status === 401 || res.status === 403) {
         handleLogout();
+      } else {
+        setFetchError('Could not load projects. The server returned an error.');
       }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
+    } catch {
+      setFetchError('Could not reach the server. Check your connection and try again.');
     }
   }, [handleLogout]);
 
@@ -112,6 +145,17 @@ const Dashboard = () => {
   }, [navigate, fetchProjects]);
 
   useEffect(() => {
+    const tpl = searchParams.get('template');
+    if (tpl && TEMPLATE_IDS.has(tpl)) {
+      setNewTemplate(tpl);
+      setNewName('');
+      setErrorMsg('');
+      setCreateOpen(true);
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         setCreateOpen(false);
@@ -123,10 +167,25 @@ const Dashboard = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const openCreateModal = () => {
+  const liveCount = useMemo(
+    () => (projects ? projects.filter((p) => p.running).length : 0),
+    [projects]
+  );
+
+  const filteredProjects = useMemo(() => {
+    if (!projects) return [];
+    const q = search.trim().toLowerCase();
+    return projects.filter((p) => {
+      if (activeTab === 'live' && !p.running) return false;
+      if (q && !(p.name || '').toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [projects, activeTab, search]);
+
+  const openCreateModal = (presetTemplate = 'platformer') => {
     setErrorMsg('');
     setNewName('');
-    setNewTemplate('platformer');
+    setNewTemplate(presetTemplate);
     setCreateOpen(true);
   };
 
@@ -149,8 +208,7 @@ const Dashboard = () => {
       } else {
         setErrorMsg(data.error || 'Could not create project.');
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
       setErrorMsg('Network error creating project.');
     } finally {
       setCreating(false);
@@ -182,13 +240,14 @@ const Dashboard = () => {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setProjects((prev) => prev.map((p) => (p.id === renameTarget.id ? { ...p, name: data.name || trimmed } : p)));
+        setProjects((prev) =>
+          (prev || []).map((p) => (p.id === renameTarget.id ? { ...p, name: data.name || trimmed } : p))
+        );
         setRenameTarget(null);
       } else {
         setErrorMsg(data.error || 'Could not rename project.');
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
       setErrorMsg('Network error renaming project.');
     } finally {
       setRenaming(false);
@@ -205,14 +264,13 @@ const Dashboard = () => {
         credentials: 'include',
       });
       if (res.ok) {
-        setProjects((prev) => prev.filter((p) => p.id !== deleteTarget.id));
+        setProjects((prev) => (prev || []).filter((p) => p.id !== deleteTarget.id));
         setDeleteTarget(null);
       } else {
         const data = await res.json().catch(() => ({}));
         setErrorMsg(data.error || 'Could not delete project.');
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
       setErrorMsg('Network error deleting project.');
     } finally {
       setDeleting(false);
@@ -220,163 +278,330 @@ const Dashboard = () => {
   };
 
   const copyToClipboard = (project) => {
-    navigator.clipboard.writeText(project.server_token);
+    navigator.clipboard?.writeText(project.server_token).catch(() => {});
     setCopiedId(project.id);
     setTimeout(() => setCopiedId((curr) => (curr === project.id ? null : curr)), 1600);
   };
 
-  return (
-    <div className="dashboard">
-      <header className="dashboard-header">
-        <div className="dashboard-brand">
-          <div className="auth-logo-monogram">SE</div>
-          <span>ShawntyEngine Cloud</span>
-        </div>
+  const userEmail = user?.email || user?.name || '';
+  const userHandle = userEmail ? userEmail.split('@')[0] : 'developer';
 
-        <div className="dashboard-user">
-          <Link to="/docs" className="btn-secondary btn-sm">
-            <BookOpen size={14} aria-hidden="true" />
-            <span>Docs</span>
-          </Link>
-          {user?.isSuper && <span className="dashboard-badge">ADMIN</span>}
-          <span className="dashboard-email">{user?.email || user?.name || 'User'}</span>
-          <button type="button" className="btn-secondary btn-sm" onClick={handleLogout}>
-            <LogOut size={14} aria-hidden="true" />
-            <span>Sign out</span>
-          </button>
+  return (
+    <div className="tf-page">
+      {/* Studio App Shell Header */}
+      <header className="tf-nav">
+        <div className="tf-container tf-nav-inner">
+          <div className="tf-nav-left">
+            <Link to="/" className="tf-brand">
+              <BrandMark size={32} />
+              <span className="tf-brand-name">ShawntyEngine</span>
+            </Link>
+            <nav aria-label="Developer workspace" className="tf-shell-tabs">
+              <Link to="/dashboard" className="tf-shell-tab is-active">Projects</Link>
+              <Link to="/docs" className="tf-shell-tab">Documentation</Link>
+              <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" className="tf-shell-tab tf-nav-ext">
+                <span>GitHub</span>
+                <ExternalLink size={13} strokeWidth={1.5} aria-hidden="true" />
+              </a>
+            </nav>
+          </div>
+
+          <div className="tf-nav-right">
+            <button type="button" className="tf-btn-primary" onClick={() => openCreateModal('platformer')}>
+              <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+              <span>New Project</span>
+            </button>
+
+            <div className="tf-user-chip">
+              <span className="tf-avatar tf-mono" aria-hidden="true">{getInitials(userEmail)}</span>
+              <span className="tf-user-name" title={userEmail}>{userHandle}</span>
+              <button
+                type="button"
+                className="tf-icon-btn"
+                onClick={handleLogout}
+                title="Sign out"
+                aria-label="Sign out"
+              >
+                <LogOut size={16} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
         </div>
       </header>
 
-      <main className="dashboard-content">
-        <div className="dashboard-top-bar">
-          <div>
-            <h1 className="dashboard-title">Your Projects</h1>
-            <p className="dashboard-subtitle">
-              Open a game in the cloud editor or start from a multiplayer starter template.
-            </p>
+      <main className="tf-container tf-dash-main">
+        {/* Page Title & Search */}
+        <div className="tf-dash-top">
+          <div className="tf-dash-title-group">
+            <h1>Developer Projects</h1>
+            <p>Manage your 2D multiplayer scenes, launch the editor, or start from a template.</p>
           </div>
-          <button type="button" className="btn-primary" onClick={openCreateModal}>
-            <Plus size={16} aria-hidden="true" />
-            <span>New Project</span>
-          </button>
-        </div>
 
-        {loading ? (
-          <div className="dashboard-empty">Loading projects...</div>
-        ) : (
-          <div className="project-grid">
-            {projects.map((project) => (
-              <article key={project.id} className="project-card">
-                <div className="project-card-header">
-                  <div className="project-card-meta">
-                    <h2 className="project-card-title">{project.name}</h2>
-                    <div className="project-card-date">
-                      Created {new Date(project.created_at).toLocaleDateString()}
-                    </div>
-                  </div>
-                  <div className="project-card-icon-actions">
-                    <button
-                      type="button"
-                      className="dash-icon-btn"
-                      onClick={() => openRenameModal(project)}
-                      title="Rename project"
-                      aria-label={`Rename ${project.name}`}
-                    >
-                      <Pencil size={15} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className="dash-icon-btn danger"
-                      onClick={() => { setErrorMsg(''); setDeleteTarget(project); }}
-                      title="Delete project"
-                      aria-label={`Delete ${project.name}`}
-                    >
-                      <Trash2 size={15} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="token-field">
-                  <span className="token-label">Token</span>
-                  <code>{project.server_token}</code>
-                  <button
-                    type="button"
-                    onClick={() => copyToClipboard(project)}
-                    title={copiedId === project.id ? 'Copied!' : 'Copy server token'}
-                    aria-label={`Copy server token for ${project.name}`}
-                  >
-                    {copiedId === project.id ? (
-                      <Check size={15} className="token-copied" aria-hidden="true" />
-                    ) : (
-                      <Copy size={15} aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
-
-                <div className="project-card-actions">
-                  <Link to={`/editor/${project.id}`} className="btn-primary">
-                    <span>Open Editor</span>
-                    <ArrowUpRight size={15} aria-hidden="true" />
-                  </Link>
-                </div>
-              </article>
-            ))}
-
-            {projects.length === 0 && (
+          <div className="tf-dash-search">
+            <Search size={16} strokeWidth={1.5} className="tf-input-left-icon" aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="Filter projects..."
+              aria-label="Filter projects"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
               <button
                 type="button"
-                className="project-card new-project-card"
-                onClick={openCreateModal}
+                className="tf-input-right-btn"
+                onClick={() => setSearch('')}
+                aria-label="Clear search"
               >
-                <div className="new-project-icon">
-                  <Plus size={22} aria-hidden="true" />
-                </div>
-                <div className="new-project-label">Create your first project</div>
-                <div className="new-project-hint">Platformer, 2D Car Racer, Top-Down, or Blank</div>
+                <X size={14} strokeWidth={1.5} aria-hidden="true" />
               </button>
             )}
           </div>
+        </div>
+
+        {/* Filter Tabs */}
+        <div role="tablist" aria-label="Project filter" className="tf-tabs tf-tabs-left">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'all'}
+            className={`tf-tab${activeTab === 'all' ? ' is-active' : ''}`}
+            onClick={() => setActiveTab('all')}
+          >
+            All Projects ({projects ? projects.length : 0})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'live'}
+            className={`tf-tab${activeTab === 'live' ? ' is-active' : ''}`}
+            onClick={() => setActiveTab('live')}
+          >
+            Live Rooms ({liveCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'templates'}
+            className={`tf-tab${activeTab === 'templates' ? ' is-active' : ''}`}
+            onClick={() => setActiveTab('templates')}
+          >
+            Starter Templates ({TEMPLATES.length})
+          </button>
+        </div>
+
+        {/* Loading skeletons */}
+        {activeTab !== 'templates' && projects === null && !fetchError && (
+          <div className="tf-proj-grid" aria-busy="true" aria-label="Loading projects">
+            {[0, 1].map((idx) => (
+              <div key={idx} className="tf-proj-card tf-skel-card" aria-hidden="true">
+                <div className="tf-skel-line tf-skel-w60" />
+                <div className="tf-skel-line tf-skel-w40" />
+                <div className="tf-skel-box" />
+              </div>
+            ))}
+          </div>
         )}
+
+        {/* Fetch Error */}
+        {activeTab !== 'templates' && fetchError && (
+          <section className="tf-state-card tf-state-error" role="alert">
+            <AlertCircle size={18} strokeWidth={1.5} aria-hidden="true" />
+            <div className="tf-state-copy">
+              <h2>Unable to load projects</h2>
+              <p>{fetchError}</p>
+            </div>
+            <button type="button" className="tf-btn-secondary" onClick={fetchProjects}>
+              <RefreshCw size={14} strokeWidth={1.5} aria-hidden="true" />
+              <span>Try again</span>
+            </button>
+          </section>
+        )}
+
+        {/* Active Projects Grid */}
+        {activeTab !== 'templates' && projects !== null && !fetchError && (
+          <>
+            {filteredProjects.length === 0 ? (
+              <section className="tf-state-card">
+                <div className="tf-state-copy">
+                  <h2>
+                    {search.trim()
+                      ? 'No matching projects'
+                      : activeTab === 'live'
+                        ? 'No live rooms right now'
+                        : 'No projects yet'}
+                  </h2>
+                  <p>
+                    {search.trim()
+                      ? `No projects match "${search.trim()}".`
+                      : activeTab === 'live'
+                        ? 'Open a project in the editor to start its dedicated UDP game server.'
+                        : 'Create your first project or pick a starter template below.'}
+                  </p>
+                </div>
+                {search.trim() ? (
+                  <button type="button" className="tf-btn-secondary" onClick={() => setSearch('')}>
+                    Clear filter
+                  </button>
+                ) : activeTab === 'live' ? (
+                  <button type="button" className="tf-btn-secondary" onClick={() => setActiveTab('all')}>
+                    View all projects
+                  </button>
+                ) : (
+                  <button type="button" className="tf-btn-primary" onClick={() => openCreateModal('platformer')}>
+                    <Plus size={15} strokeWidth={1.75} aria-hidden="true" />
+                    <span>New Project</span>
+                  </button>
+                )}
+              </section>
+            ) : (
+              <section aria-label="Active projects" className="tf-proj-grid">
+                {filteredProjects.map((project, index) => (
+                  <article key={project.id} className="tf-proj-card">
+                    <div className="tf-proj-top">
+                      <header className="tf-proj-head">
+                        <div className="tf-proj-meta">
+                          <h2 title={project.name}>{project.name}</h2>
+                          <p className="tf-mono tf-tabular tf-proj-sub">
+                            <span>Created {formatDate(project.created_at)}</span>
+                            {typeof project.asset_count === 'number' && (
+                              <>
+                                <span>•</span>
+                                <span>{project.asset_count} {project.asset_count === 1 ? 'asset' : 'assets'}</span>
+                              </>
+                            )}
+                            {project.running && project.join_code && (
+                              <>
+                                <span>•</span>
+                                <span className="tf-teal">{project.join_code}</span>
+                              </>
+                            )}
+                          </p>
+                        </div>
+
+                        <div className="tf-proj-badges">
+                          <span className={`tf-status-chip tf-mono ${project.running ? 'is-running' : ''}`}>
+                            {project.running ? 'Running' : 'Idle'}
+                          </span>
+                          <button
+                            type="button"
+                            className="tf-icon-btn"
+                            onClick={() => openRenameModal(project)}
+                            title="Rename project"
+                            aria-label={`Rename ${project.name}`}
+                          >
+                            <Pencil size={15} strokeWidth={1.5} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            className="tf-icon-btn danger"
+                            onClick={() => { setErrorMsg(''); setDeleteTarget(project); }}
+                            title="Delete project"
+                            aria-label={`Delete ${project.name}`}
+                          >
+                            <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </header>
+
+                      <div className="tf-token-row">
+                        <span className="tf-token-lbl tf-mono">Token</span>
+                        <code className="tf-mono">{project.server_token}</code>
+                        <button
+                          type="button"
+                          onClick={() => copyToClipboard(project)}
+                          title={copiedId === project.id ? 'Copied' : 'Copy server token'}
+                          aria-label={`Copy server token for ${project.name}`}
+                        >
+                          {copiedId === project.id
+                            ? <Check size={14} strokeWidth={1.75} className="tf-teal" aria-hidden="true" />
+                            : <Copy size={14} strokeWidth={1.5} aria-hidden="true" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <footer className="tf-proj-foot">
+                      <span className="tf-mono tf-muted">main.scene</span>
+                      <Link
+                        to={`/editor/${project.id}`}
+                        className={project.running || index === 0 ? 'tf-btn-primary tf-btn-sm' : 'tf-btn-secondary tf-btn-sm'}
+                      >
+                        <span>Open in Editor</span>
+                      </Link>
+                    </footer>
+                  </article>
+                ))}
+              </section>
+            )}
+          </>
+        )}
+
+        {/* Starter Templates Section */}
+        <section className="tf-dash-templates" aria-label="Starter templates">
+          <h2>Start from a template</h2>
+          <div className="tf-tpl-grid">
+            {TEMPLATES.map((tpl) => {
+              const Icon = tpl.icon;
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  className="tf-tpl-card"
+                  onClick={() => openCreateModal(tpl.id)}
+                >
+                  <div className="tf-tpl-head">
+                    <h3>{tpl.name}</h3>
+                    <Icon size={18} strokeWidth={1.5} className={`tf-tone-${tpl.tone}`} aria-hidden="true" />
+                  </div>
+                  <p>{tpl.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
       </main>
 
       {/* Create Project Modal */}
       {createOpen && (
-        <div className="dash-modal-backdrop" onClick={() => setCreateOpen(false)} role="presentation">
+        <div className="tf-modal-backdrop" onClick={() => setCreateOpen(false)} role="presentation">
           <div
-            className="dash-modal dash-modal-lg"
+            className="tf-modal tf-modal-lg"
             role="dialog"
             aria-modal="true"
             aria-labelledby="create-project-title"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="dash-modal-header">
+            <div className="tf-vermilion-hairline" aria-hidden="true" />
+            <div className="tf-modal-header">
               <h2 id="create-project-title">Create New Project</h2>
-              <button
-                type="button"
-                className="dash-icon-btn"
-                onClick={() => setCreateOpen(false)}
-                aria-label="Close modal"
-              >
-                <X size={16} aria-hidden="true" />
+              <button type="button" className="tf-icon-btn" onClick={() => setCreateOpen(false)} aria-label="Close modal">
+                <X size={16} strokeWidth={1.5} aria-hidden="true" />
               </button>
             </div>
-            <form onSubmit={handleCreateProject} className="dash-modal-body">
-              <div className="dash-field">
-                <label htmlFor="new-project-name">Project Name</label>
+            <form onSubmit={handleCreateProject} className="tf-modal-body">
+              {errorMsg && (
+                <div className="tf-alert" role="alert">
+                  <AlertCircle size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
+              <div className="tf-field">
+                <label htmlFor="new-project-name">Project name</label>
                 <input
                   id="new-project-name"
                   type="text"
                   maxLength={100}
-                  placeholder="My Multiplayer Game"
+                  placeholder="Neon Cavern Runner"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   autoFocus
                 />
               </div>
 
-              <div className="dash-field">
-                <span className="dash-field-label">Starter Template</span>
-                <div className="template-grid" role="radiogroup" aria-label="Starter Template">
+              <div className="tf-field">
+                <span className="tf-field-label">Starter template</span>
+                <div className="tf-modal-tpl-grid" role="radiogroup" aria-label="Starter template">
                   {TEMPLATES.map((tpl) => {
                     const Icon = tpl.icon;
                     const selected = newTemplate === tpl.id;
@@ -386,28 +611,27 @@ const Dashboard = () => {
                         type="button"
                         role="radio"
                         aria-checked={selected}
-                        className={`template-card${selected ? ' selected' : ''}`}
+                        className={`tf-modal-tpl${selected ? ' is-selected' : ''}`}
                         onClick={() => setNewTemplate(tpl.id)}
                       >
-                        <div className="template-card-head">
-                          <Icon size={18} aria-hidden="true" />
+                        <div className="tf-modal-tpl-head">
+                          <Icon size={16} strokeWidth={1.5} className={`tf-tone-${tpl.tone}`} aria-hidden="true" />
                           <span>{tpl.name}</span>
                         </div>
-                        <p className="template-card-desc">{tpl.desc}</p>
+                        <p>{tpl.desc}</p>
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              {errorMsg && <div className="dash-error" role="alert">{errorMsg}</div>}
-
-              <div className="dash-modal-footer">
-                <button type="button" className="btn-secondary" onClick={() => setCreateOpen(false)}>
+              <div className="tf-modal-footer">
+                <button type="button" className="tf-btn-secondary" onClick={() => setCreateOpen(false)}>
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary" disabled={creating}>
-                  {creating ? 'Creating...' : 'Create & Open Editor'}
+                <button type="submit" className="tf-btn-primary" disabled={creating}>
+                  {creating && <Loader2 size={15} strokeWidth={1.75} className="se-spin" aria-hidden="true" />}
+                  <span>{creating ? 'Creating…' : 'Create & Open Editor'}</span>
                 </button>
               </div>
             </form>
@@ -417,28 +641,29 @@ const Dashboard = () => {
 
       {/* Rename Project Modal */}
       {renameTarget && (
-        <div className="dash-modal-backdrop" onClick={() => setRenameTarget(null)} role="presentation">
+        <div className="tf-modal-backdrop" onClick={() => setRenameTarget(null)} role="presentation">
           <div
-            className="dash-modal"
+            className="tf-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="rename-project-title"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="dash-modal-header">
+            <div className="tf-modal-header">
               <h2 id="rename-project-title">Rename Project</h2>
-              <button
-                type="button"
-                className="dash-icon-btn"
-                onClick={() => setRenameTarget(null)}
-                aria-label="Close modal"
-              >
-                <X size={16} aria-hidden="true" />
+              <button type="button" className="tf-icon-btn" onClick={() => setRenameTarget(null)} aria-label="Close modal">
+                <X size={16} strokeWidth={1.5} aria-hidden="true" />
               </button>
             </div>
-            <form onSubmit={handleRenameProject} className="dash-modal-body">
-              <div className="dash-field">
-                <label htmlFor="rename-project-input">Project Name</label>
+            <form onSubmit={handleRenameProject} className="tf-modal-body">
+              {errorMsg && (
+                <div className="tf-alert" role="alert">
+                  <AlertCircle size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+              <div className="tf-field">
+                <label htmlFor="rename-project-input">Project name</label>
                 <input
                   id="rename-project-input"
                   type="text"
@@ -448,13 +673,13 @@ const Dashboard = () => {
                   autoFocus
                 />
               </div>
-              {errorMsg && <div className="dash-error" role="alert">{errorMsg}</div>}
-              <div className="dash-modal-footer">
-                <button type="button" className="btn-secondary" onClick={() => setRenameTarget(null)}>
+              <div className="tf-modal-footer">
+                <button type="button" className="tf-btn-secondary" onClick={() => setRenameTarget(null)}>
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary" disabled={renaming}>
-                  {renaming ? 'Saving...' : 'Save Name'}
+                <button type="submit" className="tf-btn-primary" disabled={renaming}>
+                  {renaming && <Loader2 size={15} strokeWidth={1.75} className="se-spin" aria-hidden="true" />}
+                  <span>{renaming ? 'Saving…' : 'Save Name'}</span>
                 </button>
               </div>
             </form>
@@ -464,41 +689,37 @@ const Dashboard = () => {
 
       {/* Delete Confirm Modal */}
       {deleteTarget && (
-        <div className="dash-modal-backdrop" onClick={() => setDeleteTarget(null)} role="presentation">
+        <div className="tf-modal-backdrop" onClick={() => setDeleteTarget(null)} role="presentation">
           <div
-            className="dash-modal"
+            className="tf-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-project-title"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="dash-modal-header">
+            <div className="tf-modal-header">
               <h2 id="delete-project-title">Delete Project</h2>
-              <button
-                type="button"
-                className="dash-icon-btn"
-                onClick={() => setDeleteTarget(null)}
-                aria-label="Close modal"
-              >
-                <X size={16} aria-hidden="true" />
+              <button type="button" className="tf-icon-btn" onClick={() => setDeleteTarget(null)} aria-label="Close modal">
+                <X size={16} strokeWidth={1.5} aria-hidden="true" />
               </button>
             </div>
-            <div className="dash-modal-body">
-              <p className="dash-confirm-text">
+            <div className="tf-modal-body">
+              {errorMsg && (
+                <div className="tf-alert" role="alert">
+                  <AlertCircle size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+              <p className="tf-confirm-text">
                 Permanently delete <strong>{deleteTarget.name}</strong>? This stops its game server and removes all scenes, prefabs, scripts, and textures.
               </p>
-              {errorMsg && <div className="dash-error" role="alert">{errorMsg}</div>}
-              <div className="dash-modal-footer">
-                <button type="button" className="btn-secondary" onClick={() => setDeleteTarget(null)}>
+              <div className="tf-modal-footer">
+                <button type="button" className="tf-btn-secondary" onClick={() => setDeleteTarget(null)}>
                   Cancel
                 </button>
-                <button
-                  type="button"
-                  className="btn-danger"
-                  onClick={handleDeleteProject}
-                  disabled={deleting}
-                >
-                  {deleting ? 'Deleting...' : 'Delete Project'}
+                <button type="button" className="tf-btn-danger" onClick={handleDeleteProject} disabled={deleting}>
+                  {deleting && <Loader2 size={15} strokeWidth={1.75} className="se-spin" aria-hidden="true" />}
+                  <span>{deleting ? 'Deleting…' : 'Delete Project'}</span>
                 </button>
               </div>
             </div>

@@ -86,6 +86,7 @@ export function DocsArticle({
           <div className="ed-doc-list">
             {entry.properties.map((p) => {
               const isHi = highlightMember && (p.name === highlightMember || p.py === highlightMember);
+              const copyKey = `prop_${p.name}`;
               return (
                 <div
                   key={p.name}
@@ -102,6 +103,56 @@ export function DocsArticle({
                     </div>
                   )}
                   <p className="ed-doc-member-desc">{p.desc}</p>
+
+                  {p.parts?.length > 0 && (
+                    <div className="ed-doc-parts">
+                      <span className="ed-doc-parts-label">Components</span>
+                      <div className="ed-doc-parts-grid">
+                        {p.parts.map((part) => (
+                          <div key={part.name} className="ed-doc-part">
+                            <code>{part.name}</code>
+                            <span>{part.desc}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {p.note && (
+                    <div className="ed-doc-note">
+                      <strong>Note:</strong> {p.note}
+                    </div>
+                  )}
+
+                  {p.example && (
+                    <div className="ed-doc-mini-example">
+                      <div className="ed-doc-mini-head">
+                        <span>How to read &amp; modify</span>
+                        <div className="ed-doc-example-actions">
+                          {onInsertCode && (
+                            <button
+                              type="button"
+                              className="ed-btn ed-btn-primary ed-btn-xs"
+                              onClick={() => onInsertCode(p.example)}
+                              title="Insert snippet into Script Editor"
+                            >
+                              <CornerDownRight size={11} />
+                              <span>Insert</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="ed-btn ed-btn-secondary ed-btn-xs"
+                            onClick={() => copyCode(p.example, copyKey)}
+                          >
+                            {copiedIdx === copyKey ? <Check size={11} className="ed-text-success" /> : <Copy size={11} />}
+                            <span>{copiedIdx === copyKey ? 'Copied' : 'Copy'}</span>
+                          </button>
+                        </div>
+                      </div>
+                      <pre className="ed-doc-pre"><code>{p.example}</code></pre>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -115,6 +166,7 @@ export function DocsArticle({
           <div className="ed-doc-list">
             {entry.methods.map((m) => {
               const isHi = highlightMember === m.name;
+              const copyKey = `meth_${m.name}`;
               return (
                 <div
                   key={m.name}
@@ -123,6 +175,42 @@ export function DocsArticle({
                 >
                   <code className="ed-doc-sig">{m.sig}</code>
                   <p className="ed-doc-member-desc">{m.desc}</p>
+
+                  {m.note && (
+                    <div className="ed-doc-note">
+                      <strong>Note:</strong> {m.note}
+                    </div>
+                  )}
+
+                  {m.example && (
+                    <div className="ed-doc-mini-example">
+                      <div className="ed-doc-mini-head">
+                        <span>Usage example</span>
+                        <div className="ed-doc-example-actions">
+                          {onInsertCode && (
+                            <button
+                              type="button"
+                              className="ed-btn ed-btn-primary ed-btn-xs"
+                              onClick={() => onInsertCode(m.example)}
+                              title="Insert snippet into Script Editor"
+                            >
+                              <CornerDownRight size={11} />
+                              <span>Insert</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="ed-btn ed-btn-secondary ed-btn-xs"
+                            onClick={() => copyCode(m.example, copyKey)}
+                          >
+                            {copiedIdx === copyKey ? <Check size={11} className="ed-text-success" /> : <Copy size={11} />}
+                            <span>{copiedIdx === copyKey ? 'Copied' : 'Copy'}</span>
+                          </button>
+                        </div>
+                      </div>
+                      <pre className="ed-doc-pre"><code>{m.example}</code></pre>
+                    </div>
+                  )}
                 </div>
               );
             })}

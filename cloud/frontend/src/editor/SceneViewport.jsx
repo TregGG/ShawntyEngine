@@ -292,7 +292,7 @@ export default function SceneViewport({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Background
-    ctx.fillStyle = editingPrefab ? '#10121e' : '#0c0d14';
+    ctx.fillStyle = editingPrefab ? '#151314' : '#100E0F';
     ctx.fillRect(0, 0, w, h);
 
     const zoom = camera.zoom;
@@ -395,14 +395,14 @@ export default function SceneViewport({
       const isCamSelected = selected?.type === 'camera';
 
       ctx.save();
-      ctx.strokeStyle = isCamSelected ? '#a78bfa' : 'rgba(148, 163, 184, 0.42)';
+      ctx.strokeStyle = isCamSelected ? '#7BD0FF' : 'rgba(143, 111, 109, 0.55)';
       ctx.lineWidth = isCamSelected ? 2 : 1.25;
       ctx.setLineDash(isCamSelected ? [] : [6, 5]);
       ctx.strokeRect(cr.x, cr.y, cr.w, cr.h);
       ctx.setLineDash([]);
 
-      ctx.fillStyle = isCamSelected ? '#7c3aed' : 'rgba(27, 29, 44, 0.92)';
-      ctx.strokeStyle = isCamSelected ? '#c4b5fd' : 'rgba(148, 163, 184, 0.45)';
+      ctx.fillStyle = isCamSelected ? '#004C69' : 'rgba(33, 31, 32, 0.94)';
+      ctx.strokeStyle = isCamSelected ? '#7BD0FF' : 'rgba(143, 111, 109, 0.55)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.roundRect(cr.pill.x, cr.pill.y, cr.pill.w, cr.pill.h, 4);
@@ -421,7 +421,7 @@ export default function SceneViewport({
 
       const ccx = cr.x + cr.w / 2;
       const ccy = cr.y + cr.h / 2;
-      ctx.strokeStyle = isCamSelected ? '#c4b5fd' : 'rgba(148, 163, 184, 0.4)';
+      ctx.strokeStyle = isCamSelected ? '#7BD0FF' : 'rgba(143, 111, 109, 0.5)';
       ctx.lineWidth = 1.25;
       ctx.beginPath();
       ctx.moveTo(ccx - 7, ccy); ctx.lineTo(ccx + 7, ccy);
@@ -430,8 +430,8 @@ export default function SceneViewport({
 
       if (isCamSelected) {
         for (const handle of getRotatedCorners(cr, 0)) {
-          ctx.fillStyle = '#0c0d14';
-          ctx.strokeStyle = '#c4b5fd';
+          ctx.fillStyle = '#E7E1E2';
+          ctx.strokeStyle = '#7BD0FF';
           ctx.lineWidth = 2;
           ctx.fillRect(handle.x - HANDLE_RADIUS, handle.y - HANDLE_RADIUS, HANDLE_RADIUS * 2, HANDLE_RADIUS * 2);
           ctx.strokeRect(handle.x - HANDLE_RADIUS, handle.y - HANDLE_RADIUS, HANDLE_RADIUS * 2, HANDLE_RADIUS * 2);
@@ -524,7 +524,7 @@ export default function SceneViewport({
 
       // Selection outline (rotated in local space!)
       if (isSelected) {
-        ctx.strokeStyle = entity._locked ? '#94a3b8' : '#a78bfa';
+        ctx.strokeStyle = entity._locked ? '#8F6F6D' : '#7BD0FF';
         ctx.lineWidth = 2;
         if (entity._locked) ctx.setLineDash([4, 3]);
         ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
@@ -537,7 +537,7 @@ export default function SceneViewport({
         const cRect = colliderRectToScreen(entity, rect, w, h);
         const colColor = entity.components.collider.isTrigger ? '#f59e0b' : '#22c55e';
         for (const handle of getRotatedCorners(cRect, 0)) {
-          ctx.fillStyle = '#0c0d14';
+          ctx.fillStyle = '#090b10';
           ctx.strokeStyle = colColor;
           ctx.lineWidth = 2;
           ctx.fillRect(handle.x - HANDLE_RADIUS, handle.y - HANDLE_RADIUS, HANDLE_RADIUS * 2, HANDLE_RADIUS * 2);
@@ -547,8 +547,8 @@ export default function SceneViewport({
         // Rotated corner resize handles (in move & scale tools)
         if (tool === 'move' || tool === 'scale') {
           for (const handle of getRotatedCorners(rect, t.rotation || 0)) {
-            ctx.fillStyle = '#0c0d14';
-            ctx.strokeStyle = '#c4b5fd';
+            ctx.fillStyle = '#E7E1E2';
+            ctx.strokeStyle = '#7BD0FF';
             ctx.lineWidth = 2;
             ctx.fillRect(handle.x - HANDLE_RADIUS, handle.y - HANDLE_RADIUS, HANDLE_RADIUS * 2, HANDLE_RADIUS * 2);
             ctx.strokeRect(handle.x - HANDLE_RADIUS, handle.y - HANDLE_RADIUS, HANDLE_RADIUS * 2, HANDLE_RADIUS * 2);
@@ -560,7 +560,7 @@ export default function SceneViewport({
         if (tool === 'rotate') {
           ctx.save();
           const radius = Math.max(rect.w, rect.h) * 0.5 + 18;
-          ctx.strokeStyle = 'rgba(167, 139, 250, 0.65)';
+          ctx.strokeStyle = 'rgba(123, 208, 255, 0.65)';
           ctx.lineWidth = 1.5;
           ctx.setLineDash([5, 4]);
           ctx.beginPath();
@@ -571,15 +571,15 @@ export default function SceneViewport({
         }
         if (tool === 'move' || tool === 'rotate') {
           ctx.save();
-          ctx.strokeStyle = '#c4b5fd';
+          ctx.strokeStyle = '#7BD0FF';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.moveTo(rotHandle.topX, rotHandle.topY);
           ctx.lineTo(rotHandle.x, rotHandle.y);
           ctx.stroke();
 
-          ctx.fillStyle = rotatingDeg !== null ? '#7c3aed' : '#0c0d14';
-          ctx.strokeStyle = '#c4b5fd';
+          ctx.fillStyle = rotatingDeg !== null ? '#FF5451' : '#100E0F';
+          ctx.strokeStyle = '#7BD0FF';
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(rotHandle.x, rotHandle.y, 5.5, 0, Math.PI * 2);
@@ -592,8 +592,8 @@ export default function SceneViewport({
             const tw = ctx.measureText(label).width + 10;
             const bx = rotHandle.x + 12;
             const by = rotHandle.y - 10;
-            ctx.fillStyle = 'rgba(20, 22, 34, 0.94)';
-            ctx.strokeStyle = '#7c3aed';
+            ctx.fillStyle = 'rgba(29, 27, 28, 0.96)';
+            ctx.strokeStyle = '#7BD0FF';
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.roundRect(bx, by, tw, 20, 4);
@@ -655,7 +655,7 @@ export default function SceneViewport({
 
             // Draggable tip handle when single entity selected
             if (showHandles) {
-              ctx.fillStyle = '#0c0d14';
+              ctx.fillStyle = '#090b10';
               ctx.strokeStyle = '#38bdf8';
               ctx.lineWidth = 2;
               ctx.beginPath();
@@ -724,8 +724,8 @@ export default function SceneViewport({
         ctx.fill();
 
         // Center square
-        ctx.fillStyle = '#f8fafc';
-        ctx.strokeStyle = '#7c3aed';
+        ctx.fillStyle = '#7BD0FF';
+        ctx.strokeStyle = '#100E0F';
         ctx.lineWidth = 1.5;
         ctx.fillRect(c.x - 4, c.y - 4, 8, 8);
         ctx.strokeRect(c.x - 4, c.y - 4, 8, 8);
@@ -764,8 +764,8 @@ export default function SceneViewport({
       const tl = worldToScreen(gx - ts / 2, gy + ts / 2, w, h);
       const br = worldToScreen(gx + ts / 2, gy - ts / 2, w, h);
       ctx.save();
-      ctx.fillStyle = 'rgba(124, 58, 237, 0.22)';
-      ctx.strokeStyle = '#c4b5fd';
+      ctx.fillStyle = 'rgba(123, 208, 255, 0.2)';
+      ctx.strokeStyle = '#7BD0FF';
       ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 3]);
       ctx.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
@@ -848,8 +848,8 @@ export default function SceneViewport({
       const mw = Math.abs(marquee.x1 - marquee.x0);
       const mh = Math.abs(marquee.y1 - marquee.y0);
       ctx.save();
-      ctx.fillStyle = 'rgba(124, 58, 237, 0.16)';
-      ctx.strokeStyle = '#a78bfa';
+      ctx.fillStyle = 'rgba(123, 208, 255, 0.16)';
+      ctx.strokeStyle = '#7BD0FF';
       ctx.lineWidth = 1.25;
       ctx.setLineDash([4, 3]);
       ctx.fillRect(mx, my, mw, mh);
@@ -866,7 +866,7 @@ export default function SceneViewport({
       ctx.setLineDash([7, 5]);
       ctx.strokeRect(bounds.x, bounds.y, bounds.w, bounds.h);
       ctx.setLineDash([]);
-      ctx.fillStyle = '#c4b5fd';
+      ctx.fillStyle = '#7BD0FF';
       ctx.font = '11px Inter, system-ui, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';
@@ -881,7 +881,7 @@ export default function SceneViewport({
         ctx.fillStyle = `rgba(${Math.round(bg[0] * 255)}, ${Math.round(bg[1] * 255)}, ${Math.round(bg[2] * 255)}, ${bg[3] ?? 1})`;
         ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
 
-        ctx.strokeStyle = isSel ? '#c4b5fd' : 'rgba(255,255,255,0.28)';
+        ctx.strokeStyle = isSel ? '#7BD0FF' : 'rgba(231, 225, 226, 0.28)';
         ctx.lineWidth = isSel ? 2 : 1;
         ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
 
@@ -901,8 +901,8 @@ export default function SceneViewport({
 
         if (isSel) {
           for (const handle of getRotatedCorners(rect, 0)) {
-            ctx.fillStyle = '#0c0d14';
-            ctx.strokeStyle = '#c4b5fd';
+            ctx.fillStyle = '#E7E1E2';
+            ctx.strokeStyle = '#7BD0FF';
             ctx.lineWidth = 2;
             ctx.fillRect(handle.x - HANDLE_RADIUS, handle.y - HANDLE_RADIUS, HANDLE_RADIUS * 2, HANDLE_RADIUS * 2);
             ctx.strokeRect(handle.x - HANDLE_RADIUS, handle.y - HANDLE_RADIUS, HANDLE_RADIUS * 2, HANDLE_RADIUS * 2);

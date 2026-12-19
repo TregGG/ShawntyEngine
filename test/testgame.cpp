@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <GLFW/glfw3.h>
+#include <nlohmann/json.hpp>
 
 NetworkControl* TestGame::CreateNetworkControl() {
     return new TestNetworkControl(&m_AssetManager);
@@ -252,6 +253,30 @@ void TestGame::SetStatus(const std::string& text)
     if (m_StatusText) m_StatusText->Text = text;
 }
 
+// Helper: read developer-declared keybinds from <root>/project.json
+static std::vector<KeybindEntry> LoadProjectKeybinds(const std::string& root) {
+    std::vector<KeybindEntry> out;
+    try {
+        const fs::path p = fs::path(root) / "project.json";
+        if (!fs::exists(p)) return out;
+        std::ifstream f(p);
+        if (!f.is_open()) return out;
+        auto j = nlohmann::json::parse(f);
+        if (j.is_object() && j.contains("keybinds") && j["keybinds"].is_array()) {
+            for (const auto& item : j["keybinds"]) {
+                if (!item.is_object()) continue;
+                const std::string key = item.value("key", "");
+                const std::string action = item.value("action", "");
+                if (!key.empty() && !action.empty()) {
+                    out.push_back(KeybindEntry{key, action});
+                }
+            }
+        }
+    } catch (...) {
+    }
+    return out;
+}
+
 // Drops everything from the current project and starts another one.
 void TestGame::SwitchProject(const std::string& root, const std::string& scenePath)
 {
@@ -266,6 +291,7 @@ void TestGame::SwitchProject(const std::string& root, const std::string& scenePa
 
     ProjectPaths::SetRoot(root);
     m_AssetManager.Reload(root);
+    m_Launcher.SetGameKeybinds(LoadProjectKeybinds(root));
     DataDrivenScene* scene = GetOrCreateScene(scenePath);
     SetScene(scene);
     if (m_NetControl) m_NetControl->BindScene(scene, nullptr);
@@ -330,6 +356,7 @@ DataDrivenScene* TestGame::GetOrCreateScene(const std::string& rawPath) {
 
 void TestGame::HandleSceneReloaded(const std::string& path, DataDrivenScene* scene) {
     ENGINE_LOG("Client: Scene '%s' reloaded locally!", path.c_str());
+    m_Launcher.SetGameKeybinds(LoadProjectKeybinds(ProjectPaths::Root()));
     if (m_NetControl && m_SceneManager.GetActiveScene() == scene) {
         m_NetControl->OnSceneChanged();
         if (m_NetService && m_NetService->GetMode() == NetworkMode::Offline) {

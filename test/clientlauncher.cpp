@@ -315,7 +315,12 @@ void ClientLauncher::LoadFonts() {
 
 void ClientLauncher::TogglePauseMenu() {
     if (m_Visible || m_Reconnecting) return;
+    if (m_PauseOpen && m_PauseKeybindsOpen) {
+        m_PauseKeybindsOpen = false;
+        return;
+    }
     m_PauseOpen = !m_PauseOpen;
+    if (!m_PauseOpen) m_PauseKeybindsOpen = false;
 }
 
 void ClientLauncher::NotifyConnecting(const std::string& address, const std::string& label) {
@@ -356,6 +361,7 @@ void ClientLauncher::NotifyConnected() {
     m_Connecting = false;
     m_Reconnecting = false;
     m_PauseOpen = false;
+    m_PauseKeybindsOpen = false;
     m_StartingProjectId.clear();
     m_StartingProjectName.clear();
     m_ConnectStatus.clear();
@@ -368,6 +374,8 @@ void ClientLauncher::NotifyDisconnected(const std::string& reason) {
     m_Connecting = false;
     m_Reconnecting = false;
     m_PauseOpen = false;
+    m_PauseKeybindsOpen = false;
+    m_GameKeybinds.clear();
     m_StartingProjectId.clear();
     m_StartingProjectName.clear();
     m_ConnectStatus.clear();
@@ -1198,10 +1206,14 @@ void ClientLauncher::DrawPauseOverlay() {
     ImGui::End();
     ImGui::PopStyleColor();
 
-    const float w = std::min(430.0f, display.x - 40.0f);
-    const float h = 420.0f;
-    ImGui::SetNextWindowPos(ImVec2((display.x - w) * 0.5f, (display.y - h) * 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(w, h));
+    if (m_PauseKeybindsOpen) {
+        DrawKeybindsModal();
+        return;
+    }
+
+    const float w = std::min(436.0f, display.x - 40.0f);
+    ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(w, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, kSurfLow);
     ImGui::PushStyleColor(ImGuiCol_Border, kOutlineVar);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
@@ -1210,7 +1222,8 @@ void ClientLauncher::DrawPauseOverlay() {
 
     if (ImGui::Begin("##PauseModal", nullptr,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoScrollbar)) {
         const ImVec2 wp = ImGui::GetWindowPos();
         const ImVec2 ws = ImGui::GetWindowSize();
         DrawVermilionHairline(ImGui::GetWindowDrawList(), wp, ImVec2(wp.x + ws.x, wp.y));
@@ -1231,19 +1244,20 @@ void ClientLauncher::DrawPauseOverlay() {
         char pingBuf[32];
         if (m_Telemetry.pingMs >= 0) std::snprintf(pingBuf, sizeof(pingBuf), "%d ms", m_Telemetry.pingMs);
         else std::snprintf(pingBuf, sizeof(pingBuf), "Online");
-        ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, innerW - 76.0f));
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, innerW - 62.0f));
         DrawBadge(pingBuf, kTealBg, kTealInk);
 
-        // Room Info Box
+        // Room Info Box (avoid duplicating raw address when title == address)
         ImGui::Spacing();
-        const std::string& roomTitle = !m_Telemetry.roomLabel.empty() ? m_Telemetry.roomLabel : m_ActiveRoomLabel;
+        const std::string& rawTitle = !m_Telemetry.roomLabel.empty() ? m_Telemetry.roomLabel : m_ActiveRoomLabel;
         const std::string& roomAddr = !m_Telemetry.roomAddress.empty() ? m_Telemetry.roomAddress : m_ActiveRoomAddress;
+        const std::string displayTitle = (!rawTitle.empty() && rawTitle != roomAddr) ? rawTitle : "Multiplayer Room";
 
         ImGui::PushStyleColor(ImGuiCol_ChildBg, kSurfLowest);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
-        if (ImGui::BeginChild("##PauseRoomBox", ImVec2(innerW, 64.0f), true)) {
+        if (ImGui::BeginChild("##PauseRoomBox", ImVec2(innerW, 64.0f), true, ImGuiWindowFlags_NoScrollbar)) {
             const float bw = ImGui::GetContentRegionAvail().x;
-            ImGui::TextUnformatted(roomTitle.empty() ? "Multiplayer Room" : roomTitle.c_str());
+            ImGui::TextUnformatted(displayTitle.c_str());
             if (!roomAddr.empty()) {
                 ImGui::PushFont(m_FontMono);
                 ImGui::TextColored(kSky, "%s", roomAddr.c_str());
@@ -1266,11 +1280,16 @@ void ClientLauncher::DrawPauseOverlay() {
         // Primary CTA: Resume
         if (DrawPrimaryButton("Resume Game  (ESC)", ImVec2(innerW, 40.0f))) {
             m_PauseOpen = false;
+            m_PauseKeybindsOpen = false;
         }
 
         ImGui::Spacing();
 
-        // Dev & session shortcuts
+        // Controls & dev shortcuts
+        if (DrawSecondaryButton("Keybinds & Controls", ImVec2(innerW, 36.0f))) {
+            m_PauseKeybindsOpen = true;
+        }
+
         if (DrawSecondaryButton("Spawn Another Guest in This Room", ImVec2(innerW, 36.0f))) {
             SpawnGuestInstance(roomAddr);
         }
@@ -1278,6 +1297,7 @@ void ClientLauncher::DrawPauseOverlay() {
         const float halfW = (innerW - 8.0f) * 0.5f;
         if (DrawSecondaryButton("Reconnect", ImVec2(halfW, 36.0f))) {
             m_PauseOpen = false;
+            m_PauseKeybindsOpen = false;
             if (OnReconnectRequested) OnReconnectRequested();
         }
         ImGui::SameLine(0, 8.0f);
@@ -1296,12 +1316,113 @@ void ClientLauncher::DrawPauseOverlay() {
         ImGui::PushStyleColor(ImGuiCol_Text, kErrorInk);
         if (ImGui::Button("Disconnect to Launcher", ImVec2(innerW, 38.0f))) {
             m_PauseOpen = false;
+            m_PauseKeybindsOpen = false;
             if (OnDisconnectRequested) OnDisconnectRequested();
         }
         ImGui::PopStyleColor(4);
 
         if (DrawSecondaryButton("Quit Game", ImVec2(innerW, 34.0f))) {
             if (OnQuitRequested) OnQuitRequested();
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
+}
+
+void ClientLauncher::DrawKeybindsModal() {
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    const float w = std::min(500.0f, display.x - 40.0f);
+    const float maxH = std::min(560.0f, display.y - 60.0f);
+
+    ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(w, 240.0f), ImVec2(w, maxH));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, kSurfLow);
+    ImGui::PushStyleColor(ImGuiCol_Border, kOutlineVar);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(26.0f, 24.0f));
+
+    if (ImGui::Begin("##KeybindsModal", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_AlwaysAutoResize)) {
+        const ImVec2 wp = ImGui::GetWindowPos();
+        const ImVec2 ws = ImGui::GetWindowSize();
+        DrawVermilionHairline(ImGui::GetWindowDrawList(), wp, ImVec2(wp.x + ws.x, wp.y));
+
+        const float innerW = ImGui::GetContentRegionAvail().x;
+
+        ImGui::PushFont(m_FontHeading);
+        ImGui::TextUnformatted("Controls & Keybinds");
+        ImGui::PopFont();
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 10.0f, innerW - 76.0f));
+        if (DrawSecondaryButton("Back", ImVec2(76.0f, 30.0f))) {
+            m_PauseKeybindsOpen = false;
+        }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        const auto drawRow = [&](const char* keyLabel, const char* actionLabel, ImVec4 keyBg, ImVec4 keyFg) {
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, kSurfLowest);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
+            if (ImGui::BeginChild(ImGui::GetID(keyLabel), ImVec2(ImGui::GetContentRegionAvail().x, 36.0f), true, ImGuiWindowFlags_NoScrollbar)) {
+                ImGui::PushFont(m_FontMono);
+                DrawBadge(keyLabel, keyBg, keyFg);
+                ImGui::PopFont();
+                ImGui::SameLine(132.0f);
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+                ImGui::TextUnformatted(actionLabel);
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor();
+        };
+
+        // Scrollable list area if a game declares many custom controls
+        const float listMaxH = std::max(180.0f, maxH - 130.0f);
+        ImGui::BeginChild("##KeybindsScroll", ImVec2(innerW, listMaxH), false);
+
+        // 1. Developer-declared Game Controls
+        ImGui::TextColored(kVermilionHov, "GAME CONTROLS");
+        ImGui::Spacing();
+        if (m_GameKeybinds.empty()) {
+            ImGui::TextWrapped("No custom game controls declared for this project yet. Developers can add them in Web Editor -> Project Settings -> Game Keybinds.");
+        } else {
+            for (size_t i = 0; i < m_GameKeybinds.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                drawRow(m_GameKeybinds[i].key.c_str(), m_GameKeybinds[i].action.c_str(), kSkyBg, kSkyInk);
+                ImGui::PopID();
+            }
+        }
+
+        ImGui::Spacing();
+        ImGui::Spacing();
+
+        // 2. Default Engine & Client Shortcuts
+        ImGui::TextColored(kTeal, "DEFAULT ENGINE SHORTCUTS");
+        ImGui::Spacing();
+        static const std::pair<const char*, const char*> kDefaultBinds[] = {
+            {"ESC",       "Pause Menu / Resume"},
+            {"F3",        "Toggle Debug Telemetry HUD"},
+            {"W A S D",   "Move / Steer (Built-in Controller)"},
+            {"Arrows",    "Alternate Movement"},
+            {"Space",     "Jump (Platformer Controller)"},
+            {"F",         "Freeze Toggle (when enabled)"},
+        };
+        for (size_t i = 0; i < sizeof(kDefaultBinds) / sizeof(kDefaultBinds[0]); ++i) {
+            ImGui::PushID(1000 + static_cast<int>(i));
+            drawRow(kDefaultBinds[i].first, kDefaultBinds[i].second, kSurfHigh, kOnSurface);
+            ImGui::PopID();
+        }
+
+        ImGui::EndChild();
+
+        ImGui::Spacing();
+        if (DrawPrimaryButton("Back to Pause Menu  (ESC)", ImVec2(innerW, 36.0f))) {
+            m_PauseKeybindsOpen = false;
         }
     }
     ImGui::End();

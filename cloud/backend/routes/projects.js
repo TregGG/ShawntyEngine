@@ -270,7 +270,21 @@ function sanitizeAssetTree(raw) {
     return { folders, placements };
 }
 
-// Project settings (project.json: defaultPlayerPrefab, initialScene, plus editor assetTree)
+function sanitizeKeybinds(raw) {
+    if (!Array.isArray(raw)) return null;
+    const out = [];
+    for (const item of raw) {
+        if (out.length >= 32) break;
+        if (!item || typeof item !== 'object') continue;
+        const key = typeof item.key === 'string' ? item.key.trim().slice(0, 24) : '';
+        const action = typeof item.action === 'string' ? item.action.trim().slice(0, 64) : '';
+        if (!key || !action) continue;
+        out.push({ key, action });
+    }
+    return out;
+}
+
+// Project settings (project.json: defaultPlayerPrefab, initialScene, keybinds, plus editor assetTree)
 router.get('/:id/settings', (req, res) => {
     try {
         const project = db.prepare('SELECT settings FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
@@ -284,6 +298,7 @@ router.get('/:id/settings', (req, res) => {
             physicsLayers: sanitizePhysicsLayers(parsed.physicsLayers) || DEFAULT_PHYSICS_LAYERS,
             preventPlayerPushing: parsed.preventPlayerPushing !== false,
             playersTransparent: !!parsed.playersTransparent,
+            keybinds: sanitizeKeybinds(parsed.keybinds) || [],
             assetTree: parsed.assetTree || null,
         });
     } catch (err) {
@@ -334,6 +349,12 @@ router.put('/:id/settings', (req, res) => {
             current.playersTransparent = Boolean(body.playersTransparent);
             reloadNeeded = true;
         }
+        if (body.keybinds !== undefined) {
+            const clean = sanitizeKeybinds(body.keybinds);
+            if (!clean) return res.status(400).json({ error: "Invalid keybinds" });
+            current.keybinds = clean;
+            reloadNeeded = true;
+        }
         db.prepare('UPDATE projects SET settings = ? WHERE id = ? AND owner_id = ?').run(JSON.stringify(current), req.params.id, req.user.id);
         if (reloadNeeded) serverManager.reloadServer(req.params.id);
         res.json({
@@ -343,6 +364,7 @@ router.put('/:id/settings', (req, res) => {
             physicsLayers: sanitizePhysicsLayers(current.physicsLayers) || DEFAULT_PHYSICS_LAYERS,
             preventPlayerPushing: current.preventPlayerPushing !== false,
             playersTransparent: !!current.playersTransparent,
+            keybinds: sanitizeKeybinds(current.keybinds) || [],
             assetTree: current.assetTree || null,
         });
     } catch (err) {

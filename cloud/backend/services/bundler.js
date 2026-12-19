@@ -30,6 +30,13 @@ function collectProjectFiles(projectId) {
   const files = new Map();
   const addJson = (name, value, indent) => files.set(name, Buffer.from(JSON.stringify(value, null, indent), 'utf8'));
 
+  const keybinds = Array.isArray(settings.keybinds)
+    ? settings.keybinds
+        .filter((k) => k && typeof k.key === 'string' && typeof k.action === 'string' && k.key.trim() && k.action.trim())
+        .slice(0, 32)
+        .map((k) => ({ key: k.key.trim().slice(0, 24), action: k.action.trim().slice(0, 64) }))
+    : [];
+
   // server_token is deliberately left out: scripts and players can read these files.
   addJson('manifest.json', { id: project.id, name: project.name, initialScene: `scenes/${initialSceneName}.scene` }, 2);
   addJson('project.json', {
@@ -37,6 +44,7 @@ function collectProjectFiles(projectId) {
     initialScene: initialSceneName,
     preventPlayerPushing: settings.preventPlayerPushing !== false,
     playersTransparent: !!settings.playersTransparent,
+    keybinds,
   }, 2);
 
   let scene = null;

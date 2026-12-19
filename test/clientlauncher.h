@@ -17,6 +17,11 @@ struct ClientLaunchOptions {
     bool startAsGuest = false;
 };
 
+struct KeybindEntry {
+    std::string key;
+    std::string action;
+};
+
 struct InGameTelemetry {
     float fps = 0.0f;
     float frameMs = 0.0f;
@@ -47,10 +52,11 @@ public:
     void SetVisible(bool visible) { m_Visible = visible; }
 
     void TogglePauseMenu();
-    void ClosePauseMenu() { m_PauseOpen = false; }
+    void ClosePauseMenu() { m_PauseOpen = false; m_PauseKeybindsOpen = false; }
     void ToggleDebugHud() { m_DebugHudOpen = !m_DebugHudOpen; }
     bool IsDebugHudOpen() const { return m_DebugHudOpen; }
     void SetTelemetry(const InGameTelemetry& t) { m_Telemetry = t; }
+    void SetGameKeybinds(std::vector<KeybindEntry> keybinds) { m_GameKeybinds = std::move(keybinds); }
 
     // Connection lifecycle notifications from TestGame
     void NotifyConnecting(const std::string& address, const std::string& label = "");
@@ -99,6 +105,7 @@ private:
     void DrawJoinTab();
     void DrawConnectingModal();
     void DrawPauseOverlay();
+    void DrawKeybindsModal();
     void DrawReconnectingOverlay();
     void DrawDebugHud();
     void DrawToast();
@@ -107,11 +114,13 @@ private:
     bool m_Initialized = false;
     bool m_Visible = true;
     bool m_PauseOpen = false;
+    bool m_PauseKeybindsOpen = false;
     bool m_DebugHudOpen = false;
     bool m_Reconnecting = false;
     int m_ReconnectAttempt = 0;
     int m_ReconnectMaxAttempts = 3;
     InGameTelemetry m_Telemetry;
+    std::vector<KeybindEntry> m_GameKeybinds;
     std::string m_ActiveRoomAddress;
     std::string m_ActiveRoomLabel;
 

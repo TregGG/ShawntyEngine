@@ -22,6 +22,9 @@ export default function SettingsModal({
   const [physicsLayers, setPhysicsLayers] = useState(settings.physicsLayers || DEFAULT_PHYSICS_LAYERS);
   const [preventPlayerPushing, setPreventPlayerPushing] = useState(settings.preventPlayerPushing !== false);
   const [playersTransparent, setPlayersTransparent] = useState(!!settings.playersTransparent);
+  const [keybinds, setKeybinds] = useState(Array.isArray(settings.keybinds) ? settings.keybinds : []);
+  const [newKey, setNewKey] = useState('');
+  const [newAction, setNewAction] = useState('');
   const [newCategory, setNewCategory] = useState('');
   const [newLayer, setNewLayer] = useState('');
   const [saving, setSaving] = useState(false);
@@ -36,6 +39,9 @@ export default function SettingsModal({
       setPhysicsLayers(settings.physicsLayers || DEFAULT_PHYSICS_LAYERS);
       setPreventPlayerPushing(settings.preventPlayerPushing !== false);
       setPlayersTransparent(!!settings.playersTransparent);
+      setKeybinds(Array.isArray(settings.keybinds) ? settings.keybinds : []);
+      setNewKey('');
+      setNewAction('');
       setNewCategory('');
       setNewLayer('');
       setFeedback(null);
@@ -88,6 +94,27 @@ export default function SettingsModal({
     setPhysicsLayers(physicsLayers.filter((l) => l !== name));
   };
 
+  const handleAddKeybind = () => {
+    const key = newKey.trim().slice(0, 24);
+    const action = newAction.trim().slice(0, 64);
+    if (!key || !action) {
+      setFeedback({ kind: 'error', text: 'Enter both a key (e.g. Shift) and an action (e.g. Nitro Boost).' });
+      return;
+    }
+    if (keybinds.length >= 32) {
+      setFeedback({ kind: 'error', text: 'Up to 32 custom keybinds are supported.' });
+      return;
+    }
+    setKeybinds([...keybinds, { key, action }]);
+    setNewKey('');
+    setNewAction('');
+    setFeedback(null);
+  };
+
+  const handleRemoveKeybind = (idx) => {
+    setKeybinds(keybinds.filter((_, i) => i !== idx));
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSaving(true);
@@ -100,6 +127,7 @@ export default function SettingsModal({
         physicsLayers,
         preventPlayerPushing,
         playersTransparent,
+        keybinds,
       });
       setFeedback({ kind: 'ok', text: 'Settings saved and synced to server.' });
     } catch (err) {
@@ -273,6 +301,52 @@ export default function SettingsModal({
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddLayer(); } }}
               />
               <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={handleAddLayer}>
+                <Plus size={12} />
+                <span>Add</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="ed-modal-section">
+            <h3>Game Keybinds ({keybinds.length}/32)</h3>
+            <p className="ed-help-text">
+              Shown to players and testers in the client Pause Menu (ESC → Keybinds) alongside default engine controls.
+            </p>
+            {keybinds.length > 0 && (
+              <div className="ed-keybind-list">
+                {keybinds.map((kb, idx) => (
+                  <div key={`${kb.key}_${kb.action}_${idx}`} className="ed-keybind-row">
+                    <kbd className="ed-kbd ed-keybind-key">{kb.key}</kbd>
+                    <span className="ed-keybind-action">{kb.action}</span>
+                    <button
+                      type="button"
+                      className="ed-cat-tag-del"
+                      onClick={() => handleRemoveKeybind(idx)}
+                      aria-label={`Remove keybind ${kb.key}`}
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="ed-inline-field">
+              <input
+                className="ed-input"
+                style={{ maxWidth: 130 }}
+                placeholder="Key (e.g. Shift)"
+                value={newKey}
+                onChange={(e) => setNewKey(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddKeybind(); } }}
+              />
+              <input
+                className="ed-input"
+                placeholder="Action (e.g. Nitro Boost, Shoot)"
+                value={newAction}
+                onChange={(e) => setNewAction(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddKeybind(); } }}
+              />
+              <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={handleAddKeybind}>
                 <Plus size={12} />
                 <span>Add</span>
               </button>

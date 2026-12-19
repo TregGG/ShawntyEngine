@@ -936,6 +936,34 @@
   color: var(--ed-text-muted);
 }
 
+.ed-keybind-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ed-keybind-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--ed-radius-sm);
+  background: var(--ed-bg-canvas);
+  border: 1px solid var(--ed-border);
+}
+
+.ed-keybind-key {
+  min-width: 72px;
+  text-align: center;
+  color: var(--ed-secondary);
+}
+
+.ed-keybind-action {
+  flex: 1;
+  font-size: 12.5px;
+  color: var(--ed-text);
+}
+
 .ed-add-comp-wrap {
   padding: 12px;
 }

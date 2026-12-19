@@ -43,7 +43,10 @@ import {
   Search,
   Terminal,
   BookOpen,
+  Download,
 } from 'lucide-react';
+
+const RELEASES_URL = 'https://github.com/TregGG/ShawntyEngine/releases';
 
 const GRID_STEPS = [0.1, 0.25, 0.5, 1, 2];
 const GIZMO_ITEMS = [
@@ -882,6 +885,17 @@ export default function EditorToolbar({
                   </button>
                 </>
               )}
+              <div className="ed-menu-sep" />
+              <a
+                href={RELEASES_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ed-menu-item"
+                onClick={() => setServerMenuOpen(false)}
+              >
+                <Download size={13} />
+                <span>Download Game Client</span>
+              </a>
             </div>
           )}
         </div>

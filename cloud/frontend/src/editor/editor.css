@@ -319,6 +319,7 @@
   color: var(--ed-text-2);
   font-size: 12px;
   text-align: left;
+  text-decoration: none;
 }
 
 .ed-menu-item.is-danger {

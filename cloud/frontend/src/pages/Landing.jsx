@@ -5,6 +5,7 @@ import {
   Play,
   BookOpen,
   Code2,
+  Download,
   ExternalLink,
   Layers,
   Film,
@@ -28,6 +29,7 @@ import {
 import BrandMark from '../components/BrandMark';
 
 const GITHUB_URL = 'https://github.com/TregGG/ShawntyEngine';
+const RELEASES_URL = `${GITHUB_URL}/releases`;
 
 const SHOWCASE_TABS = [
   { id: 'scene', label: 'Scene Editor' },
@@ -265,6 +267,7 @@ export default function Landing() {
             <a href="#architecture" onClick={() => setMobileMenuOpen(false)}>Architecture</a>
             <Link to="/docs" onClick={() => setMobileMenuOpen(false)}>Documentation</Link>
             <Link to="/dashboard" onClick={() => setMobileMenuOpen(false)}>Projects</Link>
+            <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer" onClick={() => setMobileMenuOpen(false)}>Download Client</a>
             <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" onClick={() => setMobileMenuOpen(false)}>GitHub</a>
             <div className="tf-mobile-nav-foot">
               <Link to={signedIn ? '/dashboard' : '/login'} className="tf-btn-ghost" onClick={() => setMobileMenuOpen(false)}>
@@ -294,7 +297,11 @@ export default function Landing() {
                 <Play size={16} strokeWidth={1.75} aria-hidden="true" />
                 <span>Open Editor</span>
               </Link>
-              <Link to="/docs" className="tf-btn-secondary tf-btn-lg">
+              <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer" className="tf-btn-secondary tf-btn-lg">
+                <Download size={16} strokeWidth={1.6} aria-hidden="true" />
+                <span>Download Client</span>
+              </a>
+              <Link to="/docs" className="tf-btn-subtle tf-btn-lg">
                 <BookOpen size={16} strokeWidth={1.5} aria-hidden="true" />
                 <span>Documentation</span>
               </Link>
@@ -624,7 +631,11 @@ export default function Landing() {
                   <Play size={16} strokeWidth={1.75} aria-hidden="true" />
                   <span>Open Editor</span>
                 </Link>
-                <Link to="/docs" className="tf-btn-secondary tf-btn-lg">
+                <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer" className="tf-btn-secondary tf-btn-lg">
+                  <Download size={16} strokeWidth={1.6} aria-hidden="true" />
+                  <span>Download Client</span>
+                </a>
+                <Link to="/docs" className="tf-btn-subtle tf-btn-lg">
                   <BookOpen size={16} strokeWidth={1.5} aria-hidden="true" />
                   <span>Browse Docs</span>
                 </Link>
@@ -662,6 +673,7 @@ export default function Landing() {
             </div>
             <div className="tf-footer-col">
               <h3>Source</h3>
+              <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer">Download Native Client</a>
               <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">GitHub Repository</a>
               <a href={`${GITHUB_URL}/issues`} target="_blank" rel="noopener noreferrer">Report an Issue</a>
             </div>

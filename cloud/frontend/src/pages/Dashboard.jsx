@@ -18,12 +18,14 @@ import {
   RefreshCw,
   Loader2,
   ExternalLink,
+  Download,
   Users,
 } from 'lucide-react';
 import BrandMark from '../components/BrandMark';
 import ShareModal from '../editor/ShareModal';
 
 const GITHUB_URL = 'https://github.com/TregGG/ShawntyEngine';
+const RELEASES_URL = `${GITHUB_URL}/releases`;
 
 const TEMPLATES = [
   {
@@ -328,6 +330,17 @@ const Dashboard = () => {
           </div>
 
           <div className="tf-nav-right">
+            <a
+              href={RELEASES_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="tf-btn-secondary"
+              title="Download the native game client from GitHub Releases"
+            >
+              <Download size={15} strokeWidth={1.6} aria-hidden="true" />
+              <span>Download Client</span>
+            </a>
+
             <button type="button" className="tf-btn-primary" onClick={() => openCreateModal('platformer')}>
               <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
               <span>New Project</span>

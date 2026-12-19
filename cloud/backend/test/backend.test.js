@@ -279,7 +279,7 @@ test('the Python API works on a real server', { skip: !canHost }, async () => {
 test('a script that swallows the interruption stops its own server only', { skip: !canHost }, async () => {
   const p = (await api('POST', '/projects', { token: alice, body: { name: 'Stuck' } })).json;
   db.prepare("UPDATE assets_text SET content = ? WHERE project_id = ? AND name = 'mover.py'").run(
-    'class Mover:\n    def OnUpdate(self, entity, dt, input):\n        while True:\n            try:\n                while True: pass\n            except BaseException: pass\n', p.id);
+    'class Mover:\n    def OnUpdate(self, entity, dt, input):\n        while True:\n            try:\n                x = 0\n                while True:\n                    x += 1\n            except BaseException:\n                pass\n', p.id);
   gameLog = '';
   serverManager.startServer(p.id);
   for (let i = 0; i < 150 && serverManager.getServer(p.id); i++) await new Promise(r => setTimeout(r, 100));

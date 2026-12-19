@@ -54,11 +54,26 @@ export const editorApi = {
       body: JSON.stringify(newName ? { newName } : {}),
     }),
 
-  // Game server controls & .spack backup
+  // Game server controls, moderation & .spack backup
   getServerStatus: (projectId) => request(`/api/projects/${projectId}/server/status`),
   startServer: (projectId) => request(`/api/projects/${projectId}/server/start`, { method: 'POST' }),
   stopServer: (projectId) => request(`/api/projects/${projectId}/server/stop`, { method: 'POST' }),
   restartServer: (projectId) => request(`/api/projects/${projectId}/server/restart`, { method: 'POST' }),
+  getServerClients: (projectId) => request(`/api/projects/${projectId}/server/clients`),
+  kickClient: (projectId, peerId) =>
+    request(`/api/projects/${projectId}/server/kick`, {
+      method: 'POST',
+      body: JSON.stringify({ peerId }),
+    }),
+  banClient: (projectId, { peerId, ip, playerName, reason }) =>
+    request(`/api/projects/${projectId}/server/ban`, {
+      method: 'POST',
+      body: JSON.stringify({ peerId, ip, playerName, reason }),
+    }),
+  unbanClient: (projectId, banId) =>
+    request(`/api/projects/${projectId}/server/bans/${encodeURIComponent(banId)}`, {
+      method: 'DELETE',
+    }),
   downloadBackup: async (projectId, fallbackName = 'project') => {
     const token = getToken();
     const res = await fetch(`${API_URL}/api/projects/${projectId}/backup`, {

@@ -740,3 +740,58 @@ test('Phase C: asset/scene rename & duplicate, reference scanning, .spack backup
     assert.equal(stStop.status, 200);
   }
 });
+
+test('Phase 3: game keybinds sync into project.json and client kick/ban/unban moderation works', async () => {
+  const p = (await api('POST', '/projects', { token: alice, body: { name: 'ModerationRoom' } })).json;
+
+  // Custom keybinds persist and bundle into project.json
+  const kbRes = await api('PUT', `/projects/${p.id}/settings`, {
+    token: alice,
+    body: {
+      keybinds: [
+        { key: 'Shift', action: 'Nitro Boost' },
+        { key: 'Left Click', action: 'Fire Laser' },
+      ],
+    },
+  });
+  assert.equal(kbRes.status, 200);
+  assert.equal(kbRes.json.keybinds.length, 2);
+  const bundle = await api('GET', `/projects/by-token/${p.serverToken}/bundle`);
+  const pj = JSON.parse(new AdmZip(bundle.buf).readAsText('project.json'));
+  assert.deepEqual(pj.keybinds, [
+    { key: 'Shift', action: 'Nitro Boost' },
+    { key: 'Left Click', action: 'Fire Laser' },
+  ]);
+
+  // Owner-only access for roster & bans
+  assert.equal((await api('GET', `/projects/${p.id}/server/clients`, { token: bob })).status, 404);
+  const initRoster = await api('GET', `/projects/${p.id}/server/clients`, { token: alice });
+  assert.equal(initRoster.status, 200);
+  assert.deepEqual(initRoster.json.clients, []);
+  assert.deepEqual(initRoster.json.bans, []);
+
+  // Ban an IP, verify persistence, then unban
+  const banRes = await api('POST', `/projects/${p.id}/server/ban`, {
+    token: alice,
+    body: { ip: '198.51.100.42', playerName: 'Griefer', reason: 'Spamming' },
+  });
+  assert.equal(banRes.status, 200);
+  assert.equal(banRes.json.bans.length, 1);
+  assert.equal(banRes.json.bans[0].ip, '198.51.100.42');
+  assert.equal(banRes.json.bans[0].player_name, 'Griefer');
+
+  const banId = banRes.json.bans[0].id;
+  assert.equal((await api('DELETE', `/projects/${p.id}/server/bans/${banId}`, { token: bob })).status, 404);
+  const unbanRes = await api('DELETE', `/projects/${p.id}/server/bans/${banId}`, { token: alice });
+  assert.equal(unbanRes.status, 200);
+  assert.deepEqual(unbanRes.json.bans, []);
+
+  if (canHost) {
+    const st = await api('POST', `/projects/${p.id}/server/start`, { token: alice });
+    assert.equal(st.status, 200);
+    // Kick command reaches running server cleanly
+    const kickRes = await api('POST', `/projects/${p.id}/server/kick`, { token: alice, body: { peerId: 999 } });
+    assert.equal(kickRes.status, 200);
+    await api('POST', `/projects/${p.id}/server/stop`, { token: alice });
+  }
+});

@@ -49,6 +49,17 @@ db.exec(`
     UNIQUE(project_id, name)
   );
 
+  CREATE TABLE IF NOT EXISTS project_bans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL,
+    ip TEXT NOT NULL,
+    player_name TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(project_id) REFERENCES projects(id),
+    UNIQUE(project_id, ip)
+  );
+
   CREATE INDEX IF NOT EXISTS idx_projects_server_token ON projects(server_token);
 `);
 

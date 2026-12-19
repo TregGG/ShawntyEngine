@@ -198,6 +198,7 @@ bool TestGame::Join(const std::string& address)
     m_IntentionalDisconnect = false;
     m_CurrentAddress = host + ":" + std::to_string(port) + (code.empty() ? "" : "/" + code);
     m_Content.SetJoinCode(code);
+    m_Content.SetPlayerIdentity(m_Launcher.GetDisplayName(), m_Launcher.IsGuest());
     return m_NetService->Connect(host, port);
 }
 

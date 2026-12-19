@@ -39,8 +39,11 @@ private:
     bool m_ReadyReported = false;
     float m_SnapshotAccumulator = 0.0f;
     float m_SnapshotHeartbeat = 0.0f;
+    float m_RosterAccumulator = 0.0f;
     std::string m_LastSnapshotPayload;
     void EmitLiveSnapshot(DataDrivenScene* activeDD);
+    void EmitClientRoster();
+    void HandleUdpCommand(const std::string& payload);
     std::string Fingerprint() const;
     void ReadServerSettings();
     bool PrepareReload(const std::string& scenePath);

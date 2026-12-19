@@ -84,6 +84,31 @@ namespace
         return v;
     }
 
+    std::string FormatPeerIp(const ENetPeer* peer)
+    {
+        if (!peer) return "";
+        char buf[64] = {0};
+        if (enet_address_get_host_ip(&peer->address, buf, sizeof(buf)) == 0) {
+            return std::string(buf);
+        }
+        return "";
+    }
+
+    std::string SanitizePlayerName(const std::string& raw)
+    {
+        std::string out;
+        out.reserve(24);
+        for (unsigned char c : raw) {
+            if (c >= 32 && c < 127) {
+                out.push_back(static_cast<char>(c));
+                if (out.size() >= 24) break;
+            }
+        }
+        const auto first = out.find_first_not_of(' ');
+        if (first == std::string::npos) return "Player";
+        return out.substr(first, out.find_last_not_of(' ') - first + 1);
+    }
+
     Sha256Digest HashFileList(const std::vector<ContentFile>& files)
     {
         std::vector<uint8_t> all;
@@ -112,6 +137,8 @@ const char* DescribeDisconnect(uint32_t reason)
         case DisconnectReason::WrongVersion: return "Client and server versions differ";
         case DisconnectReason::JoinTimeout:  return "Timed out while joining";
         case DisconnectReason::Misbehaving:  return "Disconnected by the server";
+        case DisconnectReason::Kicked:       return "You were kicked by the host";
+        case DisconnectReason::Banned:       return "You are banned from this server";
         default:                             return "Connection lost";
     }
 }
@@ -182,8 +209,120 @@ bool ContentServer::Load(const std::string& root, std::string& error)
     return true;
 }
 
-void ContentServer::OnPeerConnected(ENetPeer* peer) { m_Peers[peer] = PeerState{}; }
-void ContentServer::OnPeerDisconnected(ENetPeer* peer) { m_Peers.erase(peer); }
+void ContentServer::OnPeerConnected(ENetPeer* peer)
+{
+    const std::string ip = FormatPeerIp(peer);
+    if (!ip.empty() && m_BannedIps.count(ip)) {
+        ENGINE_LOG("Rejecting banned IP %s on connect", ip.c_str());
+        enet_peer_disconnect_later(peer, static_cast<uint32_t>(DisconnectReason::Banned));
+        return;
+    }
+    PeerState st;
+    st.peerId = ++m_NextPeerId;
+    st.ip = ip;
+    st.connectedAt = Clock::now();
+    st.windowStart = st.connectedAt;
+    m_Peers[peer] = std::move(st);
+    if (OnClientsChanged) OnClientsChanged();
+}
+
+void ContentServer::OnPeerDisconnected(ENetPeer* peer)
+{
+    if (m_Peers.erase(peer) > 0 && OnClientsChanged) {
+        OnClientsChanged();
+    }
+}
+
+void ContentServer::SetBannedIps(const std::set<std::string>& ips)
+{
+    m_BannedIps = ips;
+    DisconnectBannedPeers();
+}
+
+void ContentServer::AddBan(const std::string& ip)
+{
+    if (ip.empty()) return;
+    m_BannedIps.insert(ip);
+    DisconnectBannedPeers();
+}
+
+void ContentServer::RemoveBan(const std::string& ip)
+{
+    m_BannedIps.erase(ip);
+}
+
+void ContentServer::DisconnectBannedPeers()
+{
+    bool changed = false;
+    for (auto it = m_Peers.begin(); it != m_Peers.end(); ) {
+        if (!it->second.ip.empty() && m_BannedIps.count(it->second.ip)) {
+            ENGINE_LOG("Disconnecting banned peer %u (%s, %s)", it->second.peerId, it->second.name.c_str(), it->second.ip.c_str());
+            enet_peer_disconnect_later(it->first, static_cast<uint32_t>(DisconnectReason::Banned));
+            it = m_Peers.erase(it);
+            changed = true;
+        } else {
+            ++it;
+        }
+    }
+    if (changed && OnClientsChanged) OnClientsChanged();
+}
+
+bool ContentServer::KickPeer(uint32_t peerId, std::string* outName)
+{
+    for (auto it = m_Peers.begin(); it != m_Peers.end(); ++it) {
+        if (it->second.peerId == peerId) {
+            if (outName) *outName = it->second.name;
+            ENGINE_LOG("Kicking peer %u (%s, %s)", peerId, it->second.name.c_str(), it->second.ip.c_str());
+            enet_peer_disconnect_later(it->first, static_cast<uint32_t>(DisconnectReason::Kicked));
+            m_Peers.erase(it);
+            if (OnClientsChanged) OnClientsChanged();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ContentServer::BanPeer(uint32_t peerId, std::string* outIp, std::string* outName)
+{
+    for (const auto& [peer, state] : m_Peers) {
+        if (state.peerId == peerId) {
+            const std::string ip = state.ip;
+            const std::string name = state.name;
+            if (outIp) *outIp = ip;
+            if (outName) *outName = name;
+            if (!ip.empty()) {
+                AddBan(ip);
+            } else {
+                KickPeer(peerId);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<ClientPeerInfo> ContentServer::GetClients() const
+{
+    std::vector<ClientPeerInfo> out;
+    const auto now = Clock::now();
+    out.reserve(m_Peers.size());
+    for (const auto& [peer, state] : m_Peers) {
+        ClientPeerInfo info;
+        info.peerId = state.peerId;
+        info.peer = peer;
+        info.name = state.name;
+        info.ip = state.ip;
+        info.isGuest = state.isGuest;
+        info.joined = state.joined;
+        info.pingMs = peer ? static_cast<int>(peer->roundTripTime) : 0;
+        info.connectedSec = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - state.connectedAt).count());
+        out.push_back(std::move(info));
+    }
+    std::sort(out.begin(), out.end(), [](const ClientPeerInfo& a, const ClientPeerInfo& b) {
+        return a.peerId < b.peerId;
+    });
+    return out;
+}
 
 bool ContentServer::IsReady(ENetPeer* peer) const
 {
@@ -237,7 +376,21 @@ bool ContentServer::OnPacket(NetworkService& net, ENetPeer* peer, const void* da
         const auto protocol = r.Value<uint8_t>();
         const auto code = r.Value<std::array<char, 16>>();
         if (!r.Ok() || state.joined) return true;
-        if (protocol != kProtocol) {
+
+        // Optional trailing player identity (1 byte flags + 24 bytes displayName)
+        if (r.Left() >= 25) {
+            const auto flags = r.Value<uint8_t>();
+            const auto nameBuf = r.Value<std::array<char, 24>>();
+            if (r.Ok()) {
+                state.isGuest = (flags & 1u) != 0;
+                state.name = SanitizePlayerName(std::string(nameBuf.data(), strnlen(nameBuf.data(), nameBuf.size())));
+            }
+        }
+
+        if (!state.ip.empty() && m_BannedIps.count(state.ip)) {
+            enet_peer_disconnect_later(peer, static_cast<uint32_t>(DisconnectReason::Banned));
+            m_Peers.erase(it);
+        } else if (protocol != kProtocol) {
             enet_peer_disconnect_later(peer, static_cast<uint32_t>(DisconnectReason::WrongVersion));
         } else if (!m_JoinCode.empty() && m_JoinCode != std::string(code.data(), strnlen(code.data(), code.size()))) {
             // One attempt per connection, so codes can't be guessed quickly
@@ -246,6 +399,7 @@ bool ContentServer::OnPacket(NetworkService& net, ENetPeer* peer, const void* da
         } else {
             state.joined = true;
             SendManifest(net, peer);
+            if (OnClientsChanged) OnClientsChanged();
         }
         return true;
     }
@@ -309,9 +463,16 @@ void ContentClient::OnConnected(NetworkService& net)
     OnDisconnected();
     std::array<char, 16> code{};
     std::memcpy(code.data(), m_JoinCode.data(), std::min(m_JoinCode.size(), code.size()));
+    const uint8_t flags = m_IsGuest ? 1u : 0u;
+    std::array<char, 24> nameBuf{};
+    const std::string safeName = SanitizePlayerName(m_PlayerName);
+    std::memcpy(nameBuf.data(), safeName.data(), std::min(safeName.size(), nameBuf.size()));
+
     Writer w(PacketType::JoinRequest);
     w.Value(kProtocol);
     w.Value(code);
+    w.Value(flags);
+    w.Value(nameBuf);
     w.Send(net, net.GetServerPeer());
 }
 

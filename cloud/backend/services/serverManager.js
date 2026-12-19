@@ -108,6 +108,36 @@ function getLastSnapshot(projectId) {
   return active.get(projectId)?.lastSnapshot || null;
 }
 
+function getClients(projectId) {
+  return active.get(projectId)?.clients || [];
+}
+
+function sendControlCommand(projectId, cmdObj) {
+  const entry = active.get(projectId);
+  if (!entry) return false;
+  const payload = JSON.stringify(cmdObj);
+  const socket = dgram.createSocket('udp4');
+  socket.on('error', err => { console.error('Control packet failed:', err.message); socket.close(); });
+  socket.send(payload, entry.reloadPort, '127.0.0.1', () => socket.close());
+  return true;
+}
+
+function syncServerJsonOnly(projectId) {
+  const entry = active.get(projectId);
+  if (!entry) return;
+  try {
+    const row = db.prepare('SELECT join_code FROM projects WHERE id = ?').get(projectId);
+    if (!row) return;
+    const bannedIps = db.prepare('SELECT ip FROM project_bans WHERE project_id = ?').all(projectId).map((r) => r.ip);
+    const target = path.join(runtimeDirFor(projectId), 'server.json');
+    const temp = `${target}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify({ joinCode: row.join_code, bannedIps }), 'utf8');
+    fs.renameSync(temp, target);
+  } catch (err) {
+    console.error('Failed to sync server.json:', err.message);
+  }
+}
+
 // What a player types. Contains the join code, so only for the project's owner.
 function getJoinAddress(projectId) {
   const entry = active.get(projectId);
@@ -143,6 +173,19 @@ function watchOutput(projectId, stream, defaultLevel) {
       if (line.startsWith(EVENT_PREFIX)) {
         let parsed;
         try { parsed = JSON.parse(line.slice(EVENT_PREFIX.length)); } catch { continue; }
+        if (parsed && parsed.type === 'clients' && Array.isArray(parsed.clients)) {
+          if (!allow('clients', 10)) continue;
+          const entry = active.get(projectId);
+          if (entry) {
+            entry.clients = parsed.clients;
+            const nextPlayers = parsed.clients.length;
+            const prevPlayers = entry.playerCount || 0;
+            entry.playerCount = nextPlayers;
+            if (nextPlayers !== prevPlayers) events.emit('status', projectId);
+          }
+          events.emit('clients', projectId, parsed.clients);
+          continue;
+        }
         if (parsed && parsed.type === 'snapshot') {
           if (!allow('snapshot', 15)) continue;
           const entry = active.get(projectId);
@@ -180,7 +223,7 @@ function startServer(projectId) {
   const projectDir = runtimeDirFor(projectId);
   if (!syncProjectToDisk(projectId, projectDir)) return null;
 
-  const entry = { slot, port: config.gamePortBase + slot, reloadPort: config.reloadPortBase + slot, playerCount: 0, lastSnapshot: null };
+  const entry = { slot, port: config.gamePortBase + slot, reloadPort: config.reloadPortBase + slot, playerCount: 0, clients: [], lastSnapshot: null };
   const [command, args] = useSystemd
     ? ['sudo', [...HELPER, 'start', String(slot), projectId]]
     : sandboxCommand(projectDir, entry.port, entry.reloadPort);
@@ -198,6 +241,7 @@ function startServer(projectId) {
   const forget = () => {
     if (active.get(projectId) !== entry) return;
     active.delete(projectId);
+    events.emit('clients', projectId, []);
     events.emit('status', projectId);
   };
   child.on('error', err => { console.error(`Game server for ${projectId} failed to start:`, err.message); forget(); });
@@ -264,7 +308,10 @@ module.exports = {
   stopAll,
   getServer,
   getStatus,
+  getClients,
   getLastSnapshot,
   getJoinAddress,
+  sendControlCommand,
+  syncServerJsonOnly,
   events,
 };

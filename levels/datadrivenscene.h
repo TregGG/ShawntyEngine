@@ -58,6 +58,8 @@ public:
     void SetScriptsEnabled(bool enabled) { m_ScriptsEnabled = enabled; }
     // Called before a requested hot reload; returning false keeps the running scene.
     std::function<bool()> OnBeforeReload;
+    // Called when a non-"reload" localhost UDP control command arrives (e.g. kick/ban/unban JSON).
+    std::function<void(const std::string&)> OnUdpCommand;
     void SetUdpListenerEnabled(bool enabled);
     std::function<void()> OnSceneReloadedCallback;
 

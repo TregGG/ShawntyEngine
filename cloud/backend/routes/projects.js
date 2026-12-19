@@ -120,6 +120,7 @@ router.delete('/:id', (req, res) => {
         serverManager.stopServer(project.id);
         db.prepare('DELETE FROM assets_text WHERE project_id = ?').run(project.id);
         db.prepare('DELETE FROM project_scenes WHERE project_id = ?').run(project.id);
+        db.prepare('DELETE FROM project_bans WHERE project_id = ?').run(project.id);
         db.prepare('DELETE FROM projects WHERE id = ? AND owner_id = ?').run(project.id, req.user.id);
 
         try { fs.rmSync(path.join(uploadsDir, project.id), { recursive: true, force: true }); } catch { /* ignore */ }
@@ -168,6 +169,69 @@ router.post('/:id/server/stop', (req, res) => {
     if (!project) return res.status(404).json({ error: "Project not found" });
     serverManager.stopServer(project.id);
     res.json({ status: 'ok', server: serverManager.getStatus(project.id) });
+});
+
+// Connected clients roster & IP ban moderation (owner only)
+router.get('/:id/server/clients', (req, res) => {
+    const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
+    if (!project) return res.status(404).json({ error: "Project not found" });
+    const bans = db.prepare('SELECT id, ip, player_name, reason, created_at FROM project_bans WHERE project_id = ? ORDER BY created_at DESC').all(project.id);
+    res.json({ clients: serverManager.getClients(project.id), bans });
+});
+
+router.post('/:id/server/kick', (req, res) => {
+    const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
+    if (!project) return res.status(404).json({ error: "Project not found" });
+    const peerId = Number((req.body || {}).peerId);
+    if (!Number.isInteger(peerId) || peerId <= 0) {
+        return res.status(400).json({ error: "Valid peerId required" });
+    }
+    const sent = serverManager.sendControlCommand(project.id, { cmd: 'kick', peerId });
+    if (!sent) return res.status(400).json({ error: "Game server is not running" });
+    res.json({ status: 'ok', peerId });
+});
+
+router.post('/:id/server/ban', (req, res) => {
+    const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
+    if (!project) return res.status(404).json({ error: "Project not found" });
+    const body = req.body || {};
+    const peerId = Number(body.peerId) || 0;
+    const liveClients = serverManager.getClients(project.id);
+    const match = peerId > 0 ? liveClients.find((c) => Number(c.peerId) === peerId) : null;
+
+    const ip = String(match?.ip || body.ip || '').trim().slice(0, 64);
+    const playerName = String(match?.name || body.playerName || '').trim().slice(0, 48);
+    const reason = String(body.reason || 'Banned by host').trim().slice(0, 120);
+    if (!ip) return res.status(400).json({ error: "Could not resolve client IP to ban" });
+
+    db.prepare(`
+        INSERT INTO project_bans (project_id, ip, player_name, reason)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(project_id, ip) DO UPDATE SET
+            player_name = excluded.player_name,
+            reason = excluded.reason,
+            created_at = CURRENT_TIMESTAMP
+    `).run(project.id, ip, playerName, reason);
+
+    serverManager.syncServerJsonOnly(project.id);
+    serverManager.sendControlCommand(project.id, { cmd: 'ban', peerId, ip });
+    const bans = db.prepare('SELECT id, ip, player_name, reason, created_at FROM project_bans WHERE project_id = ? ORDER BY created_at DESC').all(project.id);
+    res.json({ status: 'ok', bannedIp: ip, bans });
+});
+
+router.delete('/:id/server/bans/:banId', (req, res) => {
+    const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
+    if (!project) return res.status(404).json({ error: "Project not found" });
+    const banId = Number(req.params.banId);
+    if (!Number.isInteger(banId) || banId <= 0) return res.status(400).json({ error: "Invalid ban id" });
+    const row = db.prepare('SELECT id, ip FROM project_bans WHERE id = ? AND project_id = ?').get(banId, project.id);
+    if (!row) return res.status(404).json({ error: "Ban not found" });
+
+    db.prepare('DELETE FROM project_bans WHERE id = ? AND project_id = ?').run(banId, project.id);
+    serverManager.syncServerJsonOnly(project.id);
+    serverManager.sendControlCommand(project.id, { cmd: 'unban', ip: row.ip });
+    const bans = db.prepare('SELECT id, ip, player_name, reason, created_at FROM project_bans WHERE project_id = ? ORDER BY created_at DESC').all(project.id);
+    res.json({ status: 'ok', unbannedIp: row.ip, bans });
 });
 
 router.post('/:id/server/restart', async (req, res) => {

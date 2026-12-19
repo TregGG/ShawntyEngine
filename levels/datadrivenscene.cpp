@@ -305,10 +305,21 @@ void DataDrivenScene::PollUdpReload()
 
     // Several saves can be queued; one reload covers them all
     bool reload = false;
-    char buffer[64];
+    std::vector<std::string> commands;
+    char buffer[1024];
     ssize_t len;
     while ((len = recv(m_UdpSocket, buffer, sizeof(buffer), 0)) > 0) {
-        if (std::string(buffer, static_cast<size_t>(len)) == "reload") reload = true;
+        std::string msg(buffer, static_cast<size_t>(len));
+        if (msg == "reload") {
+            reload = true;
+        } else if (!msg.empty()) {
+            commands.push_back(std::move(msg));
+        }
+    }
+    if (OnUdpCommand) {
+        for (const std::string& cmd : commands) {
+            OnUdpCommand(cmd);
+        }
     }
     if (!reload || (OnBeforeReload && !OnBeforeReload())) return;
     ENGINE_LOG("UDP trigger packet received: reloading scene!");

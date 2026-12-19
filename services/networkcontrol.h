@@ -72,6 +72,10 @@ public:
     void SetHud(const std::string& id, const std::string& text, float x, float y, float scale, float r, float g, float b, EntityID targetPlayer = 0);
     void ClearHud(const std::string& id, EntityID targetPlayer = 0);
     std::vector<EntityID> GetActivePlayerEntities() const;
+    EntityID GetEntityForPeer(ENetPeer* peer) const {
+        auto it = m_PeerToEntity.find(peer);
+        return it != m_PeerToEntity.end() ? it->second : 0;
+    }
     virtual void OnSceneChanged();
     void SpawnLocalPlayer();
 

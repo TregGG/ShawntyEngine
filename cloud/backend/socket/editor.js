@@ -18,6 +18,8 @@ module.exports = function(io) {
     serverManager.events.on('log', (projectId, event) => io.to(editorsOf(projectId)).emit('game_log', event));
     serverManager.events.on('status', (projectId) =>
         io.to(editorsOf(projectId)).emit('game_status', serverManager.getStatus(projectId)));
+    serverManager.events.on('clients', (projectId, clients) =>
+        io.to(editorsOf(projectId)).emit('game_clients', clients));
     serverManager.events.on('snapshot', (projectId, snapshot) =>
         io.to(watchersOf(projectId)).emit('live_snapshot', snapshot));
 
@@ -52,11 +54,13 @@ module.exports = function(io) {
                 if (grant.editor) socket.join(editorsOf(projectId));
                 const server = serverManager.startServer(projectId);
                 const status = grant.editor ? serverManager.getStatus(projectId) : undefined;
+                const clients = grant.editor ? serverManager.getClients(projectId) : undefined;
                 socket.emit('joined', {
                     projectId,
                     server,
                     address: status ? status.address : undefined,
                     status,
+                    clients,
                     message: `Successfully joined project ${projectId}`
                 });
             } catch (err) {

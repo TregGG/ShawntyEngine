@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #include <enet/enet.h>
@@ -26,8 +27,28 @@ namespace ContentLimits
     constexpr uint32_t kWindow = 32;
 }
 
-enum class DisconnectReason : uint32_t { None = 0, BadJoinCode = 1, WrongVersion = 2, JoinTimeout = 3, Misbehaving = 4 };
+enum class DisconnectReason : uint32_t {
+    None = 0,
+    BadJoinCode = 1,
+    WrongVersion = 2,
+    JoinTimeout = 3,
+    Misbehaving = 4,
+    Kicked = 5,
+    Banned = 6,
+};
 const char* DescribeDisconnect(uint32_t reason);
+
+struct ClientPeerInfo
+{
+    uint32_t peerId = 0;
+    ENetPeer* peer = nullptr;
+    std::string name;
+    std::string ip;
+    bool isGuest = true;
+    bool joined = false;
+    int pingMs = 0;
+    int connectedSec = 0;
+};
 
 bool IsSafeContentPath(const std::string& path);
 
@@ -56,11 +77,25 @@ public:
     void Announce(NetworkService& net);
     void Update(NetworkService& net);
 
+    // Moderation & live client roster
+    void SetBannedIps(const std::set<std::string>& ips);
+    void AddBan(const std::string& ip);
+    void RemoveBan(const std::string& ip);
+    bool KickPeer(uint32_t peerId, std::string* outName = nullptr);
+    bool BanPeer(uint32_t peerId, std::string* outIp = nullptr, std::string* outName = nullptr);
+    void DisconnectBannedPeers();
+    std::vector<ClientPeerInfo> GetClients() const;
+    std::function<void()> OnClientsChanged;
+
 private:
     using Clock = std::chrono::steady_clock;
     struct PeerState
     {
+        uint32_t peerId = 0;
         bool joined = false;
+        bool isGuest = true;
+        std::string name = "Player";
+        std::string ip;
         Sha256Digest readyVersion{};
         Clock::time_point connectedAt = Clock::now();
         Clock::time_point windowStart = Clock::now();
@@ -73,6 +108,8 @@ private:
     std::vector<ContentFile> m_Files;
     std::vector<std::vector<uint8_t>> m_Data;
     Sha256Digest m_Version{};
+    uint32_t m_NextPeerId = 0;
+    std::set<std::string> m_BannedIps;
     std::map<ENetPeer*, PeerState> m_Peers;
 };
 
@@ -85,6 +122,10 @@ public:
     static std::filesystem::path DefaultCacheDir();
 
     void SetJoinCode(const std::string& code) { m_JoinCode = code; }
+    void SetPlayerIdentity(const std::string& name, bool isGuest) {
+        m_PlayerName = name;
+        m_IsGuest = isGuest;
+    }
     void OnConnected(NetworkService& net);
     void OnDisconnected();
     bool OnPacket(NetworkService& net, const void* data, size_t size);
@@ -115,6 +156,8 @@ private:
     std::filesystem::path m_CacheDir;
     std::filesystem::path m_ProjectDir;
     std::string m_JoinCode;
+    std::string m_PlayerName = "Player";
+    bool m_IsGuest = true;
     std::vector<ContentFile> m_Files;
     std::vector<uint32_t> m_Missing;   // indexes into m_Files, downloaded from the back
     size_t m_TotalMissing = 0;

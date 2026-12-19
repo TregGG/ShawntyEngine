@@ -147,6 +147,9 @@ export default function Editor() {
   const [joinAddress, setJoinAddress] = useState(null);
   const [serverStatus, setServerStatus] = useState(null);
   const [serverBusy, setServerBusy] = useState(false);
+  const [connectedClients, setConnectedClients] = useState([]);
+  const [bannedClients, setBannedClients] = useState([]);
+  const [playersBusy, setPlayersBusy] = useState(false);
   const [liveWatch, setLiveWatch] = useState(false);
   const [liveSnapshot, setLiveSnapshot] = useState(null);
   const lastAddressRef = useRef(null);
@@ -220,7 +223,13 @@ export default function Editor() {
     },
     onStatus: (status) => {
       setServerStatus(status);
-      if (!status?.running) setLiveSnapshot(null);
+      if (!status?.running) {
+        setLiveSnapshot(null);
+        setConnectedClients([]);
+      }
+    },
+    onClients: (clients) => {
+      setConnectedClients(Array.isArray(clients) ? clients : []);
     },
     onLiveSnapshot: (snap) => setLiveSnapshot(snap),
     onGameLog: ({ level, message }) => addLog(message, level),
@@ -794,6 +803,7 @@ export default function Editor() {
       if (action === 'stop') {
         setLiveWatch(false);
         setLiveSnapshot(null);
+        setConnectedClients([]);
       }
       const verb = action === 'start' ? 'Started' : action === 'stop' ? 'Stopped' : 'Restarted';
       showToast(`${verb} game server`);
@@ -803,6 +813,67 @@ export default function Editor() {
       showToast(`Server ${action} failed`, 'error');
     } finally {
       setServerBusy(false);
+    }
+  }, [projectId, showToast, addLog]);
+
+  const refreshClientsAndBans = useCallback(async () => {
+    setPlayersBusy(true);
+    try {
+      const data = await editorApi.getServerClients(projectId);
+      if (Array.isArray(data?.clients)) setConnectedClients(data.clients);
+      if (Array.isArray(data?.bans)) setBannedClients(data.bans);
+    } catch (err) {
+      addLog(`Failed to load clients: ${err.message}`, 'error');
+    } finally {
+      setPlayersBusy(false);
+    }
+  }, [projectId, addLog]);
+
+  const handleKickClient = useCallback(async (client) => {
+    setPlayersBusy(true);
+    try {
+      await editorApi.kickClient(projectId, client.peerId);
+      setConnectedClients((prev) => prev.filter((c) => c.peerId !== client.peerId));
+      showToast(`Kicked ${client.name || 'player'}`);
+      addLog(`Kicked ${client.name || 'player'} (#${client.peerId})`, 'info');
+    } catch (err) {
+      addLog(`Kick failed: ${err.message}`, 'error');
+    } finally {
+      setPlayersBusy(false);
+    }
+  }, [projectId, showToast, addLog]);
+
+  const handleBanClient = useCallback(async (client) => {
+    setPlayersBusy(true);
+    try {
+      const res = await editorApi.banClient(projectId, {
+        peerId: client.peerId,
+        ip: client.ip,
+        playerName: client.name,
+        reason: 'Banned by host',
+      });
+      if (Array.isArray(res?.bans)) setBannedClients(res.bans);
+      setConnectedClients((prev) => prev.filter((c) => c.ip !== client.ip && c.peerId !== client.peerId));
+      showToast(`Banned ${client.name || client.ip}`);
+      addLog(`Banned ${client.name || 'player'} (${client.ip})`, 'info');
+    } catch (err) {
+      addLog(`Ban failed: ${err.message}`, 'error');
+    } finally {
+      setPlayersBusy(false);
+    }
+  }, [projectId, showToast, addLog]);
+
+  const handleUnbanClient = useCallback(async (ban) => {
+    setPlayersBusy(true);
+    try {
+      const res = await editorApi.unbanClient(projectId, ban.id);
+      if (Array.isArray(res?.bans)) setBannedClients(res.bans);
+      showToast(`Unbanned ${ban.ip}`);
+      addLog(`Unbanned ${ban.ip}`, 'info');
+    } catch (err) {
+      addLog(`Unban failed: ${err.message}`, 'error');
+    } finally {
+      setPlayersBusy(false);
     }
   }, [projectId, showToast, addLog]);
 
@@ -1409,6 +1480,13 @@ export default function Editor() {
         onServerAction={handleServerAction}
         liveWatch={liveWatch}
         onToggleLiveWatch={() => setLiveWatch((v) => !v)}
+        connectedClients={connectedClients}
+        bannedClients={bannedClients}
+        playersBusy={playersBusy}
+        onRefreshClients={refreshClientsAndBans}
+        onKickClient={handleKickClient}
+        onBanClient={handleBanClient}
+        onUnbanClient={handleUnbanClient}
       />
 
       <SceneHierarchy

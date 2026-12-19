@@ -104,7 +104,8 @@ function syncProjectToDisk(projectId, targetDir) {
   }
   // Read by the game server only; not part of the bundle or of what players download
   const { join_code: joinCode } = db.prepare('SELECT join_code FROM projects WHERE id = ?').get(projectId);
-  files.set('server.json', Buffer.from(JSON.stringify({ joinCode }), 'utf8'));
+  const bannedIps = db.prepare('SELECT ip FROM project_bans WHERE project_id = ?').all(projectId).map((r) => r.ip);
+  files.set('server.json', Buffer.from(JSON.stringify({ joinCode, bannedIps }), 'utf8'));
   for (const [name, data] of files) {
     const target = path.join(targetDir, name);
     // Untouched files stay as they are: the running server may be reading them

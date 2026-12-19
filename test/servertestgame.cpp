@@ -46,6 +46,7 @@ DataDrivenScene* ServerTestGame::GetOrCreateScene(const std::string& rawPath) {
         if (m_NetService) m_Content.Announce(*m_NetService);
     };
     scene->OnBeforeReload = [this, path]() { return PrepareReload(path); };
+    scene->OnUdpCommand = [this](const std::string& payload) { HandleUdpCommand(payload); };
 
     m_Scenes[path] = scene;
     return scene;
@@ -57,9 +58,79 @@ void ServerTestGame::ReadServerSettings()
     std::ifstream file(ProjectPaths::Root() + "/server.json");
     if (!file) return;
     try {
-        m_Content.SetJoinCode(nlohmann::json::parse(file).value("joinCode", ""));
+        const auto j = nlohmann::json::parse(file);
+        m_Content.SetJoinCode(j.value("joinCode", ""));
+        std::set<std::string> bans;
+        if (j.contains("bannedIps") && j["bannedIps"].is_array()) {
+            for (const auto& ip : j["bannedIps"]) {
+                if (ip.is_string() && !ip.get<std::string>().empty()) {
+                    bans.insert(ip.get<std::string>());
+                }
+            }
+        }
+        m_Content.SetBannedIps(bans);
     } catch (const std::exception& e) {
         ENGINE_ERROR("Invalid server.json: %s", e.what());
+    }
+}
+
+void ServerTestGame::EmitClientRoster()
+{
+    if (!DevEvents::Enabled()) return;
+    nlohmann::json list = nlohmann::json::array();
+    for (const ClientPeerInfo& c : m_Content.GetClients()) {
+        EntityID eid = m_NetControl ? m_NetControl->GetEntityForPeer(c.peer) : 0;
+        list.push_back({
+            {"peerId", c.peerId},
+            {"entityId", eid},
+            {"name", c.name},
+            {"ip", c.ip},
+            {"isGuest", c.isGuest},
+            {"joined", c.joined},
+            {"pingMs", c.pingMs},
+            {"connectedSec", c.connectedSec},
+        });
+    }
+    DevEvents::EmitRaw({
+        {"type", "clients"},
+        {"clients", std::move(list)},
+    });
+}
+
+void ServerTestGame::HandleUdpCommand(const std::string& payload)
+{
+    try {
+        const auto j = nlohmann::json::parse(payload);
+        if (!j.is_object()) return;
+        const std::string cmd = j.value("cmd", "");
+        if (cmd == "kick") {
+            const uint32_t peerId = j.value("peerId", 0u);
+            std::string name;
+            if (peerId > 0 && m_Content.KickPeer(peerId, &name)) {
+                DevEvents::Emit("info", "Kicked player " + name + " (#" + std::to_string(peerId) + ")");
+                EmitClientRoster();
+            }
+        } else if (cmd == "ban") {
+            const uint32_t peerId = j.value("peerId", 0u);
+            const std::string explicitIp = j.value("ip", "");
+            std::string bannedIp = explicitIp;
+            std::string name;
+            if (peerId > 0 && m_Content.BanPeer(peerId, &bannedIp, &name)) {
+                DevEvents::Emit("info", "Banned player " + name + " (" + bannedIp + ")");
+            } else if (!explicitIp.empty()) {
+                m_Content.AddBan(explicitIp);
+                DevEvents::Emit("info", "Banned IP " + explicitIp);
+            }
+            EmitClientRoster();
+        } else if (cmd == "unban") {
+            const std::string ip = j.value("ip", "");
+            if (!ip.empty()) {
+                m_Content.RemoveBan(ip);
+                DevEvents::Emit("info", "Unbanned IP " + ip);
+            }
+        }
+    } catch (const std::exception& e) {
+        ENGINE_WARN("Invalid UDP control command: %s", e.what());
     }
 }
 
@@ -156,6 +227,7 @@ bool ServerTestGame::OnInit()
         m_NetControl->SetContentServer(&m_Content);
         m_NetControl->SetAssets(&m_AssetManager);
     }
+    m_Content.OnClientsChanged = [this]() { EmitClientRoster(); };
 
     // ---- Create Initial Scene from JSON ----
     DataDrivenScene* initialScene = GetOrCreateScene(ProjectPaths::IsDefault()
@@ -218,9 +290,16 @@ void ServerTestGame::OnUpdate(float deltaTime)
             if (DevEvents::Enabled()) {
                 m_SnapshotAccumulator += deltaTime;
                 m_SnapshotHeartbeat += deltaTime;
+                m_RosterAccumulator += deltaTime;
                 if (m_SnapshotAccumulator >= 0.1f) {
                     m_SnapshotAccumulator = 0.0f;
                     EmitLiveSnapshot(activeDD);
+                }
+                if (m_RosterAccumulator >= 2.0f) {
+                    m_RosterAccumulator = 0.0f;
+                    if (!m_Content.GetClients().empty()) {
+                        EmitClientRoster();
+                    }
                 }
             }
         }

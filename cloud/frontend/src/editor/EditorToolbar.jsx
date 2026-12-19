@@ -35,6 +35,10 @@ import {
   RotateCcw,
   Radio,
   Users,
+  UserX,
+  Ban,
+  ShieldOff,
+  RefreshCw,
   Search,
   Terminal,
   BookOpen,
@@ -96,28 +100,43 @@ export default function EditorToolbar({
   onServerAction,
   liveWatch,
   onToggleLiveWatch,
+  connectedClients = [],
+  bannedClients = [],
+  playersBusy = false,
+  onRefreshClients,
+  onKickClient,
+  onBanClient,
+  onUnbanClient,
 }) {
   const [showNewScene, setShowNewScene] = useState(false);
   const [newSceneName, setNewSceneName] = useState('');
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [gizmoMenuOpen, setGizmoMenuOpen] = useState(false);
   const [serverMenuOpen, setServerMenuOpen] = useState(false);
+  const [playersMenuOpen, setPlayersMenuOpen] = useState(false);
+  const [playersTab, setPlayersTab] = useState('online');
+  const [confirmBanPeerId, setConfirmBanPeerId] = useState(null);
   const [copied, setCopied] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const addMenuRef = useRef(null);
   const gizmoMenuRef = useRef(null);
   const serverMenuRef = useRef(null);
+  const playersMenuRef = useRef(null);
 
   useEffect(() => {
-    if (!addMenuOpen && !gizmoMenuOpen && !serverMenuOpen) return;
+    if (!addMenuOpen && !gizmoMenuOpen && !serverMenuOpen && !playersMenuOpen) return;
     const onDown = (e) => {
       if (addMenuRef.current && !addMenuRef.current.contains(e.target)) setAddMenuOpen(false);
       if (gizmoMenuRef.current && !gizmoMenuRef.current.contains(e.target)) setGizmoMenuOpen(false);
       if (serverMenuRef.current && !serverMenuRef.current.contains(e.target)) setServerMenuOpen(false);
+      if (playersMenuRef.current && !playersMenuRef.current.contains(e.target)) {
+        setPlayersMenuOpen(false);
+        setConfirmBanPeerId(null);
+      }
     };
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
-  }, [addMenuOpen, gizmoMenuOpen, serverMenuOpen]);
+  }, [addMenuOpen, gizmoMenuOpen, serverMenuOpen, playersMenuOpen]);
 
   const handleCreateScene = (e) => {
     e.preventDefault();
@@ -143,7 +162,7 @@ export default function EditorToolbar({
   };
 
   const isRunning = Boolean(serverStatus?.running ?? joinAddress);
-  const playerCount = Number(serverStatus?.playerCount || 0);
+  const playerCount = Math.max(Number(serverStatus?.playerCount || 0), connectedClients.length);
 
   const brushOptions = [
     ...(assets?.objects || []).map((n) => ({ value: `sprite:${n}`, kind: 'sprite', name: n, label: `Sprite: ${n}` })),
@@ -562,6 +581,180 @@ export default function EditorToolbar({
                     : 'Save'}
           </span>
         </button>
+
+        {/* Connected Clients & Moderation Popover */}
+        <div className="ed-dropdown" ref={playersMenuRef}>
+          <button
+            type="button"
+            className={`ed-btn ed-btn-sm ${playersMenuOpen ? 'ed-btn-active' : 'ed-btn-ghost'}`}
+            onClick={() => {
+              const next = !playersMenuOpen;
+              setPlayersMenuOpen(next);
+              setConfirmBanPeerId(null);
+              if (next) onRefreshClients?.();
+            }}
+            title="View connected clients, kick, or manage IP bans"
+            aria-expanded={playersMenuOpen}
+          >
+            <Users size={14} />
+            <span className="ed-mono">{playerCount}</span>
+          </button>
+
+          {playersMenuOpen && (
+            <div className="ed-menu ed-menu-right ed-players-menu" role="dialog" aria-label="Connected players and moderation">
+              <div className="ed-players-head">
+                <div className="ed-players-tabs" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={playersTab === 'online'}
+                    className={`ed-players-tab ${playersTab === 'online' ? 'is-active' : ''}`}
+                    onClick={() => { setPlayersTab('online'); setConfirmBanPeerId(null); }}
+                  >
+                    Online ({connectedClients.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={playersTab === 'banned'}
+                    className={`ed-players-tab ${playersTab === 'banned' ? 'is-active' : ''}`}
+                    onClick={() => { setPlayersTab('banned'); setConfirmBanPeerId(null); }}
+                  >
+                    Banned ({bannedClients.length})
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="ed-btn ed-btn-ghost ed-btn-icon"
+                  disabled={playersBusy}
+                  onClick={() => onRefreshClients?.()}
+                  title="Refresh roster & bans"
+                  aria-label="Refresh players"
+                >
+                  <RefreshCw size={13} className={playersBusy ? 'se-spin' : ''} />
+                </button>
+              </div>
+
+              {playersTab === 'online' ? (
+                <div className="ed-players-list">
+                  {connectedClients.length === 0 ? (
+                    <div className="ed-players-empty">
+                      {isRunning
+                        ? 'No clients connected yet. Copy the join link to invite players or testers.'
+                        : 'Server is stopped. Start the server to accept players.'}
+                    </div>
+                  ) : (
+                    connectedClients.map((client) => {
+                      const confirming = confirmBanPeerId === client.peerId;
+                      return (
+                        <div key={client.peerId} className="ed-player-row">
+                          <div className="ed-player-meta">
+                            <div className="ed-player-name-row">
+                              <span className="ed-player-name">{client.name || 'Player'}</span>
+                              <span className={`ed-player-pill ${client.isGuest ? 'is-guest' : 'is-account'}`}>
+                                {client.isGuest ? 'Guest' : 'Account'}
+                              </span>
+                            </div>
+                            <div className="ed-player-sub ed-mono">
+                              <span>{client.ip || 'local'}</span>
+                              <span>•</span>
+                              <span>{typeof client.pingMs === 'number' ? `${client.pingMs} ms` : '--'}</span>
+                            </div>
+                          </div>
+
+                          <div className="ed-player-actions">
+                            {confirming ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="ed-btn ed-btn-danger ed-btn-xs"
+                                  disabled={playersBusy}
+                                  onClick={() => {
+                                    setConfirmBanPeerId(null);
+                                    onBanClient?.(client);
+                                  }}
+                                >
+                                  Confirm Ban
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ed-btn ed-btn-ghost ed-btn-xs"
+                                  onClick={() => setConfirmBanPeerId(null)}
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="ed-btn ed-btn-secondary ed-btn-xs"
+                                  disabled={playersBusy}
+                                  onClick={() => onKickClient?.(client)}
+                                  title={`Kick ${client.name || 'player'} from room`}
+                                >
+                                  <UserX size={12} />
+                                  <span>Kick</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ed-btn ed-btn-ghost ed-btn-xs ed-btn-danger-hover"
+                                  disabled={playersBusy}
+                                  onClick={() => setConfirmBanPeerId(client.peerId)}
+                                  title={`Ban ${client.ip || 'client'} from this project`}
+                                >
+                                  <Ban size={12} />
+                                  <span>Ban</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              ) : (
+                <div className="ed-players-list">
+                  {bannedClients.length === 0 ? (
+                    <div className="ed-players-empty">No banned clients for this project.</div>
+                  ) : (
+                    bannedClients.map((ban) => (
+                      <div key={ban.id} className="ed-player-row">
+                        <div className="ed-player-meta">
+                          <div className="ed-player-name-row">
+                            <span className="ed-player-name">{ban.player_name || 'Banned Client'}</span>
+                          </div>
+                          <div className="ed-player-sub ed-mono">
+                            <span>{ban.ip}</span>
+                            {ban.reason && (
+                              <>
+                                <span>•</span>
+                                <span>{ban.reason}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <div className="ed-player-actions">
+                          <button
+                            type="button"
+                            className="ed-btn ed-btn-secondary ed-btn-xs"
+                            disabled={playersBusy}
+                            onClick={() => onUnbanClient?.(ban)}
+                            title={`Unban ${ban.ip}`}
+                          >
+                            <ShieldOff size={12} />
+                            <span>Unban</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         {/* Game Server Controls Dropdown */}
         <div className="ed-dropdown" ref={serverMenuRef}>

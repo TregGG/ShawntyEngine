@@ -180,22 +180,11 @@ export default function EditorToolbar({
 
   return (
     <header className="ed-toolbar" role="banner">
-      {/* Left: Navigation, Settings, Project & Scene */}
+      {/* Left: Navigation, Project & Scene */}
       <div className="ed-toolbar-group">
         <button type="button" className="ed-btn ed-btn-ghost ed-btn-sm" onClick={onNavigateBack} title="Back to Dashboard">
           <ArrowLeft size={15} />
           <span>Projects</span>
-        </button>
-
-        <button
-          type="button"
-          className="ed-btn ed-btn-secondary ed-btn-sm"
-          onClick={onOpenSettings}
-          title="Project Settings, Join Link, Share & Packages"
-          aria-label="Project Settings"
-        >
-          <Settings size={14} />
-          <span>Settings</span>
         </button>
 
         <div className="ed-divider" />
@@ -896,6 +885,17 @@ export default function EditorToolbar({
           aria-label="Keyboard shortcuts"
         >
           <HelpCircle size={15} />
+        </button>
+
+        <button
+          type="button"
+          className="ed-btn ed-btn-secondary ed-btn-sm"
+          onClick={onOpenSettings}
+          title="Project Settings, Join Link, Share & Packages"
+          aria-label="Project Settings"
+        >
+          <Settings size={14} />
+          <span>Settings</span>
         </button>
       </div>
     </header>

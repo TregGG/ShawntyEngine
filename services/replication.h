@@ -44,8 +44,13 @@ struct NetMotion
 struct NetLook
 {
     enum Flags : uint8_t { kSprite = 1, kAnimator = 2, kAnimLoop = 4, kAnimStopped = 8, kCollider = 16, kTrigger = 32, kBody = 64, kController = 128 };
+    enum ControllerFlags : uint8_t { kCtrlFreeze = 1, kCtrlRbSync = 2, kCtrlUseGravity = 4 };
     uint8_t controller = 0;
-    int32_t speed = 0, jump = 0, acceleration = 0, turnSpeed = 0, grip = 0; // of the controller, 1/64
+    uint8_t controllerFlags = 0;
+    int32_t speed = 0, jump = 0, acceleration = 0, damping = 0, turnSpeed = 0, grip = 0; // 1/64
+    int32_t fallGravity = 64, maxFallSpeed = 0, airControl = 64, coyoteTime = 4, groundCheckDist = 10; // 1/64 (coyote/groundCheck: 1/256? use 1/64 for all or 1/256 for small floats -> use 1/256 for coyote/groundCheck!)
+    int32_t brakeForce = 90, reverseFactor = 32, minSteerSpeed = 77; // 1/64
+    int32_t rbGravityScale = 64, rbDrag = 0; // 1/64 synced RigidBody physics
     uint8_t flags = 0;
     uint8_t layer = 0;
     uint8_t animCommand = 0; // changes with every Play or Stop
@@ -56,8 +61,13 @@ struct NetLook
     {
         return flags == o.flags && layer == o.layer && animCommand == o.animCommand && width == o.width
             && height == o.height && frame == o.frame && animSpeed == o.animSpeed
-            && controller == o.controller && speed == o.speed && jump == o.jump
-            && acceleration == o.acceleration && turnSpeed == o.turnSpeed && grip == o.grip
+            && controller == o.controller && controllerFlags == o.controllerFlags
+            && speed == o.speed && jump == o.jump && acceleration == o.acceleration && damping == o.damping
+            && turnSpeed == o.turnSpeed && grip == o.grip
+            && fallGravity == o.fallGravity && maxFallSpeed == o.maxFallSpeed && airControl == o.airControl
+            && coyoteTime == o.coyoteTime && groundCheckDist == o.groundCheckDist
+            && brakeForce == o.brakeForce && reverseFactor == o.reverseFactor && minSteerSpeed == o.minSteerSpeed
+            && rbGravityScale == o.rbGravityScale && rbDrag == o.rbDrag
             && groundCategories == o.groundCategories
             && sprite == o.sprite && animator == o.animator && clip == o.clip;
     }
@@ -81,6 +91,7 @@ struct NetSpawn
     // Generic entities with a collider
     bool autoBounds = true;
     glm::vec2 colliderOffset{0.0f}, colliderSize{1.0f};
+    uint8_t colliderLayer = 0;
     uint32_t layerMask = 0xFFFFFFFF;
 };
 

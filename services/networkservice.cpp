@@ -36,6 +36,9 @@ bool NetworkService::Host(int port) {
         return false;
     }
 
+    // 1200 B payload (+ 28 B IPv4/UDP = 1228 B) stays under 1280 B IPv6/VPN/WARP MTUs so fragmented packets don't drop
+    constexpr enet_uint32 kWanSafeMtu = 1200;
+    m_Host->mtu = kWanSafeMtu;
     m_Host->maximumPacketSize = 1024 * 1024; // ENet applies this to outgoing packets too
     m_Host->maximumWaitingData = 256 * 1024;  // per client, incoming
 
@@ -55,6 +58,10 @@ bool NetworkService::Connect(const std::string& ip, int port) {
         return false;
     }
 
+    constexpr enet_uint32 kWanSafeMtu = 1200;
+    m_Host->mtu = kWanSafeMtu; // set before enet_host_connect so the CONNECT packet advertises it
+    m_Host->maximumPacketSize = 1024 * 1024;
+
     ENetAddress address;
     if (enet_address_set_host(&address, ip.c_str()) != 0) {
         ENGINE_ERROR("Could not resolve server address: %s", ip.c_str());
@@ -69,8 +76,6 @@ bool NetworkService::Connect(const std::string& ip, int port) {
         Disconnect();
         return false;
     }
-
-    m_Host->maximumPacketSize = 1024 * 1024;
 
     m_Mode = NetworkMode::Client;
     ENGINE_LOG("Connecting to %s:%d...", ip.c_str(), port);

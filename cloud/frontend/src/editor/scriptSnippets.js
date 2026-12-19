@@ -4,13 +4,14 @@ export const SNIPPET_CATEGORIES = [
     label: 'Inspector & Setup',
     snippets: [
       {
-        label: 'Expose Prefab / Asset Slots',
-        desc: 'Unity-style drag-and-drop Prefab, Sprite, Scene & Entity fields',
-        tags: 'export prefab sprite scene entity field variable inspector',
+        label: 'Expose Prefab / Asset / Raycast Slots',
+        desc: 'Unity-style drag-and-drop Prefab, Sprite, Scene, Entity & Raycast fields',
+        tags: 'export prefab sprite scene entity raycast field variable inspector',
         code: `bullet_prefab: shawnty.Prefab = "bullet"
     hit_sprite: shawnty.Sprite = "player_box"
     next_scene: shawnty.Scene = "scenes/main.scene"
-    target_name: shawnty.Entity = ""`,
+    target_name: shawnty.Entity = ""
+    sight: shawnty.Raycast = "sight"`,
       },
       {
         label: 'Expose Dropdown Enum',
@@ -132,6 +133,17 @@ export const SNIPPET_CATEGORIES = [
         if col:
             col.is_trigger = True
             col.layer_mask = 0xFFFFFFFF`,
+      },
+      {
+        label: 'Raycast Sensor Reference',
+        desc: 'Bind an Inspector Raycast component and query hits in OnUpdate',
+        tags: 'raycast sensor component sight ground check reference inspector',
+        code: `sight: shawnty.Raycast = "sight"
+
+    def OnUpdate(self, entity, dt, input):
+        if self.sight and self.sight.is_colliding():
+            hit_entity = self.sight.get_collider()
+            print("Saw:", hit_entity.get_name(), "dist:", self.sight.get_distance())`,
       },
       {
         label: 'Ground / Line Raycast',
@@ -291,6 +303,17 @@ export const SNIPPET_CATEGORIES = [
         desc: 'Transition all connected players to another scene',
         tags: 'scene change_scene level portal transition',
         code: `shawnty.change_scene("scenes/level_2.scene")`,
+      },
+      {
+        label: 'HUD Text (Score / Speed / HP)',
+        desc: 'Show live on-screen HUD text for everyone or one player (1280x720 canvas)',
+        tags: 'hud ui text score health speed banner set_hud clear_hud overlay',
+        code: `# Global HUD for all players:
+        shawnty.set_hud("score", f"Score: {self.score}", x=24, y=24, color=(1.0, 0.9, 0.3), scale=1.2)
+        # Or per-player HUD:
+        # shawnty.set_hud("hp", f"HP: {self.hp}", x=24, y=60, player=entity)
+        # Hide later:
+        # shawnty.clear_hud("score")`,
       },
     ],
   },

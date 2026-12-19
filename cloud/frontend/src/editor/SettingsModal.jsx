@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
-import { X, Settings, RefreshCw, Pencil, Check, AlertCircle, Plus, Trash2 } from 'lucide-react';
+import { X, Settings, RefreshCw, Pencil, Check, AlertCircle, Plus, Trash2, Download } from 'lucide-react';
 
 const BUILTIN_CATEGORIES = ['Environment', 'Ground', 'Player', 'Enemy', 'Projectile'];
+const DEFAULT_PHYSICS_LAYERS = ['Default', 'Ground', 'Player', 'Enemy', 'Projectile', 'Trigger', 'FX', 'Water'];
 
 export default function SettingsModal({
   open,
@@ -12,12 +13,17 @@ export default function SettingsModal({
   joinAddress,
   onSaveSettings,
   onRegenerateJoinCode,
+  onDownloadBackup,
   onEditPrefab,
 }) {
   const [defaultPlayerPrefab, setDefaultPlayerPrefab] = useState(settings.defaultPlayerPrefab || 'player');
   const [initialScene, setInitialScene] = useState(settings.initialScene || 'main');
   const [categories, setCategories] = useState(settings.categories || BUILTIN_CATEGORIES);
+  const [physicsLayers, setPhysicsLayers] = useState(settings.physicsLayers || DEFAULT_PHYSICS_LAYERS);
+  const [preventPlayerPushing, setPreventPlayerPushing] = useState(settings.preventPlayerPushing !== false);
+  const [playersTransparent, setPlayersTransparent] = useState(!!settings.playersTransparent);
   const [newCategory, setNewCategory] = useState('');
+  const [newLayer, setNewLayer] = useState('');
   const [saving, setSaving] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -27,7 +33,11 @@ export default function SettingsModal({
       setDefaultPlayerPrefab(settings.defaultPlayerPrefab || 'player');
       setInitialScene(settings.initialScene || 'main');
       setCategories(settings.categories || BUILTIN_CATEGORIES);
+      setPhysicsLayers(settings.physicsLayers || DEFAULT_PHYSICS_LAYERS);
+      setPreventPlayerPushing(settings.preventPlayerPushing !== false);
+      setPlayersTransparent(!!settings.playersTransparent);
       setNewCategory('');
+      setNewLayer('');
       setFeedback(null);
     }
   }, [open, settings]);
@@ -54,12 +64,43 @@ export default function SettingsModal({
     setCategories(categories.filter((c) => c !== name));
   };
 
+  const handleAddLayer = () => {
+    const clean = newLayer.trim();
+    if (physicsLayers.length >= 16) {
+      setFeedback({ kind: 'error', text: 'Up to 16 physics layers are supported.' });
+      return;
+    }
+    if (!clean || !/^[A-Za-z][A-Za-z0-9 _-]{0,31}$/.test(clean)) {
+      setFeedback({ kind: 'error', text: 'Layer names must start with a letter (max 32 characters).' });
+      return;
+    }
+    if (physicsLayers.includes(clean)) {
+      setNewLayer('');
+      return;
+    }
+    setPhysicsLayers([...physicsLayers, clean]);
+    setNewLayer('');
+    setFeedback(null);
+  };
+
+  const handleRemoveLayer = (name) => {
+    if (name === 'Default' || physicsLayers.length <= 1) return;
+    setPhysicsLayers(physicsLayers.filter((l) => l !== name));
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSaving(true);
     setFeedback(null);
     try {
-      await onSaveSettings({ defaultPlayerPrefab, initialScene, categories });
+      await onSaveSettings({
+        defaultPlayerPrefab,
+        initialScene,
+        categories,
+        physicsLayers,
+        preventPlayerPushing,
+        playersTransparent,
+      });
       setFeedback({ kind: 'ok', text: 'Settings saved and synced to server.' });
     } catch (err) {
       setFeedback({ kind: 'error', text: err.message });
@@ -94,7 +135,7 @@ export default function SettingsModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="ed-modal-body">
+        <form onSubmit={handleSubmit} className="ed-modal-body ed-modal-scroll">
           <div className="ed-modal-section">
             <h3>Player Spawning</h3>
             <label className="ed-field">
@@ -144,6 +185,29 @@ export default function SettingsModal({
           </div>
 
           <div className="ed-modal-section">
+            <h3>Multiplayer Physics</h3>
+            <label className="ed-field ed-field-check">
+              <span className="ed-field-label">Prevent Player Pushing</span>
+              <input
+                type="checkbox"
+                checked={preventPlayerPushing}
+                onChange={(e) => setPreventPlayerPushing(e.target.checked)}
+              />
+            </label>
+            <label className="ed-field ed-field-check">
+              <span className="ed-field-label">Transparent Players</span>
+              <input
+                type="checkbox"
+                checked={playersTransparent}
+                onChange={(e) => setPlayersTransparent(e.target.checked)}
+              />
+            </label>
+            <p className="ed-help-text">
+              Turn on Transparent Players for ghost-style co-op/racing, or turn off Prevent Pushing for bumper-car physics.
+            </p>
+          </div>
+
+          <div className="ed-modal-section">
             <h3>Entity Categories</h3>
             <div className="ed-cat-chips">
               {categories.map((cat) => {
@@ -181,6 +245,41 @@ export default function SettingsModal({
           </div>
 
           <div className="ed-modal-section">
+            <h3>Physics Collision Layers ({physicsLayers.length}/16)</h3>
+            <div className="ed-cat-chips">
+              {physicsLayers.map((layer, idx) => (
+                <span key={layer} className="ed-cat-tag">
+                  <span className="ed-mono" style={{ opacity: 0.55 }}>{idx}:</span>
+                  <span>{layer}</span>
+                  {layer !== 'Default' && (
+                    <button
+                      type="button"
+                      className="ed-cat-tag-del"
+                      onClick={() => handleRemoveLayer(layer)}
+                      aria-label={`Remove physics layer ${layer}`}
+                    >
+                      <Trash2 size={10} />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+            <div className="ed-inline-field">
+              <input
+                className="ed-input"
+                placeholder="Add physics layer (e.g. OneWay, Water)"
+                value={newLayer}
+                onChange={(e) => setNewLayer(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddLayer(); } }}
+              />
+              <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={handleAddLayer}>
+                <Plus size={12} />
+                <span>Add</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="ed-modal-section">
             <h3>Server Access</h3>
             <div className="ed-field">
               <span className="ed-field-label">Join Address</span>
@@ -197,6 +296,19 @@ export default function SettingsModal({
                 </button>
               </div>
             </div>
+            {onDownloadBackup && (
+              <div className="ed-field">
+                <span className="ed-field-label">Project Backup</span>
+                <button
+                  type="button"
+                  className="ed-btn ed-btn-secondary ed-btn-xs"
+                  onClick={onDownloadBackup}
+                >
+                  <Download size={12} />
+                  <span>Download .spack Archive</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {feedback && (

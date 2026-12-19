@@ -14,7 +14,9 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <cstring>
+#include <fstream>
 #include <utility>
+#include <nlohmann/json.hpp>
 
 #define ENGINE_CLASS "DataDrivenScene"
 #include "../core/enginedebug.h"
@@ -29,6 +31,22 @@ void DataDrivenScene::OnEnter()
     registry.Init();
     m_Physics.Init();
     m_Physics.BindRegistry(&registry);
+
+    // Apply project-level physics rules from project.json (player pushing / ghost players)
+    {
+        std::ifstream projFile(ProjectPaths::Resolve("test_compiled/project.json"));
+        if (projFile.is_open()) {
+            try {
+                nlohmann::json pj = nlohmann::json::parse(projFile);
+                if (pj.contains("preventPlayerPushing") && pj["preventPlayerPushing"].is_boolean()) {
+                    m_Physics.SetPreventPlayerPlayerPushing(pj["preventPlayerPushing"].get<bool>());
+                }
+                if (pj.contains("playersTransparent") && pj["playersTransparent"].is_boolean()) {
+                    m_Physics.SetPlayersTransparent(pj["playersTransparent"].get<bool>());
+                }
+            } catch (...) { /* keep defaults */ }
+        }
+    }
 
     if (!m_Assets) {
         ENGINE_ERROR("OnEnter failed: no AssetManager provided");

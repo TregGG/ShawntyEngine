@@ -1,0 +1,232 @@
+// Context-aware CodeMirror 6 autocomplete for ShawntyEngine Python scripts
+
+const SHAWNTY_MEMBERS = [
+  { label: 'Vec2', type: 'class', detail: '(x, y)', info: '2D vector with .length(), .normalized(), +, -, *' },
+  { label: 'Prefab', type: 'type', detail: 'type annotation', info: 'Expose a drag-and-drop Prefab slot in the Inspector' },
+  { label: 'Sprite', type: 'type', detail: 'type annotation', info: 'Expose a drag-and-drop Sprite slot in the Inspector' },
+  { label: 'Scene', type: 'type', detail: 'type annotation', info: 'Expose a Scene picker slot in the Inspector' },
+  { label: 'Entity', type: 'type', detail: 'type annotation', info: 'Expose an Entity picker slot in the Inspector' },
+  { label: 'Raycast', type: 'type', detail: 'type annotation', info: 'Expose a Raycast sensor picker slot in the Inspector (auto-hydrated to live Raycast)' },
+  { label: 'spawn', type: 'function', detail: '(prefab, position=Vec2(0,0)) -> Entity', apply: 'spawn("")' },
+  { label: 'create_entity', type: 'function', detail: '(name, position, size, sprite, ...)' },
+  { label: 'find', type: 'function', detail: '(name) -> Entity | None' },
+  { label: 'find_all', type: 'function', detail: '(name=None, category=None) -> list[Entity]' },
+  { label: 'get_players', type: 'function', detail: '() -> list[Entity]' },
+  { label: 'set_hud', type: 'function', detail: '(id, text, x=24, y=24, color=(1,1,1), scale=1.0, player=None)' },
+  { label: 'clear_hud', type: 'function', detail: '(id, player=None)' },
+  { label: 'raycast', type: 'function', detail: '(origin, direction, length, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF)' },
+  { label: 'box_cast', type: 'function', detail: '(start, end, size, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF)' },
+  { label: 'circle_cast', type: 'function', detail: '(start, end, radius, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF)' },
+  { label: 'overlap_box', type: 'function', detail: '(center, size) -> list[Entity]' },
+  { label: 'time', type: 'function', detail: '() -> float' },
+  { label: 'after', type: 'function', detail: '(seconds, callback) -> int' },
+  { label: 'every', type: 'function', detail: '(seconds, callback) -> int' },
+  { label: 'cancel', type: 'function', detail: '(timer_id)' },
+  { label: 'change_scene', type: 'function', detail: '(path: str)' },
+  { label: 'is_server', type: 'function', detail: '() -> bool' },
+  { label: 'KEY_W', type: 'constant' },
+  { label: 'KEY_A', type: 'constant' },
+  { label: 'KEY_S', type: 'constant' },
+  { label: 'KEY_D', type: 'constant' },
+  { label: 'KEY_SPACE', type: 'constant' },
+  { label: 'KEY_SHIFT', type: 'constant' },
+  { label: 'KEY_E', type: 'constant' },
+  { label: 'KEY_F', type: 'constant' },
+  { label: 'KEY_Q', type: 'constant' },
+  { label: 'KEY_R', type: 'constant' },
+  { label: 'KEY_UP', type: 'constant' },
+  { label: 'KEY_DOWN', type: 'constant' },
+  { label: 'KEY_LEFT', type: 'constant' },
+  { label: 'KEY_RIGHT', type: 'constant' },
+  { label: 'MOUSE_LEFT', type: 'constant' },
+  { label: 'MOUSE_RIGHT', type: 'constant' },
+];
+
+const ENTITY_MEMBERS = [
+  { label: 'position', type: 'property', detail: 'Vec2' },
+  { label: 'get_name', type: 'method', detail: '() -> str' },
+  { label: 'get_id', type: 'method', detail: '() -> int' },
+  { label: 'get_category', type: 'method', detail: '() -> str' },
+  { label: 'is_alive', type: 'method', detail: '() -> bool' },
+  { label: 'get_transform', type: 'method', detail: '() -> Transform | None' },
+  { label: 'get_rigidbody', type: 'method', detail: '() -> RigidBody | None' },
+  { label: 'get_collider', type: 'method', detail: '() -> Collider | None' },
+  { label: 'get_animator', type: 'method', detail: '() -> Animator | None' },
+  { label: 'get_sprite', type: 'method', detail: '() -> Sprite | None' },
+  { label: 'get_controller', type: 'method', detail: '() -> Controller | None' },
+  { label: 'get_raycast', type: 'method', detail: '(name="") -> Raycast | None' },
+  { label: 'get_raycasts', type: 'method', detail: '() -> list[Raycast]' },
+  { label: 'get_script', type: 'method', detail: '(class_name="") -> Any' },
+  { label: 'get_scripts', type: 'method', detail: '() -> list[Any]' },
+  { label: 'get_input', type: 'method', detail: '() -> Input' },
+  { label: 'destroy', type: 'method', detail: '() -> None' },
+];
+
+const INPUT_MEMBERS = [
+  { label: 'is_key_down', type: 'method', detail: '(key) -> bool' },
+  { label: 'is_key_pressed', type: 'method', detail: '(key) -> bool' },
+  { label: 'is_key_released', type: 'method', detail: '(key) -> bool' },
+  { label: 'is_mouse_down', type: 'method', detail: '(button) -> bool' },
+  { label: 'is_mouse_pressed', type: 'method', detail: '(button) -> bool' },
+  { label: 'get_aim', type: 'method', detail: '() -> Vec2' },
+  { label: 'get_mouse_position', type: 'method', detail: '() -> Vec2' },
+];
+
+const RB_MEMBERS = [
+  { label: 'velocity', type: 'property', detail: 'Vec2' },
+  { label: 'drag', type: 'property', detail: 'float' },
+  { label: 'damping', type: 'property', detail: 'float (alias of drag)' },
+  { label: 'gravity_scale', type: 'property', detail: 'float' },
+  { label: 'use_gravity', type: 'property', detail: 'bool' },
+  { label: 'elasticity', type: 'property', detail: 'float' },
+  { label: 'mass', type: 'property', detail: 'float' },
+  { label: 'add_force', type: 'method', detail: '(force: Vec2)' },
+  { label: 'apply_impulse', type: 'method', detail: '(impulse: Vec2)' },
+];
+
+const CTRL_MEMBERS = [
+  { label: 'type', type: 'property', detail: '"platformer"|"topdown"|"car"|"spaceship"|"none"' },
+  { label: 'speed', type: 'property', detail: 'float' },
+  { label: 'acceleration', type: 'property', detail: 'float' },
+  { label: 'damping', type: 'property', detail: 'float' },
+  { label: 'jump', type: 'property', detail: 'float' },
+  { label: 'fall_gravity', type: 'property', detail: 'float' },
+  { label: 'max_fall_speed', type: 'property', detail: 'float' },
+  { label: 'air_control', type: 'property', detail: 'float' },
+  { label: 'coyote_time', type: 'property', detail: 'float (seconds)' },
+  { label: 'ground_check_dist', type: 'property', detail: 'float' },
+  { label: 'ground_categories', type: 'property', detail: 'list[str]' },
+  { label: 'turn_speed', type: 'property', detail: 'float (rad/s)' },
+  { label: 'grip', type: 'property', detail: 'float' },
+  { label: 'brake_force', type: 'property', detail: 'float' },
+  { label: 'reverse_factor', type: 'property', detail: 'float' },
+  { label: 'min_steer_speed', type: 'property', detail: 'float' },
+  { label: 'freeze', type: 'property', detail: 'bool' },
+];
+
+const ANIM_MEMBERS = [
+  { label: 'play', type: 'method', detail: '(clip_name, loop=True)' },
+  { label: 'stop', type: 'method', detail: '()' },
+  { label: 'has_animation', type: 'method', detail: '(clip_name) -> bool' },
+  { label: 'is_playing', type: 'property', detail: 'bool' },
+  { label: 'set_speed', type: 'method', detail: '(speed: float)' },
+];
+
+const SPRITE_MEMBERS = [
+  { label: 'object_id', type: 'property', detail: 'str' },
+  { label: 'frame', type: 'property', detail: 'int' },
+  { label: 'layer', type: 'property', detail: '"Background"|"Foreground"|"Player"|"UI"' },
+];
+
+const COLLIDER_MEMBERS = [
+  { label: 'is_trigger', type: 'property', detail: 'bool' },
+  { label: 'layer', type: 'property', detail: 'int (physics layer 0-31)' },
+  { label: 'layer_mask', type: 'property', detail: 'int (32-bit mask)' },
+];
+
+const RAYCAST_MEMBERS = [
+  { label: 'cast', type: 'method', detail: '() -> RaycastHit | None' },
+  { label: 'is_colliding', type: 'method', detail: '() -> bool' },
+  { label: 'get_collider', type: 'method', detail: '() -> Entity | None' },
+  { label: 'get_point', type: 'method', detail: '() -> Vec2' },
+  { label: 'get_normal', type: 'method', detail: '() -> Vec2' },
+  { label: 'get_distance', type: 'method', detail: '() -> float' },
+  { label: 'get_origin', type: 'method', detail: '() -> Vec2' },
+  { label: 'get_world_direction', type: 'method', detail: '() -> Vec2' },
+  { label: 'name', type: 'property', detail: 'str' },
+  { label: 'enabled', type: 'property', detail: 'bool' },
+  { label: 'offset', type: 'property', detail: 'Vec2' },
+  { label: 'direction', type: 'property', detail: 'Vec2' },
+  { label: 'length', type: 'property', detail: 'float' },
+  { label: 'rotate_with_entity', type: 'property', detail: 'bool' },
+  { label: 'hit_triggers', type: 'property', detail: 'bool' },
+  { label: 'layer_mask', type: 'property', detail: 'int' },
+];
+
+const TRANSFORM_MEMBERS = [
+  { label: 'position', type: 'property', detail: 'Vec2' },
+  { label: 'local_position', type: 'property', detail: 'Vec2' },
+  { label: 'size', type: 'property', detail: 'Vec2' },
+  { label: 'rotation', type: 'property', detail: 'float (radians)' },
+  { label: 'get_world_position', type: 'method', detail: '() -> Vec2' },
+];
+
+const LIFECYCLE_AND_GLOBALS = [
+  { label: 'shawnty', type: 'namespace', detail: 'engine module' },
+  { label: 'Vec2', type: 'class', detail: '(x, y)' },
+  { label: 'OnStart', type: 'method', apply: 'OnStart(self, entity, input):\n        ' },
+  { label: 'OnUpdate', type: 'method', apply: 'OnUpdate(self, entity, dt, input):\n        ' },
+  { label: 'OnDestroy', type: 'method', apply: 'OnDestroy(self, entity):\n        ' },
+  { label: 'OnCollisionEnter', type: 'method', apply: 'OnCollisionEnter(self, entity, other, input):\n        ' },
+  { label: 'OnCollisionExit', type: 'method', apply: 'OnCollisionExit(self, entity, other, input):\n        ' },
+  { label: 'OnTriggerEnter', type: 'method', apply: 'OnTriggerEnter(self, entity, other, input):\n        ' },
+  { label: 'OnTriggerExit', type: 'method', apply: 'OnTriggerExit(self, entity, other, input):\n        ' },
+  { label: 'OnPlayerJoined', type: 'method', apply: 'OnPlayerJoined(self, entity, player):\n        ' },
+  { label: 'OnPlayerLeft', type: 'method', apply: 'OnPlayerLeft(self, entity, player):\n        ' },
+  { label: '@export_range', type: 'keyword', apply: '@export_range(0, 100, 1) ' },
+  { label: '@export_color', type: 'keyword', apply: '@export_color ' },
+  { label: '@export_enum', type: 'keyword', apply: '@export_enum(OptionA, OptionB) ' },
+  { label: '@export_raycast', type: 'keyword', apply: '@export_raycast ' },
+  { label: '@header', type: 'keyword', apply: '@header("Section")' },
+];
+
+export function createShawntyCompletionSource({ prefabs = [], scenes = [], sprites = [] }) {
+  return (context) => {
+    // String literal completions for shawnty.spawn("...") and shawnty.change_scene("...")
+    const spawnStr = context.matchBefore(/shawnty\.spawn\(\s*["'][^"']*$/);
+    if (spawnStr) {
+      const qIdx = Math.max(spawnStr.text.lastIndexOf('"'), spawnStr.text.lastIndexOf("'"));
+      return {
+        from: spawnStr.from + qIdx + 1,
+        options: prefabs.map((p) => ({ label: p, type: 'text', detail: 'prefab' })),
+      };
+    }
+    const sceneStr = context.matchBefore(/shawnty\.change_scene\(\s*["'][^"']*$/);
+    if (sceneStr) {
+      const qIdx = Math.max(sceneStr.text.lastIndexOf('"'), sceneStr.text.lastIndexOf("'"));
+      return {
+        from: sceneStr.from + qIdx + 1,
+        options: scenes.map((s) => ({ label: `scenes/${s}.scene`, type: 'text', detail: 'scene' })),
+      };
+    }
+    const spriteStr = context.matchBefore(/(?:sprite\s*=\s*|object_id\s*=\s*)["'][^"']*$/);
+    if (spriteStr) {
+      const qIdx = Math.max(spriteStr.text.lastIndexOf('"'), spriteStr.text.lastIndexOf("'"));
+      return {
+        from: spriteStr.from + qIdx + 1,
+        options: sprites.map((s) => ({ label: s, type: 'text', detail: 'sprite' })),
+      };
+    }
+
+    // Dot-member completions
+    const dot = context.matchBefore(/([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$/);
+    if (dot) {
+      const [, obj, partial] = dot.text.match(/([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$/) || [];
+      const from = dot.to - (partial ? partial.length : 0);
+      const low = (obj || '').toLowerCase();
+      if (obj === 'shawnty') return { from, options: SHAWNTY_MEMBERS };
+      if (low === 'entity' || low === 'other' || low === 'player' || low === 'bullet' || low === 'target') {
+        return { from, options: ENTITY_MEMBERS };
+      }
+      if (low === 'input' || low === 'inp') return { from, options: INPUT_MEMBERS };
+      if (low === 'rb' || low === 'body' || low === 'rigidbody') return { from, options: RB_MEMBERS };
+      if (low === 'ctrl' || low === 'controller') return { from, options: CTRL_MEMBERS };
+      if (low === 'anim' || low === 'animator') return { from, options: ANIM_MEMBERS };
+      if (low === 'sprite' || low === 'sp') return { from, options: SPRITE_MEMBERS };
+      if (low === 'col' || low === 'collider') return { from, options: COLLIDER_MEMBERS };
+      if (low === 'ray' || low === 'raycast' || low === 'sight' || low === 'sensor' || low.endsWith('_ray')) {
+        return { from, options: RAYCAST_MEMBERS };
+      }
+      if (low === 'tr' || low === 'trans' || low === 'transform') return { from, options: TRANSFORM_MEMBERS };
+      return null;
+    }
+
+    // Decorator or keyword/lifecycle completions
+    const word = context.matchBefore(/[@A-Za-z_][A-Za-z0-9_]*/);
+    if (!word || (word.from === word.to && !context.explicit)) return null;
+    return {
+      from: word.from,
+      options: LIFECYCLE_AND_GLOBALS,
+    };
+  };
+}

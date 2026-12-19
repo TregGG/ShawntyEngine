@@ -68,6 +68,9 @@ public:
 
     std::function<void(const std::string&)> OnServerCommandReceived;
     std::function<void(const std::string&)> OnClientConnectedCallback;
+    std::function<void(const std::string& id, const std::string& text, float x, float y, float scale, float r, float g, float b)> OnHudUpdateCallback;
+    void SetHud(const std::string& id, const std::string& text, float x, float y, float scale, float r, float g, float b, EntityID targetPlayer = 0);
+    void ClearHud(const std::string& id, EntityID targetPlayer = 0);
     std::vector<EntityID> GetActivePlayerEntities() const;
     virtual void OnSceneChanged();
     void SpawnLocalPlayer();
@@ -103,6 +106,17 @@ protected:
     uint32_t m_InputsMissing = 0;
     ContentServer* m_ContentServer = nullptr;
     std::map<ENetPeer*, glm::vec2> m_RememberedPositions;
+    struct HudItem {
+        std::string text;
+        float x = 24.0f;
+        float y = 24.0f;
+        float scale = 1.0f;
+        float r = 1.0f;
+        float g = 1.0f;
+        float b = 1.0f;
+    };
+    std::map<std::string, HudItem> m_GlobalHud;
+    std::map<EntityID, std::map<std::string, HudItem>> m_PlayerHud;
     
     // Client state
     ContentClient* m_ContentClient = nullptr;

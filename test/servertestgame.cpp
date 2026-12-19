@@ -13,6 +13,7 @@
 #include "../core/devevents.h"
 #include "../scripting/scriptengine.h"
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -214,7 +215,62 @@ void ServerTestGame::OnUpdate(float deltaTime)
                 m_ReadyReported = true;
                 DevEvents::Emit("info", "Game server ready");
             }
+            if (DevEvents::Enabled()) {
+                m_SnapshotAccumulator += deltaTime;
+                m_SnapshotHeartbeat += deltaTime;
+                if (m_SnapshotAccumulator >= 0.1f) {
+                    m_SnapshotAccumulator = 0.0f;
+                    EmitLiveSnapshot(activeDD);
+                }
+            }
         }
+    }
+}
+
+void ServerTestGame::EmitLiveSnapshot(DataDrivenScene* activeDD)
+{
+    if (!activeDD) return;
+    auto r3 = [](float v) -> double { return std::round(static_cast<double>(v) * 1000.0) / 1000.0; };
+    nlohmann::json ents = nlohmann::json::array();
+    auto& reg = activeDD->registry;
+    size_t count = 0;
+    reg.ForEachAlive([&](EntityID id) {
+        if (count >= 120 || !reg.HasComponent<TransformComponent>(id)) return;
+        const auto& t = reg.GetComponent<TransformComponent>(id);
+        const glm::vec2 wp = t.GetWorldPosition();
+        nlohmann::json ej = {
+            {"id", id},
+            {"n", std::string(reg.GetName(id)).substr(0, 48)},
+            {"c", reg.GetCategoryName(id).substr(0, 32)},
+            {"x", r3(wp.x)},
+            {"y", r3(wp.y)},
+            {"w", r3(t.size.x)},
+            {"h", r3(t.size.y)},
+            {"r", r3(t.rotation)},
+        };
+        if (reg.HasComponent<SpriteComponent2D>(id)) {
+            const auto& sp = reg.GetComponent<SpriteComponent2D>(id);
+            if (!sp.objectId.empty()) {
+                ej["s"] = sp.objectId;
+                ej["f"] = sp.frameIndex;
+            }
+        }
+        ents.push_back(std::move(ej));
+        ++count;
+    });
+
+    const size_t playerCount = m_NetControl ? m_NetControl->GetActivePlayerEntities().size() : 0;
+    nlohmann::json snap = {
+        {"type", "snapshot"},
+        {"players", playerCount},
+        {"scene", ProjectPaths::MakeRelative(activeDD->GetSceneFilePath())},
+        {"entities", std::move(ents)},
+    };
+    const std::string payload = snap.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    if (payload != m_LastSnapshotPayload || m_SnapshotHeartbeat >= 2.0f) {
+        m_LastSnapshotPayload = payload;
+        m_SnapshotHeartbeat = 0.0f;
+        DevEvents::EmitRaw(snap);
     }
 }
 

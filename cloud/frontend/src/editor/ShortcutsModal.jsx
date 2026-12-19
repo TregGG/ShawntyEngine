@@ -1,15 +1,26 @@
 import { X, Keyboard } from 'lucide-react';
 
 const SHORTCUTS = [
-  ['Ctrl + S', 'Save current scene, prefab, or script & hot-reload server'],
-  ['Ctrl + Z', 'Undo last edit'],
-  ['Ctrl + Y / Ctrl + Shift + Z', 'Redo edit'],
-  ['Ctrl + D', 'Duplicate selected entity'],
+  ['F1', 'Open / Search Live Engine Documentation (or lookup symbol in Script Editor)'],
+  ['Ctrl + Click (in Script)', 'Jump straight to symbol documentation in Live Help'],
+  ['Ctrl + K', 'Open Command Palette (jump to entities, assets, docs & actions)'],
+  ['Ctrl + S', 'Save scene, prefab, or script & hot-reload server'],
+  ['Ctrl + Shift + S', 'Save all dirty scripts (in Script Editor)'],
+  ['Ctrl + Z / Ctrl + Y', 'Undo / Redo edit'],
+  ['Q / W / E / R', 'Hand (Pan) / Move / Rotate / Scale tools'],
+  ['B', 'Toggle Tile / Stamp Paint Brush (Left paint, Right erase)'],
+  ['Alt + Drag', 'Instant-duplicate entity while moving'],
+  ['Shift + Drag', 'Lock move drag to X or Y axis'],
+  ['Shift + Click / Drag Box', 'Multi-select entities in Viewport or Hierarchy'],
+  ['Ctrl + C / Ctrl + V', 'Copy & paste entities (works across scenes)'],
+  ['Ctrl + D / Ctrl + A', 'Duplicate selected / Select all unlocked entities'],
+  ['Arrow Keys (+ Shift)', 'Nudge selected entities by grid step (or 0.1u)'],
+  ['F2 / Double-Click', 'Inline rename entity in Hierarchy'],
   ['F', 'Frame selected entity in viewport'],
-  ['Delete / Backspace', 'Delete selected entity or UI element'],
-  ['Space + Drag / Middle or Right Drag', 'Pan viewport camera'],
+  ['Delete / Backspace', 'Delete selected entity subtree or UI element'],
+  ['Space + Drag / Right Drag', 'Pan viewport (quick right-click opens menu)'],
   ['Mouse Wheel', 'Zoom viewport toward cursor'],
-  ['?', 'Open keyboard shortcuts'],
+  ['?', 'Toggle keyboard shortcuts'],
 ];
 
 export default function ShortcutsModal({ open, onClose }) {
@@ -26,7 +37,7 @@ export default function ShortcutsModal({ open, onClose }) {
             <X size={16} />
           </button>
         </div>
-        <div className="ed-modal-body">
+        <div className="ed-modal-body ed-modal-scroll">
           <div className="ed-shortcuts-list">
             {SHORTCUTS.map(([keys, desc]) => (
               <div key={keys} className="ed-shortcut-row">

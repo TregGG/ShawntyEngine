@@ -125,6 +125,11 @@ class Tester:
         raises(ValueError, lambda: shawnty.after(-1, lambda: None), "negative delay")
         raises(RuntimeError, lambda: shawnty.get_players()[0].destroy(), "destroying a player")
         raises(AttributeError, lambda: shawnty.create_entity("X", unknown=1) if False else made.nope, "unknown attribute")
+        shawnty.set_hud("score", "Score: 100", 24, 24, color=(1.0, 0.9, 0.2), scale=1.2)
+        shawnty.set_hud("hp", "HP: 100", 24, 60, player=shawnty.get_players()[0])
+        shawnty.clear_hud("score")
+        raises(ValueError, lambda: shawnty.set_hud("", "bad"), "empty hud id")
+        raises(ValueError, lambda: shawnty.set_hud("x", "bad", math.nan, 0), "NaN hud coord")
         print("BASICS ok")
 
         self.log = []

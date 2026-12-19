@@ -21,6 +21,9 @@ public:
                       bool isTrigger = false)
         : m_LocalOffset(localOffset), m_LocalSize(localSize), m_IsTrigger(isTrigger) {}
 
+    uint8_t GetLayer() const { return m_Layer; }
+    void SetLayer(uint8_t layer) { m_Layer = layer & 31; }
+
     uint32_t GetLayerMask() const { return m_LayerMask; }
     void SetLayerMask(uint32_t mask) { m_LayerMask = mask; }
 
@@ -70,6 +73,7 @@ private:
     glm::vec2 m_LocalSize;
     bool m_IsTrigger;
     bool m_AutoBounds = false;
+    uint8_t m_Layer = 0; // Physics layer index (0..31, configured in Project Settings)
     uint32_t m_LayerMask = 0xFFFFFFFF; // Defaults to accepting all collisions
     TriggerCallback m_OnTriggerEnter;
     TriggerCallback m_OnTriggerExit;

@@ -1,5 +1,4 @@
 import { useState, useRef, useEffect } from 'react';
-import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
   Save,
@@ -25,10 +24,35 @@ import {
   WifiOff,
   FilePlus2,
   X,
+  Hand,
+  Move,
+  RotateCw,
+  Maximize2,
+  Paintbrush,
+  Eye,
+  Play,
+  Square as StopIcon,
+  RotateCcw,
+  Radio,
+  Users,
+  Search,
+  Terminal,
+  BookOpen,
 } from 'lucide-react';
+
+const GRID_STEPS = [0.1, 0.25, 0.5, 1, 2];
+const GIZMO_ITEMS = [
+  ['grid', 'Grid'],
+  ['colliders', 'Colliders & Raycasts'],
+  ['camera', 'Camera Bounds'],
+  ['names', 'Entity Names'],
+  ['spawn', 'Player Spawn'],
+  ['animate', 'Preview Animations'],
+];
 
 export default function EditorToolbar({
   projectName,
+  onNavigateBack,
   scenes,
   currentScene,
   onSceneChange,
@@ -43,8 +67,17 @@ export default function EditorToolbar({
   canRedo,
   onUndo,
   onRedo,
+  tool,
+  onToolChange,
   snapEnabled,
   onToggleSnap,
+  gridStep,
+  onGridStepChange,
+  gizmos,
+  onToggleGizmo,
+  brushAsset,
+  onBrushAssetChange,
+  assets,
   uiMode,
   onToggleUiMode,
   onQuickAdd,
@@ -53,25 +86,38 @@ export default function EditorToolbar({
   onToggleScriptEditor,
   scriptEditorOpen,
   onOpenShortcuts,
+  onOpenPalette,
+  onOpenDocs,
+  docsOpen,
   connected,
   joinAddress,
+  serverStatus,
+  serverBusy,
+  onServerAction,
+  liveWatch,
+  onToggleLiveWatch,
 }) {
   const [showNewScene, setShowNewScene] = useState(false);
   const [newSceneName, setNewSceneName] = useState('');
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [gizmoMenuOpen, setGizmoMenuOpen] = useState(false);
+  const [serverMenuOpen, setServerMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
   const addMenuRef = useRef(null);
+  const gizmoMenuRef = useRef(null);
+  const serverMenuRef = useRef(null);
 
   useEffect(() => {
-    if (!addMenuOpen) return;
+    if (!addMenuOpen && !gizmoMenuOpen && !serverMenuOpen) return;
     const onDown = (e) => {
-      if (addMenuRef.current && !addMenuRef.current.contains(e.target)) {
-        setAddMenuOpen(false);
-      }
+      if (addMenuRef.current && !addMenuRef.current.contains(e.target)) setAddMenuOpen(false);
+      if (gizmoMenuRef.current && !gizmoMenuRef.current.contains(e.target)) setGizmoMenuOpen(false);
+      if (serverMenuRef.current && !serverMenuRef.current.contains(e.target)) setServerMenuOpen(false);
     };
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
-  }, [addMenuOpen]);
+  }, [addMenuOpen, gizmoMenuOpen, serverMenuOpen]);
 
   const handleCreateScene = (e) => {
     e.preventDefault();
@@ -89,14 +135,30 @@ export default function EditorToolbar({
     setTimeout(() => setCopied(false), 1800);
   };
 
+  const handleCopyCli = () => {
+    if (!joinAddress) return;
+    navigator.clipboard?.writeText(`./bin/framework --connect ${joinAddress}`);
+    setCopiedCmd(true);
+    setTimeout(() => setCopiedCmd(false), 1800);
+  };
+
+  const isRunning = Boolean(serverStatus?.running ?? joinAddress);
+  const playerCount = Number(serverStatus?.playerCount || 0);
+
+  const brushOptions = [
+    ...(assets?.objects || []).map((n) => ({ value: `sprite:${n}`, kind: 'sprite', name: n, label: `Sprite: ${n}` })),
+    ...(assets?.prefabs || []).map((n) => ({ value: `prefab:${n}`, kind: 'prefab', name: n, label: `Prefab: ${n}` })),
+  ];
+  const brushValue = brushAsset ? `${brushAsset.kind}:${brushAsset.name}` : '';
+
   return (
     <header className="ed-toolbar" role="banner">
       {/* Left: Navigation, Project & Scene */}
       <div className="ed-toolbar-group">
-        <Link to="/dashboard" className="ed-btn ed-btn-ghost ed-btn-sm" title="Back to Dashboard">
+        <button type="button" className="ed-btn ed-btn-ghost ed-btn-sm" onClick={onNavigateBack} title="Back to Dashboard">
           <ArrowLeft size={15} />
           <span>Projects</span>
-        </Link>
+        </button>
 
         <div className="ed-divider" />
 
@@ -180,7 +242,7 @@ export default function EditorToolbar({
         )}
       </div>
 
-      {/* Center: Authoring tools */}
+      {/* Center: Unity Transform Tools, Snap/Gizmos, Mode & Authoring */}
       <div className="ed-toolbar-group">
         <div className="ed-btn-segmented">
           <button
@@ -190,7 +252,6 @@ export default function EditorToolbar({
             disabled={!canUndo}
             title="Undo (Ctrl+Z)"
             aria-label="Undo"
-            aria-keyshortcuts="Control+Z"
           >
             <Undo2 size={15} />
           </button>
@@ -201,22 +262,138 @@ export default function EditorToolbar({
             disabled={!canRedo}
             title="Redo (Ctrl+Y)"
             aria-label="Redo"
-            aria-keyshortcuts="Control+Y"
           >
             <Redo2 size={15} />
           </button>
         </div>
 
-        <button
-          type="button"
-          className={`ed-btn ed-btn-sm ${snapEnabled ? 'ed-btn-active' : 'ed-btn-ghost'}`}
-          onClick={onToggleSnap}
-          title="Toggle grid snapping (0.5 units)"
-          aria-pressed={snapEnabled}
-        >
-          <Magnet size={14} />
-          <span>Snap</span>
-        </button>
+        {/* Unity Q / W / E / R / B Tool Strip */}
+        {!uiMode && (
+          <div className="ed-btn-segmented" role="group" aria-label="Transform tools">
+            <button
+              type="button"
+              className={`ed-btn ed-btn-icon ${tool === 'hand' ? 'ed-btn-active' : 'ed-btn-ghost'}`}
+              onClick={() => onToolChange('hand')}
+              title="Hand / Pan Tool (Q)"
+              aria-label="Hand Tool"
+              aria-pressed={tool === 'hand'}
+            >
+              <Hand size={14} />
+            </button>
+            <button
+              type="button"
+              className={`ed-btn ed-btn-icon ${tool === 'move' ? 'ed-btn-active' : 'ed-btn-ghost'}`}
+              onClick={() => onToolChange('move')}
+              title="Move Tool (W) — Alt+Drag duplicates, Shift locks axis"
+              aria-label="Move Tool"
+              aria-pressed={tool === 'move'}
+            >
+              <Move size={14} />
+            </button>
+            <button
+              type="button"
+              className={`ed-btn ed-btn-icon ${tool === 'rotate' ? 'ed-btn-active' : 'ed-btn-ghost'}`}
+              onClick={() => onToolChange('rotate')}
+              title="Rotate Tool (E)"
+              aria-label="Rotate Tool"
+              aria-pressed={tool === 'rotate'}
+            >
+              <RotateCw size={14} />
+            </button>
+            <button
+              type="button"
+              className={`ed-btn ed-btn-icon ${tool === 'scale' ? 'ed-btn-active' : 'ed-btn-ghost'}`}
+              onClick={() => onToolChange('scale')}
+              title="Scale / Resize Tool (R)"
+              aria-label="Scale Tool"
+              aria-pressed={tool === 'scale'}
+            >
+              <Maximize2 size={14} />
+            </button>
+            {!editingPrefab && (
+              <button
+                type="button"
+                className={`ed-btn ed-btn-icon ${tool === 'brush' ? 'ed-btn-active' : 'ed-btn-ghost'}`}
+                onClick={() => onToolChange(tool === 'brush' ? 'move' : 'brush')}
+                title="Tile / Stamp Paint Brush (B)"
+                aria-label="Tile Paint Brush"
+                aria-pressed={tool === 'brush'}
+              >
+                <Paintbrush size={14} />
+              </button>
+            )}
+          </div>
+        )}
+
+        {tool === 'brush' && !editingPrefab && !uiMode && (
+          <select
+            className="ed-select ed-select-sm ed-brush-select"
+            aria-label="Brush stamp asset"
+            value={brushValue}
+            onChange={(e) => {
+              const opt = brushOptions.find((o) => o.value === e.target.value);
+              if (opt) onBrushAssetChange({ kind: opt.kind, name: opt.name });
+            }}
+          >
+            {brushOptions.length === 0 ? (
+              <option value="">(No sprites/prefabs)</option>
+            ) : (
+              brushOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)
+            )}
+          </select>
+        )}
+
+        {/* Snap + Grid Step */}
+        <div className="ed-snap-group">
+          <button
+            type="button"
+            className={`ed-btn ed-btn-sm ${snapEnabled ? 'ed-btn-active' : 'ed-btn-ghost'}`}
+            onClick={onToggleSnap}
+            title={`Toggle grid snapping (${gridStep} units)`}
+            aria-pressed={snapEnabled}
+          >
+            <Magnet size={14} />
+          </button>
+          <select
+            className="ed-select ed-select-xs ed-mono"
+            aria-label="Grid snap step"
+            value={gridStep}
+            onChange={(e) => onGridStepChange(Number(e.target.value))}
+            title="Grid snap step (world units)"
+          >
+            {GRID_STEPS.map((s) => (
+              <option key={s} value={s}>{s}u</option>
+            ))}
+          </select>
+        </div>
+
+        {/* Gizmos Visibility Menu */}
+        <div className="ed-dropdown" ref={gizmoMenuRef}>
+          <button
+            type="button"
+            className={`ed-btn ed-btn-sm ${gizmoMenuOpen ? 'ed-btn-active' : 'ed-btn-ghost'}`}
+            onClick={() => setGizmoMenuOpen((v) => !v)}
+            title="Toggle Viewport Gizmos"
+            aria-expanded={gizmoMenuOpen}
+          >
+            <Eye size={14} />
+            <span>Gizmos</span>
+          </button>
+          {gizmoMenuOpen && (
+            <div className="ed-menu ed-gizmo-menu" role="menu">
+              {GIZMO_ITEMS.map(([key, label]) => (
+                <label key={key} className="ed-gizmo-row">
+                  <input
+                    type="checkbox"
+                    checked={!!gizmos[key]}
+                    onChange={() => onToggleGizmo(key)}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
 
         {!editingPrefab && (
           <div className="ed-btn-segmented" role="group" aria-label="Canvas mode">
@@ -324,8 +501,35 @@ export default function EditorToolbar({
         </button>
       </div>
 
-      {/* Right: Save, Play/Join address, Status, Help */}
+      {/* Right: Command Palette, Live Watch, Save, Server Controls, Help */}
       <div className="ed-toolbar-group">
+        {onOpenPalette && (
+          <button
+            type="button"
+            className="ed-btn ed-btn-ghost ed-btn-xs ed-palette-trigger"
+            onClick={onOpenPalette}
+            title="Command Palette (Ctrl+K)"
+            aria-label="Open Command Palette"
+          >
+            <Search size={13} />
+            <kbd className="ed-kbd">Ctrl+K</kbd>
+          </button>
+        )}
+
+        {!editingPrefab && !uiMode && (
+          <button
+            type="button"
+            className={`ed-btn ed-btn-sm ${liveWatch ? 'ed-btn-live-watch' : 'ed-btn-ghost'}`}
+            onClick={onToggleLiveWatch}
+            disabled={!isRunning}
+            title={isRunning ? 'Stream live multiplayer entities from the running game server into the Viewport' : 'Start the game server to use Live Watch'}
+            aria-pressed={!!liveWatch}
+          >
+            <Radio size={14} />
+            <span>Watch</span>
+          </button>
+        )}
+
         {joinAddress && (
           <button
             type="button"
@@ -344,7 +548,6 @@ export default function EditorToolbar({
           onClick={onSave}
           disabled={saveStatus === 'saving'}
           title="Save & hot-reload game server (Ctrl+S)"
-          aria-keyshortcuts="Control+S"
         >
           <Save size={14} />
           <span>
@@ -360,13 +563,93 @@ export default function EditorToolbar({
           </span>
         </button>
 
-        <span
-          className={`ed-conn-pill ${connected ? 'is-live' : 'is-off'}`}
-          title={connected ? 'Connected to cloud sync & game server' : 'Disconnected from server'}
-        >
-          {connected ? <Wifi size={13} /> : <WifiOff size={13} />}
-          <span>{connected ? 'Live' : 'Offline'}</span>
-        </span>
+        {/* Game Server Controls Dropdown */}
+        <div className="ed-dropdown" ref={serverMenuRef}>
+          <button
+            type="button"
+            className={`ed-conn-pill ${connected && isRunning ? 'is-live' : 'is-off'}`}
+            onClick={() => setServerMenuOpen((v) => !v)}
+            title="Game server controls & player count"
+            aria-expanded={serverMenuOpen}
+          >
+            {connected && isRunning ? <Wifi size={13} /> : <WifiOff size={13} />}
+            <span>{!connected ? 'Offline' : isRunning ? 'Running' : 'Stopped'}</span>
+            {isRunning && (
+              <span className="ed-player-count" title={`${playerCount} connected ${playerCount === 1 ? 'player' : 'players'}`}>
+                <Users size={11} />
+                <span>{playerCount}</span>
+              </span>
+            )}
+            <ChevronDown size={11} />
+          </button>
+
+          {serverMenuOpen && (
+            <div className="ed-menu ed-menu-right ed-server-menu" role="menu">
+              <div className="ed-server-menu-head">
+                <span className={`ed-status-dot ${isRunning ? 'is-on' : ''}`} />
+                <span>{isRunning ? `Running (${playerCount} ${playerCount === 1 ? 'player' : 'players'})` : 'Server Stopped'}</span>
+              </div>
+              {!isRunning ? (
+                <button
+                  type="button"
+                  className="ed-menu-item"
+                  disabled={serverBusy}
+                  onClick={() => { onServerAction?.('start'); setServerMenuOpen(false); }}
+                >
+                  <Play size={13} />
+                  <span>Start Game Server</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="ed-menu-item"
+                    disabled={serverBusy}
+                    onClick={() => { onServerAction?.('restart'); setServerMenuOpen(false); }}
+                  >
+                    <RotateCcw size={13} />
+                    <span>Restart Server</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ed-menu-item is-danger"
+                    disabled={serverBusy}
+                    onClick={() => { onServerAction?.('stop'); setServerMenuOpen(false); }}
+                  >
+                    <StopIcon size={13} />
+                    <span>Stop Server</span>
+                  </button>
+                </>
+              )}
+              {joinAddress && (
+                <>
+                  <div className="ed-menu-sep" />
+                  <button type="button" className="ed-menu-item" onClick={handleCopyJoin}>
+                    {copied ? <Check size={13} className="ed-text-success" /> : <Copy size={13} />}
+                    <span>{copied ? 'Copied Address!' : 'Copy Join Address'}</span>
+                  </button>
+                  <button type="button" className="ed-menu-item" onClick={handleCopyCli}>
+                    {copiedCmd ? <Check size={13} className="ed-text-success" /> : <Terminal size={13} />}
+                    <span>{copiedCmd ? 'Copied CLI Command!' : 'Copy Launch Command'}</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {onOpenDocs && (
+          <button
+            type="button"
+            className={`ed-btn ed-btn-sm ${docsOpen ? 'ed-btn-active' : 'ed-btn-ghost'}`}
+            onClick={onOpenDocs}
+            title="Live Engine Documentation (F1)"
+            aria-pressed={!!docsOpen}
+          >
+            <BookOpen size={14} />
+            <span>Docs</span>
+          </button>
+        )}
 
         <button
           type="button"

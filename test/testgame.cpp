@@ -346,6 +346,7 @@ bool TestGame::OnInit()
                 }
                 m_NetControl->BindScene(targetScene, nullptr);
                 m_NetControl->SpawnLocalPlayer();
+                m_UIHidden = true;
             } else {
                 ENGINE_ERROR("Unknown scene requested by server: %s", sceneName.c_str());
             }
@@ -386,6 +387,27 @@ bool TestGame::OnInit()
         m_NetControl->OnServerCommandReceived = [this](const std::string& command) {
             // Can add other commands here later
             ENGINE_LOG("Received server command: %s", command.c_str());
+        };
+        m_NetControl->OnHudUpdateCallback = [this](const std::string& id, const std::string& text,
+                                                   float x, float y, float scale, float r, float g, float b) {
+            Scene* scene = m_SceneManager.GetActiveScene();
+            if (!scene) return;
+            const std::string uiName = "__hud_" + id;
+            UIObject* existing = scene->registry.FindUIElementRecursive(uiName);
+            UIText* hudText = existing ? dynamic_cast<UIText*>(existing) : nullptr;
+            if (!hudText) {
+                if (text.empty()) return;
+                auto created = std::make_unique<UIText>(scene, uiName, &m_FontEngine);
+                created->HorizontalAlign = TextAlignment::Left;
+                created->VerticalAlign = VerticalAlignment::Top;
+                hudText = created.get();
+                scene->registry.AddUIElement(std::move(created));
+            }
+            hudText->Position = glm::vec2(x, y);
+            hudText->Scale = scale;
+            hudText->Text = text;
+            hudText->TextColor = glm::vec3(r, g, b);
+            hudText->Active = !text.empty();
         };
         if (std::getenv("ENGINE_BOT") && m_AutoConnect.empty()) {
             ENGINE_LOG("Bot mode: Auto-connecting to local server");
@@ -490,11 +512,13 @@ void TestGame::OnUpdate(float deltaTime)
         }
     }
 
-    // --- Physics configuration from network settings ---
+    // --- Physics configuration from network settings (non-remote local overrides only) ---
     DataDrivenScene* activeDD = dynamic_cast<DataDrivenScene*>(m_SceneManager.GetActiveScene());
     if (activeDD && m_NetService) {
-        activeDD->GetPhysics().SetPreventPlayerPlayerPushing(m_NetService->IsPlayerPushingPrevented());
-        activeDD->GetPhysics().SetPlayersTransparent(m_NetService->IsPlayersTransparent());
+        if (!m_Remote) {
+            activeDD->GetPhysics().SetPreventPlayerPlayerPushing(m_NetService->IsPlayerPushingPrevented());
+            activeDD->GetPhysics().SetPlayersTransparent(m_NetService->IsPlayersTransparent());
+        }
         
         // Enable UDP hot reload listener only when offline (single player)
         activeDD->SetUdpListenerEnabled(m_NetService->GetMode() == NetworkMode::Offline);

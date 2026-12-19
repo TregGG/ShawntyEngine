@@ -60,7 +60,8 @@ TestPlayer::TestPlayer(Scene* scene, const std::string& name, const SpriteSheetA
     std::string prefabPath = ProjectPaths::Resolve("test_compiled/prefabs/" + prefabName + ".prefab");
 
     // Try loading the prefab dynamically using the SceneSerializer onto our existing Player category entity
-    EntityID newID = SceneSerializer::InstantiatePrefab(prefabPath, scene, assets, {0.0f, 0.0f}, nullptr, m_ID);
+    const glm::vec2 spawnPos = scene ? scene->GetSpawnPosition() : glm::vec2(0.0f, 0.0f);
+    EntityID newID = SceneSerializer::InstantiatePrefab(prefabPath, scene, assets, spawnPos, nullptr, m_ID);
     
     if (newID != 0) {
         m_ID = newID;
@@ -70,7 +71,7 @@ TestPlayer::TestPlayer(Scene* scene, const std::string& name, const SpriteSheetA
         // m_ID already exists (created by GameObject); just fill it in
         
         TransformComponent pt;
-        pt.position = glm::vec2(0.0f, 5.0f);
+        pt.position = spawnPos;
         pt.size = glm::vec2(1.0f, 1.0f);
         scene->registry.AddComponent<TransformComponent>(m_ID, pt);
 

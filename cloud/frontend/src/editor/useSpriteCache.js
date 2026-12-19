@@ -10,12 +10,14 @@ export function useSpriteCache(projectId, assets) {
   const texturesRef = useRef({});      // textureName -> { url, image }
   const sheetsRef = useRef({});        // sheetName -> { texture, frames }
   const objectsRef = useRef({});       // objectId -> { spritesheet, animations }
+  const animsRef = useRef({});         // animName -> [{ name, frames: [{ frame, duration }] }]
 
   const refresh = useCallback(async () => {
     if (!projectId || !assets) return;
 
     const objectNames = assets.objects || [];
     const sheetNames = assets.spritesheets || [];
+    const animNames = assets.animations || [];
     const textureNames = assets.textures || [];
 
     const nextObjects = {};
@@ -42,6 +44,17 @@ export function useSpriteCache(projectId, assets) {
       })
     );
     sheetsRef.current = nextSheets;
+
+    const nextAnims = {};
+    await Promise.all(
+      animNames.map(async (name) => {
+        try {
+          const data = await editorApi.getAsset(projectId, 'animations', name);
+          if (Array.isArray(data.clips)) nextAnims[name] = data.clips;
+        } catch { /* ignore */ }
+      })
+    );
+    animsRef.current = nextAnims;
 
     const allTexNames = new Set(textureNames);
     Object.values(nextSheets).forEach(s => { if (s.texture) allTexNames.add(s.texture); });
@@ -98,12 +111,35 @@ export function useSpriteCache(projectId, assets) {
     return { image: tex.image, url: tex.url, frame, sheetName, textureName: texName, totalFrames: sheet?.frames?.length || 1 };
   }, []);
 
+  const resolveAnimatedFrame = useCallback((objectId, clipName, elapsedSec, speed = 1, loop = true) => {
+    if (!objectId) return null;
+    const obj = objectsRef.current[objectId];
+    const animName = obj?.animations || objectId;
+    const clips = animsRef.current[animName];
+    if (!Array.isArray(clips) || clips.length === 0) return null;
+    const clip = (clipName && clips.find((c) => c.name === clipName)) || clips[0];
+    if (!clip?.frames?.length) return null;
+    const durations = clip.frames.map((f) => Math.max(0.02, Number(f.duration) || 0.1));
+    const total = durations.reduce((a, b) => a + b, 0);
+    if (total <= 0) return clip.frames[0].frame ?? 0;
+    const scaled = Math.max(0, elapsedSec * Math.max(0, Number(speed) || 1));
+    const t = loop ? (scaled % total) : Math.min(scaled, total - 1e-4);
+    let acc = 0;
+    for (let i = 0; i < clip.frames.length; i++) {
+      acc += durations[i];
+      if (t <= acc) return clip.frames[i].frame ?? i;
+    }
+    return clip.frames[clip.frames.length - 1].frame ?? 0;
+  }, []);
+
   return {
     version,
     refresh,
     resolveSprite,
+    resolveAnimatedFrame,
     getTextureUrl: (name) => texturesRef.current[name]?.url || null,
     getSheet: (name) => sheetsRef.current[name] || null,
     getObject: (name) => objectsRef.current[name] || null,
+    getClips: (name) => animsRef.current[name] || [],
   };
 }

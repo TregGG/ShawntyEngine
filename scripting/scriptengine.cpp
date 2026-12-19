@@ -200,15 +200,66 @@ void ScriptEngine::AttachScript(EntityID entity, const ScriptComponent& scriptCo
             py::object cls = module.attr(entry.className.c_str());
             py::object instance = cls();
 
+            py::module_ shawnty_mod = py::module_::import("shawnty");
             if (!entry.properties.empty()) {
                 py::module_ json_mod = py::module_::import("json");
+                py::object vec2Type = shawnty_mod.attr("Vec2");
                 for (const auto& [key, value] : entry.properties) {
                     try {
                         py::object parsed = json_mod.attr("loads")(value);
+                        if (py::isinstance<py::list>(parsed) && py::len(parsed) == 2 &&
+                            py::hasattr(instance, key.c_str()) &&
+                            py::isinstance(py::getattr(instance, key.c_str()), vec2Type)) {
+                            py::list l = parsed.cast<py::list>();
+                            parsed = vec2Type(l[0].cast<float>(), l[1].cast<float>());
+                        }
                         py::setattr(instance, key.c_str(), parsed);
                     } catch (...) {
                         py::setattr(instance, key.c_str(), py::cast(value));
                     }
+                }
+            }
+
+            // Hydrate shawnty.Raycast annotated reference fields into live RaycastProxy objects
+            if (py::hasattr(cls, "__annotations__")) {
+                py::object raycastType = shawnty_mod.attr("Raycast");
+                py::dict annotations = cls.attr("__annotations__").cast<py::dict>();
+                for (auto item : annotations) {
+                    std::string key = py::str(item.first);
+                    py::handle ann = item.second;
+                    bool isRaycastAnn = ann.is(raycastType);
+                    if (!isRaycastAnn && py::isinstance<py::str>(ann)) {
+                        std::string annStr = ann.cast<std::string>();
+                        isRaycastAnn = (annStr == "shawnty.Raycast" || annStr == "Raycast" ||
+                                        annStr == "Optional[shawnty.Raycast]" || annStr == "Optional[Raycast]");
+                    }
+                    if (!isRaycastAnn) continue;
+
+                    py::object curVal = py::hasattr(instance, key.c_str())
+                        ? py::getattr(instance, key.c_str())
+                        : py::object(py::none());
+                    if (py::isinstance<RaycastProxy>(curVal)) continue;
+
+                    std::string rayName;
+                    if (py::isinstance<py::str>(curVal)) {
+                        rayName = curVal.cast<std::string>();
+                    }
+                    py::object resolved = py::none();
+                    if (!rayName.empty() && m_Registry->HasComponent<RaycastComponent>(entity)) {
+                        const auto& rc = m_Registry->GetComponent<RaycastComponent>(entity);
+                        for (size_t ri = 0; ri < rc.raycasts.size(); ++ri) {
+                            if (rc.raycasts[ri].name == rayName) {
+                                resolved = py::cast(RaycastProxy{m_Registry, entity, ri});
+                                break;
+                            }
+                        }
+                        if (resolved.is_none()) {
+                            ENGINE_WARN("Script %s.%s field '%s' references unknown raycast '%s' on entity %u",
+                                        entry.scriptPath.c_str(), entry.className.c_str(),
+                                        key.c_str(), rayName.c_str(), entity);
+                        }
+                    }
+                    py::setattr(instance, key.c_str(), resolved);
                 }
             }
 

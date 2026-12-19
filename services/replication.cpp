@@ -149,11 +149,23 @@ namespace
         o.Signed(l.height);
         if (l.flags & NetLook::kController) {
             o.Value(l.controller);
+            o.Value(l.controllerFlags);
             o.Signed(l.speed);
             o.Signed(l.jump);
             o.Signed(l.acceleration);
+            o.Signed(l.damping);
             o.Signed(l.turnSpeed);
             o.Signed(l.grip);
+            o.Signed(l.fallGravity);
+            o.Signed(l.maxFallSpeed);
+            o.Signed(l.airControl);
+            o.Signed(l.coyoteTime);
+            o.Signed(l.groundCheckDist);
+            o.Signed(l.brakeForce);
+            o.Signed(l.reverseFactor);
+            o.Signed(l.minSteerSpeed);
+            o.Signed(l.rbGravityScale);
+            o.Signed(l.rbDrag);
             o.String(l.groundCategories);
         }
         if (l.flags & NetLook::kSprite) { o.String(l.sprite); o.Signed(l.frame); }
@@ -175,11 +187,23 @@ namespace
         l.height = in.Signed();
         if (l.flags & NetLook::kController) {
             l.controller = in.Value<uint8_t>();
+            l.controllerFlags = in.Value<uint8_t>();
             l.speed = in.Signed();
             l.jump = in.Signed();
             l.acceleration = in.Signed();
+            l.damping = in.Signed();
             l.turnSpeed = in.Signed();
             l.grip = in.Signed();
+            l.fallGravity = in.Signed();
+            l.maxFallSpeed = in.Signed();
+            l.airControl = in.Signed();
+            l.coyoteTime = in.Signed();
+            l.groundCheckDist = in.Signed();
+            l.brakeForce = in.Signed();
+            l.reverseFactor = in.Signed();
+            l.minSteerSpeed = in.Signed();
+            l.rbGravityScale = in.Signed();
+            l.rbDrag = in.Signed();
             l.groundCategories = in.String();
             if (l.controller > 4) in.Fail();
         }
@@ -208,6 +232,7 @@ namespace
             o.Value(s.colliderOffset.y);
             o.Value(s.colliderSize.x);
             o.Value(s.colliderSize.y);
+            o.Value(s.colliderLayer);
             o.Value(s.layerMask);
         }
     }
@@ -229,6 +254,7 @@ namespace
             s.colliderOffset.y = in.Float();
             s.colliderSize.x = in.Float();
             s.colliderSize.y = in.Float();
+            s.colliderLayer = in.Value<uint8_t>();
             s.layerMask = in.Value<uint32_t>();
         }
         return s;
@@ -279,11 +305,28 @@ NetState CaptureNetState(const EntityRegistryService& registry, EntityID e, bool
         const auto& c = registry.GetComponent<ControllerComponent>(e);
         s.look.flags |= NetLook::kController;
         s.look.controller = static_cast<uint8_t>(c.type);
+        s.look.controllerFlags = c.freeze ? NetLook::kCtrlFreeze : 0;
         s.look.speed = ToFixed(c.speed, 64.0f);
         s.look.jump = ToFixed(c.jump, 64.0f);
         s.look.acceleration = ToFixed(c.acceleration, 64.0f);
+        s.look.damping = ToFixed(c.damping, 64.0f);
         s.look.turnSpeed = ToFixed(c.turnSpeed, 64.0f);
         s.look.grip = ToFixed(c.grip, 64.0f);
+        s.look.fallGravity = ToFixed(c.fallGravity, 64.0f);
+        s.look.maxFallSpeed = ToFixed(c.maxFallSpeed, 64.0f);
+        s.look.airControl = ToFixed(c.airControl, 64.0f);
+        s.look.coyoteTime = ToFixed(c.coyoteTime, 256.0f);
+        s.look.groundCheckDist = ToFixed(c.groundCheckDist, 256.0f);
+        s.look.brakeForce = ToFixed(c.brakeForce, 64.0f);
+        s.look.reverseFactor = ToFixed(c.reverseFactor, 64.0f);
+        s.look.minSteerSpeed = ToFixed(c.minSteerSpeed, 64.0f);
+        if (registry.HasComponent<RigidBodyComponent>(e)) {
+            const auto& rb = registry.GetComponent<RigidBodyComponent>(e);
+            s.look.controllerFlags |= NetLook::kCtrlRbSync;
+            if (rb.GetUseGravity()) s.look.controllerFlags |= NetLook::kCtrlUseGravity;
+            s.look.rbGravityScale = ToFixed(rb.GetGravityScale(), 64.0f);
+            s.look.rbDrag = ToFixed(rb.GetDrag(), 64.0f);
+        }
         std::string joined;
         for (size_t i = 0; i < c.groundCategories.size(); ++i) {
             if (i > 0) joined += ',';
@@ -407,6 +450,7 @@ NetSpawn ReplicationServer::DescribeSpawn(const Entry& entry, uint32_t tick) con
         s.autoBounds = c.GetAutoBounds();
         s.colliderOffset = c.GetLocalOffset();
         s.colliderSize = c.GetLocalSize();
+        s.colliderLayer = c.GetLayer();
         s.layerMask = c.GetLayerMask();
     }
     return s;

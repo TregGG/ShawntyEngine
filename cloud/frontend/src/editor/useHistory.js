@@ -1,80 +1,104 @@
 import { useState, useCallback, useRef } from 'react';
 
-const MAX_HISTORY = 60;
+const MAX_HISTORY = 80;
+const COALESCE_MS = 650;
 
+/**
+ * Pure React-18-StrictMode-safe undo/redo history hook.
+ * Supports coalescing rapid edits to the same property (coalesceKey)
+ * so typing in an Inspector field or scrubbing a slider produces 1 undo step.
+ */
 export function useHistory(initialState) {
-  const [present, setPresent] = useState(initialState);
-  const pastRef = useRef([]);
-  const futureRef = useRef([]);
-  const [, bump] = useState(0);
+  const [stack, setStack] = useState({ past: [], present: initialState, future: [] });
+  const lastCoalesceRef = useRef({ key: null, time: 0 });
 
   const reset = useCallback((nextState) => {
-    pastRef.current = [];
-    futureRef.current = [];
-    setPresent(nextState);
-    bump(n => n + 1);
+    lastCoalesceRef.current = { key: null, time: 0 };
+    setStack({ past: [], present: nextState, future: [] });
   }, []);
 
-  // Push a new state onto history (for discrete edits)
-  const commit = useCallback((updater) => {
-    setPresent(prev => {
-      const next = typeof updater === 'function' ? updater(prev) : updater;
-      if (next === prev) return prev;
-      pastRef.current = [...pastRef.current.slice(-(MAX_HISTORY - 1)), prev];
-      futureRef.current = [];
-      bump(n => n + 1);
-      return next;
+  const commit = useCallback((updater, coalesceKey = null) => {
+    const now = Date.now();
+    const canCoalesce = Boolean(
+      coalesceKey &&
+      lastCoalesceRef.current.key === coalesceKey &&
+      now - lastCoalesceRef.current.time < COALESCE_MS
+    );
+    lastCoalesceRef.current = { key: coalesceKey, time: now };
+
+    setStack((s) => {
+      const next = typeof updater === 'function' ? updater(s.present) : updater;
+      if (next === s.present) return s;
+      if (canCoalesce && s.past.length > 0) {
+        return { past: s.past, present: next, future: [] };
+      }
+      return {
+        past: [...s.past.slice(-(MAX_HISTORY - 1)), s.present],
+        present: next,
+        future: [],
+      };
     });
   }, []);
 
-  // Mutate present without pushing history (for live canvas drag frames);
-  // call captureSnapshot() on drag start so Undo reverts the entire drag.
+  // Capture a snapshot explicitly (e.g. on first mouse-move of a drag, NOT on plain click)
   const captureSnapshot = useCallback(() => {
-    setPresent(prev => {
-      pastRef.current = [...pastRef.current.slice(-(MAX_HISTORY - 1)), prev];
-      futureRef.current = [];
-      bump(n => n + 1);
-      return prev;
-    });
+    lastCoalesceRef.current = { key: null, time: 0 };
+    setStack((s) => ({
+      past: [...s.past.slice(-(MAX_HISTORY - 1)), s.present],
+      present: s.present,
+      future: [],
+    }));
   }, []);
 
   const replace = useCallback((updater) => {
-    setPresent(prev => (typeof updater === 'function' ? updater(prev) : updater));
+    setStack((s) => {
+      const next = typeof updater === 'function' ? updater(s.present) : updater;
+      if (next === s.present) return s;
+      return { ...s, present: next };
+    });
   }, []);
 
   const undo = useCallback(() => {
-    if (pastRef.current.length === 0) return false;
-    setPresent(prev => {
-      const previous = pastRef.current[pastRef.current.length - 1];
-      pastRef.current = pastRef.current.slice(0, -1);
-      futureRef.current = [prev, ...futureRef.current.slice(0, MAX_HISTORY - 1)];
-      bump(n => n + 1);
-      return previous;
+    lastCoalesceRef.current = { key: null, time: 0 };
+    let didUndo = false;
+    setStack((s) => {
+      if (s.past.length === 0) return s;
+      didUndo = true;
+      const previous = s.past[s.past.length - 1];
+      return {
+        past: s.past.slice(0, -1),
+        present: previous,
+        future: [s.present, ...s.future.slice(0, MAX_HISTORY - 1)],
+      };
     });
-    return true;
+    return didUndo;
   }, []);
 
   const redo = useCallback(() => {
-    if (futureRef.current.length === 0) return false;
-    setPresent(prev => {
-      const next = futureRef.current[0];
-      futureRef.current = futureRef.current.slice(1);
-      pastRef.current = [...pastRef.current.slice(-(MAX_HISTORY - 1)), prev];
-      bump(n => n + 1);
-      return next;
+    lastCoalesceRef.current = { key: null, time: 0 };
+    let didRedo = false;
+    setStack((s) => {
+      if (s.future.length === 0) return s;
+      didRedo = true;
+      const next = s.future[0];
+      return {
+        past: [...s.past.slice(-(MAX_HISTORY - 1)), s.present],
+        present: next,
+        future: s.future.slice(1),
+      };
     });
-    return true;
+    return didRedo;
   }, []);
 
   return {
-    state: present,
+    state: stack.present,
     commit,
     replace,
     captureSnapshot,
     reset,
     undo,
     redo,
-    canUndo: pastRef.current.length > 0,
-    canRedo: futureRef.current.length > 0,
+    canUndo: stack.past.length > 0,
+    canRedo: stack.future.length > 0,
   };
 }

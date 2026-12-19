@@ -399,6 +399,7 @@ test('resetting a password revokes sessions; rotating a token revokes the old on
   const password = reset.stdout.trim().split('\t')[1];
   const login = await api('POST', '/auth/login', { body: { email: 'bob@example.com', password } });
   assert.equal((await api('GET', '/projects', { token: login.json.token })).status, 200);
+  bob = login.json.token;
 
   assert.equal(admin('rotate-token', project.id).status, 0);
   assert.equal((await api('GET', `/projects/by-token/${project.serverToken}/info`)).status, 404);
@@ -458,14 +459,14 @@ test('multiple scripts per entity and modular car controller run on a real serve
   const p = (await api('POST', '/projects', { token: alice, body: { name: 'MultiScriptCar' } })).json;
   const put = (type, name, content) => db.prepare('INSERT INTO assets_text (project_id, type, name, content) VALUES (?,?,?,?) ON CONFLICT(project_id, type, name) DO UPDATE SET content = excluded.content').run(p.id, type, name, content);
   put('scripts', 'alpha.py', 'class Alpha:\n    tag = "A"\n    def OnStart(self, entity, input):\n        print("ALPHA", self.tag, flush=True)\n');
-  put('scripts', 'beta.py', 'class Beta:\n    def OnStart(self, entity, input):\n        a = entity.get_script("Alpha")\n        c = entity.get_controller()\n        ok = (a is not None and a.tag == "custom" and len(entity.get_scripts()) == 2 and c is not None and c.type == "car" and abs(c.acceleration - 20.0) < 0.01 and abs(c.grip - 4.5) < 0.01)\n        print("MULTI_CAR_OK" if ok else "MULTI_CAR_FAIL", flush=True)\n');
+  put('scripts', 'beta.py', 'class Beta:\n    def OnStart(self, entity, input):\n        a = entity.get_script("Alpha")\n        c = entity.get_controller()\n        ok = (a is not None and a.tag == "custom" and len(entity.get_scripts()) == 2 and c is not None and c.type == "car" and abs(c.acceleration - 20.0) < 0.01 and abs(c.grip - 4.5) < 0.01 and abs(c.damping - 6.0) < 0.01 and abs(c.brake_force - 1.8) < 0.01 and abs(c.reverse_factor - 0.6) < 0.01 and abs(c.min_steer_speed - 0.8) < 0.01)\n        print("MULTI_CAR_OK" if ok else "MULTI_CAR_FAIL", flush=True)\n');
   const player = JSON.parse(db.prepare("SELECT content FROM assets_text WHERE project_id = ? AND name = 'player'").get(p.id).content);
   delete player.prefab.components.script;
   player.prefab.components.scripts = [
     { path: 'scripts/alpha.py', class: 'Alpha', properties: { tag: 'custom' } },
     { path: 'scripts/beta.py', class: 'Beta', properties: {} },
   ];
-  player.prefab.components.controller = { type: 'car', speed: 12, acceleration: 20, turnSpeed: 3.5, grip: 4.5 };
+  player.prefab.components.controller = { type: 'car', speed: 12, acceleration: 20, damping: 6, turnSpeed: 3.5, grip: 4.5, brakeForce: 1.8, reverseFactor: 0.6, minSteerSpeed: 0.8 };
   put('prefabs', 'player', JSON.stringify(player));
 
   gameLog = '';
@@ -477,4 +478,262 @@ test('multiple scripts per entity and modular car controller run on a real serve
   serverManager.stopServer(p.id);
   assert.match(gameLog, /log: ALPHA custom/);
   assert.match(gameLog, /log: MULTI_CAR_OK/);
+});
+
+test('genre starter templates, project rename, and project delete work cleanly', async () => {
+  // Car template
+  const carRes = await api('POST', '/projects', { token: alice, body: { name: 'Racer', template: 'car' } });
+  assert.equal(carRes.status, 200);
+  const carWs = await api('GET', `/projects/${carRes.json.id}/workspace`, { token: alice });
+  assert.equal(carWs.status, 200);
+  assert.ok(carWs.json.assets.scripts.includes('nitro.py'));
+  const carPlayer = JSON.parse((await api('GET', `/projects/${carRes.json.id}/prefabs/player`, { token: alice })).json.content);
+  assert.equal(carPlayer.prefab.components.controller.type, 'car');
+
+  // Top-down template
+  const tdRes = await api('POST', '/projects', { token: alice, body: { name: 'Arena', template: 'topdown' } });
+  assert.equal(tdRes.status, 200);
+  const tdPlayer = JSON.parse((await api('GET', `/projects/${tdRes.json.id}/prefabs/player`, { token: alice })).json.content);
+  assert.equal(tdPlayer.prefab.components.controller.type, 'topdown');
+
+  // Blank template
+  const blankRes = await api('POST', '/projects', { token: alice, body: { name: 'Blank', template: 'blank' } });
+  assert.equal(blankRes.status, 200);
+  const blankWs = await api('GET', `/projects/${blankRes.json.id}/workspace`, { token: alice });
+  assert.equal(blankWs.json.mainScene.entities.length, 0);
+
+  // Rename (owner only, non-empty)
+  assert.equal((await api('PATCH', `/projects/${blankRes.json.id}`, { token: bob, body: { name: 'Stolen' } })).status, 404);
+  assert.equal((await api('PATCH', `/projects/${blankRes.json.id}`, { token: alice, body: { name: '   ' } })).status, 400);
+  const renamed = await api('PATCH', `/projects/${blankRes.json.id}`, { token: alice, body: { name: 'Renamed Game' } });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.json.name, 'Renamed Game');
+
+  // Delete (owner only, cleans up project)
+  assert.equal((await api('DELETE', `/projects/${blankRes.json.id}`, { token: bob })).status, 404);
+  assert.equal((await api('DELETE', `/projects/${blankRes.json.id}`, { token: alice })).status, 200);
+  assert.equal((await api('GET', `/projects/${blankRes.json.id}/workspace`, { token: alice })).status, 404);
+});
+
+test('rich Python metadata exports, AST syntax check, and physics project settings work', async () => {
+  const p = (await api('POST', '/projects', { token: alice, body: { name: 'MetaCheck' } })).json;
+
+  // Save rich script using Vec2, @export_range, @export_color, @header
+  const src = [
+    'import shawnty',
+    'from shawnty import Vec2',
+    'class Boss:',
+    '    # @header("Combat")',
+    '    # @export_range(10, 500, 5) health',
+    '    health = 100',
+    '    # @export_color tint',
+    '    tint = "#ff4422"',
+    '    offset: shawnty.Vec2 = Vec2(1.5, -2.0)',
+  ].join('\n');
+  assert.equal((await api('POST', `/projects/${p.id}/scripts`, { token: alice, body: { name: 'boss.py', content: src } })).status, 200);
+  const meta = (await api('GET', `/projects/${p.id}/scripts/boss.py`, { token: alice })).json;
+  const props = meta.classes[0].properties;
+  const hp = props.find(x => x.name === 'health');
+  const tint = props.find(x => x.name === 'tint');
+  const off = props.find(x => x.name === 'offset');
+  assert.equal(hp.type, 'range');
+  assert.equal(hp.header, 'Combat');
+  assert.equal(hp.min, 10);
+  assert.equal(hp.max, 500);
+  assert.equal(hp.default, 100);
+  assert.equal(tint.type, 'color');
+  assert.equal(tint.default, '#ff4422');
+  assert.equal(off.type, 'vec2');
+  assert.deepEqual(off.default, [1.5, -2.0]);
+
+  // AST syntax check catches typos and accepts valid code
+  const okCheck = await api('POST', `/projects/${p.id}/scripts/check`, { token: alice, body: { content: src } });
+  assert.equal(okCheck.status, 200);
+  assert.equal(okCheck.json.ok, true);
+  const badCheck = await api('POST', `/projects/${p.id}/scripts/check`, { token: alice, body: { content: 'class Broken:\n    def f(self)\n        pass\n' } });
+  assert.equal(badCheck.status, 200);
+  assert.equal(badCheck.json.ok, false);
+  assert.equal(badCheck.json.line, 2);
+
+  // Physics layers + player collision rules persist into project.json
+  const saved = await api('PUT', `/projects/${p.id}/settings`, {
+    token: alice,
+    body: { physicsLayers: ['Default', 'Ground', 'Hazards'], preventPlayerPushing: false, playersTransparent: true },
+  });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.json.physicsLayers, ['Default', 'Ground', 'Hazards']);
+  assert.equal(saved.json.preventPlayerPushing, false);
+  assert.equal(saved.json.playersTransparent, true);
+  const bundle = await api('GET', `/projects/by-token/${p.serverToken}/bundle`);
+  const pj = JSON.parse(new AdmZip(bundle.buf).readAsText('project.json'));
+  assert.equal(pj.preventPlayerPushing, false);
+  assert.equal(pj.playersTransparent, true);
+});
+
+test('Raycast component, Python shawnty.Raycast references, and Physics Layer filtering work end-to-end', async () => {
+  const p = (await api('POST', '/projects', { token: alice, body: { name: 'RaycastCheck' } })).json;
+
+  const scriptSrc = [
+    'import shawnty',
+    '',
+    'class SensorBot:',
+    '    down_ray: shawnty.Raycast = "down_ray"',
+    '    # @export_raycast missed_ray',
+    '    missed_ray = "blocked_ray"',
+    '    reported = False',
+    '',
+    '    def OnUpdate(self, entity, dt, input):',
+    '        if self.reported:',
+    '            return',
+    '        self.reported = True',
+    '        hit_ok = bool(self.down_ray and self.down_ray.is_colliding())',
+    '        col_name = self.down_ray.get_collider().get_name() if hit_ok else "NONE"',
+    '        by_name = entity.get_raycast("down_ray")',
+    '        dist_ok = bool(by_name and by_name.get_distance() > 0.5)',
+    '        missed = entity.get_raycast(self.missed_ray)',
+    '        layer_filtered_ok = bool(missed and not missed.is_colliding())',
+    '        print(f"RAYTEST hit={hit_ok} col={col_name} dist={dist_ok} filtered={layer_filtered_ok}")',
+  ].join('\n');
+
+  assert.equal((await api('POST', `/projects/${p.id}/scripts`, { token: alice, body: { name: 'sensor.py', content: scriptSrc } })).status, 200);
+  const meta = (await api('GET', `/projects/${p.id}/scripts/sensor.py`, { token: alice })).json;
+  const props = meta.classes[0].properties;
+  assert.equal(props.find(x => x.name === 'down_ray')?.type, 'raycast');
+  assert.equal(props.find(x => x.name === 'down_ray')?.default, 'down_ray');
+  assert.equal(props.find(x => x.name === 'missed_ray')?.type, 'raycast');
+
+  if (!canHost) return;
+
+  const s = {
+    name: 'raycast_scene',
+    camera: { position: [0, 0], scale: 1 },
+    entities: [
+      {
+        editorId: 'floor_1',
+        name: 'GroundFloor',
+        category: 'Ground',
+        components: {
+          transform: { position: [0, -2], size: [10, 1], rotation: 0 },
+          collider: { autoBounds: true, isTrigger: false, layer: 1, layerMask: 0xFFFFFFFF },
+          rigidbody: { bodyType: 'Static' },
+        },
+      },
+      {
+        editorId: 'bot_1',
+        name: 'Bot',
+        category: 'Enemy',
+        components: {
+          transform: { position: [0, 0], size: [1, 1], rotation: 0 },
+          raycasts: [
+            { name: 'down_ray', enabled: true, offset: [0, 0], direction: [0, -1], length: 5, rotateWithEntity: true, hitTriggers: false, layerMask: 1 << 1 },
+            { name: 'blocked_ray', enabled: true, offset: [0, 0], direction: [0, -1], length: 5, rotateWithEntity: true, hitTriggers: false, layerMask: 1 << 3 },
+          ],
+          scripts: [
+            { path: 'scripts/sensor.py', class: 'SensorBot', enabled: true, properties: { down_ray: 'down_ray', missed_ray: 'blocked_ray' } },
+          ],
+        },
+      },
+    ],
+    relationships: [],
+    ui: [],
+  };
+  assert.equal((await api('PUT', `/projects/${p.id}/scenes/main`, { token: alice, body: { scene: s } })).status, 200);
+
+  gameLog = '';
+  serverManager.startServer(p.id);
+  try {
+    await waitForLog('RAYTEST hit=True col=GroundFloor dist=True filtered=True');
+  } finally {
+    serverManager.stopServer(p.id);
+  }
+});
+
+test('Phase C: asset/scene rename & duplicate, reference scanning, .spack backup, and server controls', async () => {
+  const p = (await api('POST', '/projects', { token: alice, body: { name: 'PhaseC' } })).json;
+
+  // Create prefab & script, place linked prefab instance in main scene
+  const pf = { version: 1, prefab: { name: 'Turret', category: 'Enemy', components: { transform: { position: [0, 0], size: [1, 1], rotation: 0 } } } };
+  assert.equal((await api('POST', `/projects/${p.id}/prefabs`, { token: alice, body: { name: 'turret', content: JSON.stringify(pf) } })).status, 200);
+  assert.equal((await api('POST', `/projects/${p.id}/scripts`, { token: alice, body: { name: 'ai.py', content: 'class AI:\n    pass\n' } })).status, 200);
+
+  const mainScene = {
+    name: 'main',
+    camera: { position: [0, 0], scale: 1 },
+    entities: [
+      {
+        editorId: 't1',
+        name: 'Turret 1',
+        category: 'Enemy',
+        prefabRef: 'turret',
+        components: {
+          transform: { position: [2, 1], size: [1, 1], rotation: 0 },
+          scripts: [{ path: 'scripts/ai.py', class: 'AI', properties: { spawn_pf: 'turret' } }],
+        },
+      },
+    ],
+    relationships: [],
+    ui: [],
+  };
+  assert.equal((await api('PUT', `/projects/${p.id}/scenes/main`, { token: alice, body: { scene: mainScene } })).status, 200);
+
+  // Find References finds the linked prefab & script usage
+  const pfRefs = await api('GET', `/projects/${p.id}/prefabs/turret/references`, { token: alice });
+  assert.equal(pfRefs.status, 200);
+  assert.equal(pfRefs.json.count, 1);
+  assert.equal(pfRefs.json.references[0].entityName, 'Turret 1');
+
+  const scRefs = await api('GET', `/projects/${p.id}/scripts/ai.py/references`, { token: alice });
+  assert.equal(scRefs.status, 200);
+  assert.equal(scRefs.json.count, 1);
+
+  // Rename prefab & script automatically rewrites scene references!
+  const pfRen = await api('POST', `/projects/${p.id}/prefabs/turret/rename`, { token: alice, body: { newName: 'cannon' } });
+  assert.equal(pfRen.status, 200);
+  assert.equal(pfRen.json.name, 'cannon');
+  assert.ok(pfRen.json.updatedRefs >= 1);
+
+  const scRen = await api('POST', `/projects/${p.id}/scripts/ai.py/rename`, { token: alice, body: { newName: 'turret_ai' } });
+  assert.equal(scRen.status, 200);
+  assert.equal(scRen.json.name, 'turret_ai.py');
+  assert.equal(scRen.json.updatedRefs, 1);
+
+  const reloadedMain = (await api('GET', `/projects/${p.id}/scenes/main`, { token: alice })).json.scene;
+  assert.equal(reloadedMain.entities[0].prefabRef, 'cannon');
+  assert.equal(reloadedMain.entities[0].components.scripts[0].path, 'scripts/turret_ai.py');
+  assert.equal(reloadedMain.entities[0].components.scripts[0].properties.spawn_pf, 'cannon');
+
+  // Duplicate prefab & duplicate + rename scene
+  const pfDup = await api('POST', `/projects/${p.id}/prefabs/cannon/duplicate`, { token: alice, body: {} });
+  assert.equal(pfDup.status, 200);
+  assert.equal(pfDup.json.name, 'cannon_copy');
+
+  const scDup = await api('POST', `/projects/${p.id}/scenes/main/duplicate`, { token: alice, body: {} });
+  assert.equal(scDup.status, 200);
+  assert.equal(scDup.json.name, 'main_copy');
+
+  const scRename = await api('POST', `/projects/${p.id}/scenes/main_copy/rename`, { token: alice, body: { newName: 'level_2' } });
+  assert.equal(scRename.status, 200);
+  assert.equal(scRename.json.name, 'level_2');
+
+  // Authenticated .spack backup download (owner only)
+  assert.equal((await api('GET', `/projects/${p.id}/backup`, { token: bob })).status, 404);
+  const backup = await api('GET', `/projects/${p.id}/backup`, { token: alice });
+  assert.equal(backup.status, 200);
+  const zipEntries = new AdmZip(backup.buf).getEntries().map(e => e.entryName);
+  assert.ok(zipEntries.includes('scenes/main.scene'));
+  assert.ok(zipEntries.includes('scenes/level_2.scene'));
+  assert.ok(zipEntries.includes('prefabs/cannon.prefab'));
+  assert.ok(zipEntries.includes('scripts/turret_ai.py'));
+
+  // Server status & start/stop/restart controls
+  if (canHost) {
+    const stStart = await api('POST', `/projects/${p.id}/server/start`, { token: alice });
+    assert.equal(stStart.status, 200);
+    assert.equal(stStart.json.server.running, true);
+    const stRestart = await api('POST', `/projects/${p.id}/server/restart`, { token: alice });
+    assert.equal(stRestart.status, 200);
+    assert.equal(stRestart.json.server.running, true);
+    const stStop = await api('POST', `/projects/${p.id}/server/stop`, { token: alice });
+    assert.equal(stStop.status, 200);
+  }
 });

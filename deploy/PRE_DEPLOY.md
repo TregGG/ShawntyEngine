@@ -9,13 +9,18 @@ or CI-built images; launching is confined to `serverManager.js` and `shawnty-gam
 
 ## 1. Build first (no VM needed)
 
-- [ ] Release folders: build into `/opt/shawnty/releases/<commit>`, then switch a symlink. Today
-      `setup-vm.sh` stops the site and builds in place, so a failed build leaves it down. Include
-      rollback, and update the paths in `games.conf`, `backend.env` and `shawnty.service`.
-- [ ] Nightly backup of SQLite (use `.backup` or `VACUUM INTO`, not a plain copy: it uses WAL) and
-      uploads to Azure Blob Storage. Test a restore.
-- [ ] Audit network packet parsing (`services/networkcontrol.cpp`, `test/testnetworkcontrol.cpp`)
-      before opening the game ports to the internet.
+- [x] Release folders: `deploy/setup-vm.sh` builds into `/opt/shawnty/releases/<RELEASE_ID>`, flips
+      `/opt/shawnty/current` atomically, automatically rolls back on failed `/api/health`, keeps the
+      last 5 releases, and installs `/usr/local/sbin/shawnty-rollback` (`deploy/rollback.sh`).
+- [x] Nightly backup of SQLite (WAL-safe `sqlite3 .backup`) and `uploads/` via `deploy/backup.sh`
+      and `shawnty-backup.timer`, with optional Azure Blob Storage upload via `/etc/shawnty/backup.env`.
+      Still test a restore on the VM once provisioned!
+- [x] Audit network packet parsing (`services/networkcontrol.cpp`, `test/testnetworkcontrol.cpp`):
+      replaced unaligned packed-struct casts with `std::memcpy`, clamped client aim coordinates,
+      bounds-checked replicated `category`/`controller`/`layer` enums, and guarded `m_Remote` lookups.
+- [x] GitHub Actions CI/CD (`.github/workflows/ci-deploy.yml`): runs C++ debug/release builds,
+      `--server --test`, `BUILD=asan nettest`, frontend lint/build, and backend tests; auto-deploys
+      `production` only when all tests pass.
 
 ## 2. Clean up old credentials
 

@@ -2,7 +2,7 @@ import { API_URL } from '../api';
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 
-export function useSocket(onSceneUpdate, { onAddress, onGameLog, onError } = {}) {
+export function useSocket(onSceneUpdate, { onAddress, onStatus, onLiveSnapshot, onGameLog, onError } = {}) {
   const [connected, setConnected] = useState(false);
   const socketRef = useRef(null);
 
@@ -10,8 +10,8 @@ export function useSocket(onSceneUpdate, { onAddress, onGameLog, onError } = {})
   const handlersRef = useRef({});
   useEffect(() => {
     onSceneUpdateRef.current = onSceneUpdate;
-    handlersRef.current = { onAddress, onGameLog, onError };
-  }, [onSceneUpdate, onAddress, onGameLog, onError]);
+    handlersRef.current = { onAddress, onStatus, onLiveSnapshot, onGameLog, onError };
+  }, [onSceneUpdate, onAddress, onStatus, onLiveSnapshot, onGameLog, onError]);
 
   useEffect(() => {
     const socket = io(API_URL || undefined, { withCredentials: true });
@@ -23,8 +23,15 @@ export function useSocket(onSceneUpdate, { onAddress, onGameLog, onError } = {})
       if (onSceneUpdateRef.current) onSceneUpdateRef.current(data);
     });
 
-    socket.on('joined', (info) => handlersRef.current.onAddress?.(info.address ?? null));
-    socket.on('game_status', (status) => handlersRef.current.onAddress?.(status.address));
+    socket.on('joined', (info) => {
+      handlersRef.current.onAddress?.(info.address ?? null);
+      if (info.status) handlersRef.current.onStatus?.(info.status);
+    });
+    socket.on('game_status', (status) => {
+      handlersRef.current.onAddress?.(status.address ?? null);
+      handlersRef.current.onStatus?.(status);
+    });
+    socket.on('live_snapshot', (snap) => handlersRef.current.onLiveSnapshot?.(snap));
     socket.on('game_log', (event) => handlersRef.current.onGameLog?.(event));
     socket.on('error', (err) => handlersRef.current.onError?.(err?.message));
 
@@ -33,6 +40,10 @@ export function useSocket(onSceneUpdate, { onAddress, onGameLog, onError } = {})
 
   const joinProject = useCallback((projectId, token) => {
     socketRef.current?.emit('join_project', projectId, token);
+  }, []);
+
+  const setLiveWatch = useCallback((projectId, enabled) => {
+    socketRef.current?.emit('set_live_watch', { projectId, enabled });
   }, []);
 
   // Resolves to { ok, error } once the server has accepted or rejected the update
@@ -45,5 +56,5 @@ export function useSocket(onSceneUpdate, { onAddress, onGameLog, onError } = {})
     }
   }, []);
 
-  return { connected, joinProject, sendUpdate };
+  return { connected, joinProject, setLiveWatch, sendUpdate };
 }

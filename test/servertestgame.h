@@ -37,6 +37,10 @@ private:
     ContentServer m_Content;
     std::string m_LoadedFingerprint;
     bool m_ReadyReported = false;
+    float m_SnapshotAccumulator = 0.0f;
+    float m_SnapshotHeartbeat = 0.0f;
+    std::string m_LastSnapshotPayload;
+    void EmitLiveSnapshot(DataDrivenScene* activeDD);
     std::string Fingerprint() const;
     void ReadServerSettings();
     bool PrepareReload(const std::string& scenePath);

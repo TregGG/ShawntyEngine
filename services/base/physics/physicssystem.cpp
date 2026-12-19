@@ -337,15 +337,8 @@ void PhysicsSystem::CheckCollisions() {
                     const auto& colA = m_Registry->GetComponent<ColliderComponent>(colliders[i]);
                     const auto& colB = m_Registry->GetComponent<ColliderComponent>(potentialCollisions[j]);
 
-                    // Layer handling. Assuming layer is now in SpriteComponent or we have a default. 
-                    // Let's use Layer from SpriteComponent if available, otherwise Layer::Foreground.
-                    Layer layerA = Layer::Foreground;
-                    Layer layerB = Layer::Foreground;
-                    if (m_Registry->HasComponent<SpriteComponent2D>(colliders[i])) layerA = m_Registry->GetComponent<SpriteComponent2D>(colliders[i]).layer;
-                    if (m_Registry->HasComponent<SpriteComponent2D>(potentialCollisions[j])) layerB = m_Registry->GetComponent<SpriteComponent2D>(potentialCollisions[j]).layer;
-                    
-                    uint32_t layerBitA = 1 << static_cast<int>(layerA);
-                    uint32_t layerBitB = 1 << static_cast<int>(layerB);
+                    uint32_t layerBitA = 1u << (colA.GetLayer() & 31);
+                    uint32_t layerBitB = 1u << (colB.GetLayer() & 31);
 
                     if ((colA.GetLayerMask() & layerBitB) != 0 && (colB.GetLayerMask() & layerBitA) != 0) {
                         m_Collisions.push_back({colliders[i], potentialCollisions[j], normal, depth});
@@ -514,10 +507,7 @@ bool PhysicsSystem::Raycast(const glm::vec2& start, const glm::vec2& dir, float 
             }
         }
 
-        Layer layer = Layer::Foreground;
-        if (m_Registry->HasComponent<SpriteComponent2D>(e)) layer = m_Registry->GetComponent<SpriteComponent2D>(e).layer;
-
-        uint32_t colLayerBit = 1 << static_cast<int>(layer);
+        uint32_t colLayerBit = 1u << (col.GetLayer() & 31);
         if ((layerMask & colLayerBit) == 0) continue;
 
         float t;
@@ -555,10 +545,7 @@ bool PhysicsSystem::BoxCast(const glm::vec2& start, const glm::vec2& end, const 
 
         if (!hitTriggers && col.IsTrigger()) continue;
 
-        Layer layer = Layer::Foreground;
-        if (m_Registry->HasComponent<SpriteComponent2D>(e)) layer = m_Registry->GetComponent<SpriteComponent2D>(e).layer;
-
-        uint32_t colLayerBit = 1 << static_cast<int>(layer);
+        uint32_t colLayerBit = 1u << (col.GetLayer() & 31);
         if ((layerMask & colLayerBit) == 0) continue;
 
         // Expand bounds by box half extents (Minkowski Sum)
@@ -614,10 +601,7 @@ bool PhysicsSystem::CircleCast(const glm::vec2& start, const glm::vec2& end, flo
 
         if (!hitTriggers && col.IsTrigger()) continue;
 
-        Layer layer = Layer::Foreground;
-        if (m_Registry->HasComponent<SpriteComponent2D>(e)) layer = m_Registry->GetComponent<SpriteComponent2D>(e).layer;
-
-        uint32_t colLayerBit = 1 << static_cast<int>(layer);
+        uint32_t colLayerBit = 1u << (col.GetLayer() & 31);
         if ((layerMask & colLayerBit) == 0) continue;
 
         ColliderComponent::AABB b = col.GetBounds(trans);

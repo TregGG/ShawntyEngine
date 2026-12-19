@@ -6,12 +6,12 @@ const crypto = require('crypto');
 
 const { rateLimit } = require('express-rate-limit');
 const { buildProjectBundle } = require('../services/bundler');
-const { starterScene, addStarterAssets } = require('../services/starter');
+const { starterScene, addStarterAssets, normalizeTemplate } = require('../services/starter');
 const serverManager = require('../services/serverManager');
 const { isSafeName, unwrapScene } = require('../lib/validate');
 const fs = require('fs');
 const path = require('path');
-const { uploadsDir } = require('../config');
+const { uploadsDir, runtimeDir } = require('../config');
 
 router.use('/by-token', rateLimit({ windowMs: 60 * 1000, limit: 60, standardHeaders: 'draft-8', legacyHeaders: false }));
 
@@ -64,18 +64,107 @@ router.get('/', (req, res) => {
 // Create a new project
 router.post('/', (req, res) => {
     try {
-        const name = (req.body || {}).name || "New Project";
-        if (typeof name !== 'string' || name.length > 100) return res.status(400).json({ error: "Invalid project name" });
+        const rawName = (req.body || {}).name;
+        const name = (typeof rawName === 'string' && rawName.trim()) ? rawName.trim() : "New Project";
+        if (name.length > 100) return res.status(400).json({ error: "Invalid project name" });
+        const template = normalizeTemplate((req.body || {}).template);
         const projectId = 'proj_' + crypto.randomBytes(6).toString('hex');
         const serverToken = 'token_' + crypto.randomBytes(16).toString('hex');
         
         const stmt = db.prepare('INSERT INTO projects (id, name, owner_id, server_token, scene_data, join_code) VALUES (?, ?, ?, ?, ?, ?)');
-        stmt.run(projectId, name, req.user.id, serverToken, starterScene(), db.newJoinCode());
-        addStarterAssets(projectId);
+        stmt.run(projectId, name, req.user.id, serverToken, starterScene(template), db.newJoinCode());
+        addStarterAssets(projectId, template);
         
-        res.json({ id: projectId, name, serverToken });
+        res.json({ id: projectId, name, serverToken, template });
     } catch (err) {
+        console.error(err);
         res.status(500).json({ error: "Server error" });
+    }
+});
+
+// Rename a project
+router.patch('/:id', (req, res) => {
+    try {
+        const rawName = (req.body || {}).name;
+        const name = typeof rawName === 'string' ? rawName.trim() : '';
+        if (!name || name.length > 100) return res.status(400).json({ error: "Project name must be 1 to 100 characters" });
+        const info = db.prepare('UPDATE projects SET name = ? WHERE id = ? AND owner_id = ?').run(name, req.params.id, req.user.id);
+        if (info.changes === 0) return res.status(404).json({ error: "Project not found" });
+        res.json({ id: req.params.id, name });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+// Delete a project and clean up its server, assets, and files
+router.delete('/:id', (req, res) => {
+    try {
+        const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
+        if (!project) return res.status(404).json({ error: "Project not found" });
+
+        serverManager.stopServer(project.id);
+        db.prepare('DELETE FROM assets_text WHERE project_id = ?').run(project.id);
+        db.prepare('DELETE FROM project_scenes WHERE project_id = ?').run(project.id);
+        db.prepare('DELETE FROM projects WHERE id = ? AND owner_id = ?').run(project.id, req.user.id);
+
+        try { fs.rmSync(path.join(uploadsDir, project.id), { recursive: true, force: true }); } catch { /* ignore */ }
+        try { fs.rmSync(path.join(runtimeDir, project.id), { recursive: true, force: true }); } catch { /* ignore */ }
+
+        res.json({ status: 'ok', id: project.id });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+// Authenticated .spack backup download for project owner
+router.get('/:id/backup', (req, res) => {
+    try {
+        const project = db.prepare('SELECT id, name FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
+        if (!project) return res.status(404).json({ error: "Project not found" });
+        const zipBuffer = buildProjectBundle(project.id);
+        if (!zipBuffer) return res.status(500).json({ error: "Failed to generate project backup" });
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Content-Type', 'application/zip');
+        res.setHeader('Content-Disposition', `attachment; filename="${project.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.spack"`);
+        res.send(zipBuffer);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+// Game server controls (owner only)
+router.get('/:id/server/status', (req, res) => {
+    const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
+    if (!project) return res.status(404).json({ error: "Project not found" });
+    res.json(serverManager.getStatus(project.id));
+});
+
+router.post('/:id/server/start', (req, res) => {
+    const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
+    if (!project) return res.status(404).json({ error: "Project not found" });
+    serverManager.startServer(project.id);
+    res.json({ status: 'ok', server: serverManager.getStatus(project.id) });
+});
+
+router.post('/:id/server/stop', (req, res) => {
+    const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
+    if (!project) return res.status(404).json({ error: "Project not found" });
+    serverManager.stopServer(project.id);
+    res.json({ status: 'ok', server: serverManager.getStatus(project.id) });
+});
+
+router.post('/:id/server/restart', async (req, res) => {
+    try {
+        const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
+        if (!project) return res.status(404).json({ error: "Project not found" });
+        await serverManager.restartServer(project.id);
+        res.json({ status: 'ok', server: serverManager.getStatus(project.id) });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to restart server" });
     }
 });
 
@@ -108,6 +197,23 @@ router.get('/:id/scene', (req, res) => {
 });
 
 const DEFAULT_CATEGORIES = ['Environment', 'Ground', 'Player', 'Enemy', 'Projectile'];
+const DEFAULT_PHYSICS_LAYERS = ['Default', 'Ground', 'Player', 'Enemy', 'Projectile', 'Trigger', 'FX', 'Water'];
+
+function sanitizePhysicsLayers(raw) {
+    if (!Array.isArray(raw)) return null;
+    const cleaned = [];
+    const seen = new Set();
+    for (const item of raw) {
+        if (typeof item !== 'string') continue;
+        const name = item.trim();
+        if (!name || name.length > 32 || !/^[A-Za-z][A-Za-z0-9 _-]{0,31}$/.test(name)) continue;
+        if (seen.has(name)) continue;
+        seen.add(name);
+        cleaned.push(name);
+        if (cleaned.length >= 16) break;
+    }
+    return cleaned.length > 0 ? cleaned : DEFAULT_PHYSICS_LAYERS;
+}
 
 function sanitizeCategories(raw) {
     if (!Array.isArray(raw)) return null;
@@ -161,6 +267,9 @@ router.get('/:id/settings', (req, res) => {
             defaultPlayerPrefab: parsed.defaultPlayerPrefab ?? 'player',
             initialScene: parsed.initialScene ?? 'main',
             categories: sanitizeCategories(parsed.categories) || DEFAULT_CATEGORIES,
+            physicsLayers: sanitizePhysicsLayers(parsed.physicsLayers) || DEFAULT_PHYSICS_LAYERS,
+            preventPlayerPushing: parsed.preventPlayerPushing !== false,
+            playersTransparent: !!parsed.playersTransparent,
             assetTree: parsed.assetTree || null,
         });
     } catch (err) {
@@ -198,12 +307,28 @@ router.put('/:id/settings', (req, res) => {
             if (!clean) return res.status(400).json({ error: "Invalid categories" });
             current.categories = clean;
         }
+        if (body.physicsLayers !== undefined) {
+            const clean = sanitizePhysicsLayers(body.physicsLayers);
+            if (!clean) return res.status(400).json({ error: "Invalid physicsLayers" });
+            current.physicsLayers = clean;
+        }
+        if (body.preventPlayerPushing !== undefined) {
+            current.preventPlayerPushing = Boolean(body.preventPlayerPushing);
+            reloadNeeded = true;
+        }
+        if (body.playersTransparent !== undefined) {
+            current.playersTransparent = Boolean(body.playersTransparent);
+            reloadNeeded = true;
+        }
         db.prepare('UPDATE projects SET settings = ? WHERE id = ? AND owner_id = ?').run(JSON.stringify(current), req.params.id, req.user.id);
         if (reloadNeeded) serverManager.reloadServer(req.params.id);
         res.json({
             defaultPlayerPrefab: current.defaultPlayerPrefab ?? 'player',
             initialScene: current.initialScene ?? 'main',
             categories: sanitizeCategories(current.categories) || DEFAULT_CATEGORIES,
+            physicsLayers: sanitizePhysicsLayers(current.physicsLayers) || DEFAULT_PHYSICS_LAYERS,
+            preventPlayerPushing: current.preventPlayerPushing !== false,
+            playersTransparent: !!current.playersTransparent,
             assetTree: current.assetTree || null,
         });
     } catch (err) {
@@ -294,6 +419,71 @@ router.delete('/:id/scenes/:sceneName', (req, res) => {
     }
 });
 
+router.post('/:id/scenes/:sceneName/rename', (req, res) => {
+    try {
+        const { id, sceneName } = req.params;
+        if (!isSafeName(sceneName) || sceneName === 'main') return res.status(400).json({ error: "Cannot rename main scene" });
+        const newName = String((req.body || {}).newName || '').trim().replace(/\.scene$/i, '');
+        if (!isSafeName(newName) || newName === 'main') return res.status(400).json({ error: "Invalid new scene name" });
+        const project = db.prepare('SELECT id, settings FROM projects WHERE id = ? AND owner_id = ?').get(id, req.user.id);
+        if (!project) return res.status(404).json({ error: "Project not found" });
+        if (newName === sceneName) return res.json({ status: 'ok', name: newName });
+        const info = db.prepare('UPDATE project_scenes SET name = ? WHERE project_id = ? AND name = ?').run(newName, id, sceneName);
+        if (info.changes === 0) return res.status(404).json({ error: "Scene not found" });
+
+        // Keep initialScene & assetTree placement in sync
+        try {
+            const parsed = JSON.parse(project.settings || '{}') || {};
+            let changed = false;
+            if (parsed.initialScene === sceneName) { parsed.initialScene = newName; changed = true; }
+            if (parsed.assetTree?.placements && `scene:${sceneName}` in parsed.assetTree.placements) {
+                parsed.assetTree.placements[`scene:${newName}`] = parsed.assetTree.placements[`scene:${sceneName}`];
+                delete parsed.assetTree.placements[`scene:${sceneName}`];
+                changed = true;
+            }
+            if (changed) db.prepare('UPDATE projects SET settings = ? WHERE id = ?').run(JSON.stringify(parsed), id);
+        } catch { /* ignore */ }
+
+        serverManager.reloadServer(id);
+        res.json({ status: 'ok', name: newName });
+    } catch (err) {
+        if (db.isUniqueViolation(err)) return res.status(409).json({ error: "A scene with that name already exists" });
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+router.post('/:id/scenes/:sceneName/duplicate', (req, res) => {
+    try {
+        const { id, sceneName } = req.params;
+        if (!isSafeName(sceneName)) return res.status(400).json({ error: "Invalid scene name" });
+        const project = db.prepare('SELECT id, scene_data FROM projects WHERE id = ? AND owner_id = ?').get(id, req.user.id);
+        if (!project) return res.status(404).json({ error: "Project not found" });
+        let rawData;
+        if (sceneName === 'main') {
+            rawData = project.scene_data;
+        } else {
+            const row = db.prepare('SELECT scene_data FROM project_scenes WHERE project_id = ? AND name = ?').get(id, sceneName);
+            if (!row) return res.status(404).json({ error: "Scene not found" });
+            rawData = row.scene_data;
+        }
+        const existing = new Set(['main', ...db.prepare('SELECT name FROM project_scenes WHERE project_id = ?').all(id).map(r => r.name)]);
+        let target = String((req.body || {}).newName || '').trim().replace(/\.scene$/i, '');
+        if (!target) {
+            target = `${sceneName}_copy`;
+            let n = 2;
+            while (existing.has(target)) target = `${sceneName}_copy_${n++}`;
+        }
+        if (!isSafeName(target) || target === 'main') return res.status(400).json({ error: "Invalid scene name" });
+        if (existing.has(target)) return res.status(409).json({ error: "Scene already exists" });
+        db.prepare('INSERT INTO project_scenes (project_id, name, scene_data) VALUES (?, ?, ?)').run(id, target, rawData);
+        serverManager.reloadServer(id);
+        res.json({ status: 'ok', name: target });
+    } catch (err) {
+        if (db.isUniqueViolation(err)) return res.status(409).json({ error: "Scene already exists" });
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
 // Single-request workspace bootstrap for the Editor
 router.get('/:id/workspace', (req, res) => {
     try {
@@ -322,6 +512,9 @@ router.get('/:id/workspace', (req, res) => {
                 defaultPlayerPrefab: settings.defaultPlayerPrefab ?? 'player',
                 initialScene: settings.initialScene ?? 'main',
                 categories: sanitizeCategories(settings.categories) || DEFAULT_CATEGORIES,
+                physicsLayers: sanitizePhysicsLayers(settings.physicsLayers) || DEFAULT_PHYSICS_LAYERS,
+                preventPlayerPushing: settings.preventPlayerPushing !== false,
+                playersTransparent: !!settings.playersTransparent,
                 assetTree: settings.assetTree || null,
             },
             scenes: ['main', ...extras.filter(n => n !== 'main')],

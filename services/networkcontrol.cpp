@@ -226,9 +226,60 @@ void NetworkControl::Shutdown() {}
 
 void NetworkControl::ProcessCommandString(const std::string& command) {}
 
+void NetworkControl::SetHud(const std::string& id, const std::string& text, float x, float y, float scale, float r, float g, float b, EntityID targetPlayer) {
+    if (id.empty()) return;
+    const std::string safeId = id.substr(0, sizeof(HudUpdatePacket::id) - 1);
+    const std::string safeText = text.substr(0, sizeof(HudUpdatePacket::text) - 1);
+    const float clampedScale = std::clamp(scale, 0.25f, 8.0f);
+    const float cr = std::clamp(r, 0.0f, 1.0f);
+    const float cg = std::clamp(g, 0.0f, 1.0f);
+    const float cb = std::clamp(b, 0.0f, 1.0f);
+
+    if (m_NetService && m_NetService->GetMode() == NetworkMode::Server) {
+        HudUpdatePacket pkt;
+        std::memset(&pkt, 0, sizeof(pkt));
+        pkt.header.type = PacketType::HudUpdate;
+        pkt.header.tick = m_ServerTick;
+        std::strncpy(pkt.id, safeId.c_str(), sizeof(pkt.id) - 1);
+        std::strncpy(pkt.text, safeText.c_str(), sizeof(pkt.text) - 1);
+        pkt.x = x;
+        pkt.y = y;
+        pkt.scale = clampedScale;
+        pkt.r = cr;
+        pkt.g = cg;
+        pkt.b = cb;
+
+        if (targetPlayer == 0) {
+            if (safeText.empty()) m_GlobalHud.erase(safeId);
+            else m_GlobalHud[safeId] = {safeText, x, y, clampedScale, cr, cg, cb};
+            SendToPlayers(&pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+        } else {
+            if (safeText.empty()) {
+                auto it = m_PlayerHud.find(targetPlayer);
+                if (it != m_PlayerHud.end()) it->second.erase(safeId);
+            } else {
+                m_PlayerHud[targetPlayer][safeId] = {safeText, x, y, clampedScale, cr, cg, cb};
+            }
+            for (const auto& [peer, entID] : m_PeerToEntity) {
+                if (entID == targetPlayer) {
+                    m_NetService->SendPacket(peer, 0, &pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+                    break;
+                }
+            }
+        }
+    } else if (!m_NetService || m_NetService->GetMode() == NetworkMode::Offline) {
+        if (OnHudUpdateCallback) OnHudUpdateCallback(safeId, safeText, x, y, clampedScale, cr, cg, cb);
+    }
+}
+
+void NetworkControl::ClearHud(const std::string& id, EntityID targetPlayer) {
+    SetHud(id, "", 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, targetPlayer);
+}
+
 void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
-    if (!m_NetService || size < sizeof(PacketHeader)) return;
-    PacketHeader* header = reinterpret_cast<PacketHeader*>(data);
+    if (!m_NetService || !data || size < sizeof(PacketHeader)) return;
+    PacketHeader header;
+    std::memcpy(&header, data, sizeof(header));
 
     if (m_NetService->GetMode() == NetworkMode::Server && m_ContentServer) {
         if (m_ContentServer->OnPacket(*m_NetService, peer, data, size)) return;
@@ -239,7 +290,7 @@ void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
     }
 
     if (m_NetService->GetMode() == NetworkMode::Server) {
-        if (header->type == PacketType::ClientInput && size >= sizeof(ClientInputPacket)) {
+        if (header.type == PacketType::ClientInput && size >= sizeof(ClientInputPacket)) {
             if (m_PeerToEntity.find(peer) == m_PeerToEntity.end()) {
                 EnsureReplicationScene();
                 EntityID pID = OnSpawnPlayer(peer, false);
@@ -253,6 +304,7 @@ void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
                 }
 
                 ConnectPacket welcomePacket;
+                std::memset(&welcomePacket, 0, sizeof(welcomePacket));
                 welcomePacket.header.type = PacketType::Connect;
                 welcomePacket.header.tick = m_ServerTick;
                 welcomePacket.clientEntityID = m_ReplicationServer.RegisterPlayer(*m_NetService, pID, m_ServerTick);
@@ -263,34 +315,54 @@ void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
                 if (m_Scene && dynamic_cast<DataDrivenScene*>(m_Scene)) {
                     scenePath = ProjectPaths::MakeRelative(dynamic_cast<DataDrivenScene*>(m_Scene)->GetSceneFilePath());
                 }
-                strncpy(welcomePacket.sceneName, scenePath.c_str(), sizeof(welcomePacket.sceneName));
+                strncpy(welcomePacket.sceneName, scenePath.c_str(), sizeof(welcomePacket.sceneName) - 1);
                 welcomePacket.sceneName[sizeof(welcomePacket.sceneName) - 1] = '\0';
                 
                 m_NetService->SendPacket(peer, 0, &welcomePacket, sizeof(welcomePacket), ENET_PACKET_FLAG_RELIABLE);
                 m_ReplicationServer.AddPeer(*m_NetService, peer, pID, m_ServerTick);
+                for (const auto& [hudId, item] : m_GlobalHud) {
+                    HudUpdatePacket hudPkt;
+                    std::memset(&hudPkt, 0, sizeof(hudPkt));
+                    hudPkt.header.type = PacketType::HudUpdate;
+                    hudPkt.header.tick = m_ServerTick;
+                    std::strncpy(hudPkt.id, hudId.c_str(), sizeof(hudPkt.id) - 1);
+                    std::strncpy(hudPkt.text, item.text.c_str(), sizeof(hudPkt.text) - 1);
+                    hudPkt.x = item.x;
+                    hudPkt.y = item.y;
+                    hudPkt.scale = item.scale;
+                    hudPkt.r = item.r;
+                    hudPkt.g = item.g;
+                    hudPkt.b = item.b;
+                    m_NetService->SendPacket(peer, 0, &hudPkt, sizeof(hudPkt), ENET_PACKET_FLAG_RELIABLE);
+                }
                 if (auto* scene = dynamic_cast<DataDrivenScene*>(m_Scene)) scene->NotifyPlayer(pID, true);
             }
             
-            ClientInputPacket* inputPacket = reinterpret_cast<ClientInputPacket*>(data);
-            float aimX, aimY;
-            std::memcpy(&aimX, &inputPacket->aimX, sizeof(aimX));
-            std::memcpy(&aimY, &inputPacket->aimY, sizeof(aimY));
-            if (std::isfinite(aimX) && std::isfinite(aimY)) m_Aims[peer] = {aimX, aimY};
-            m_ReplicationServer.OnAck(peer, inputPacket->epoch, inputPacket->ackSeq, inputPacket->ackBits);
-            uint32_t targetTick = inputPacket->header.tick;
+            ClientInputPacket inputPacket;
+            std::memcpy(&inputPacket, data, sizeof(inputPacket));
+            const float aimX = inputPacket.aimX;
+            const float aimY = inputPacket.aimY;
+            if (std::isfinite(aimX) && std::isfinite(aimY)) {
+                m_Aims[peer] = {
+                    std::clamp(aimX, -1e5f, 1e5f),
+                    std::clamp(aimY, -1e5f, 1e5f),
+                };
+            }
+            m_ReplicationServer.OnAck(peer, inputPacket.epoch, inputPacket.ackSeq, inputPacket.ackBits);
+            uint32_t targetTick = inputPacket.header.tick;
             auto& buffered = m_BufferedPeerInputs[peer];
             for (int i = 0; i < ClientInputPacket::kInputs; ++i) {
                 const uint32_t tick = targetTick - static_cast<uint32_t>(i);
                 // Too late to use, or further ahead than any real connection needs
                 if (tick <= m_ServerTick || tick > m_ServerTick + 240) continue;
-                uint32_t mask;
-                std::memcpy(&mask, &inputPacket->inputMasks[i], sizeof(mask));
+                const uint32_t mask = inputPacket.inputMasks[i];
                 buffered.emplace(tick, mask); // the first copy to arrive counts
             }
         }
     } else if (m_NetService->GetMode() == NetworkMode::Client) {
-        if (header->type == PacketType::Connect && size >= sizeof(ConnectPacket)) {
-            ConnectPacket* connectPacket = reinterpret_cast<ConnectPacket*>(data);
+        if (header.type == PacketType::Connect && size >= sizeof(ConnectPacket)) {
+            ConnectPacket connectPacket;
+            std::memcpy(&connectPacket, data, sizeof(connectPacket));
             
             // Clean up old state completely, because this is a fresh connection or scene transition
             m_ServerTick = 0;
@@ -302,31 +374,43 @@ void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
             m_ClientStateHistory.clear();
             m_ClientInputHistory.clear();
 
-            m_MyServerPlayerID = connectPacket->clientEntityID;
-            m_PendingEpoch = connectPacket->epoch;
-            m_PendingSceneCount = connectPacket->sceneEntityCount;
+            m_MyServerPlayerID = connectPacket.clientEntityID;
+            m_PendingEpoch = connectPacket.epoch;
+            m_PendingSceneCount = connectPacket.sceneEntityCount;
             
-            uint32_t serverTick = connectPacket->header.tick;
+            uint32_t serverTick = connectPacket.header.tick;
             m_Clock.Start(serverTick, m_NetService->GetServerPeer());
             std::fill(std::begin(m_RecentInputs), std::end(m_RecentInputs), 0);
 
-            connectPacket->sceneName[sizeof(connectPacket->sceneName) - 1] = '\0';
-            std::string sceneName(connectPacket->sceneName);
+            connectPacket.sceneName[sizeof(connectPacket.sceneName) - 1] = '\0';
+            std::string sceneName(connectPacket.sceneName);
             if (OnClientConnectedCallback) {
                 OnClientConnectedCallback(sceneName);
             } else {
                 SpawnLocalPlayer();
             }
-        } else if (header->type == PacketType::ServerCommand && size >= sizeof(ServerCommandPacket)) {
-            ServerCommandPacket* cmdPacket = reinterpret_cast<ServerCommandPacket*>(data);
-            cmdPacket->command[sizeof(cmdPacket->command) - 1] = '\0';
+        } else if (header.type == PacketType::ServerCommand && size >= sizeof(ServerCommandPacket)) {
+            ServerCommandPacket cmdPacket;
+            std::memcpy(&cmdPacket, data, sizeof(cmdPacket));
+            cmdPacket.command[sizeof(cmdPacket.command) - 1] = '\0';
             if (OnServerCommandReceived) {
-                OnServerCommandReceived(cmdPacket->command);
+                OnServerCommandReceived(cmdPacket.command);
             }
-        } else if (header->type == PacketType::TickSync) {
-            SyncClock(header->tick);
+        } else if (header.type == PacketType::HudUpdate && size >= sizeof(HudUpdatePacket)) {
+            HudUpdatePacket hudPkt;
+            std::memcpy(&hudPkt, data, sizeof(hudPkt));
+            hudPkt.id[sizeof(hudPkt.id) - 1] = '\0';
+            hudPkt.text[sizeof(hudPkt.text) - 1] = '\0';
+            if (std::isfinite(hudPkt.x) && std::isfinite(hudPkt.y) && std::isfinite(hudPkt.scale) &&
+                std::isfinite(hudPkt.r) && std::isfinite(hudPkt.g) && std::isfinite(hudPkt.b)) {
+                if (OnHudUpdateCallback) {
+                    OnHudUpdateCallback(hudPkt.id, hudPkt.text, hudPkt.x, hudPkt.y, hudPkt.scale, hudPkt.r, hudPkt.g, hudPkt.b);
+                }
+            }
+        } else if (header.type == PacketType::TickSync) {
+            SyncClock(header.tick);
         } else if (m_InGame && m_Scene && m_Replication.OnPacket(data, size, *this)) {
-            if (header->type == PacketType::NetSnapshot) SyncClock(header->tick);
+            if (header.type == PacketType::NetSnapshot) SyncClock(header.tick);
         }
     }
 }
@@ -379,6 +463,7 @@ void NetworkControl::BeginClientScene() {
 }
 
 void NetworkControl::OnNetSpawn(const NetSpawn& spawn, uint32_t tick) {
+    if (!m_Scene || m_Remote.find(spawn.netId) != m_Remote.end()) return;
     RemoteEntity remote;
     auto& registry = m_Scene->registry;
     const NetLook& look = spawn.state.look;
@@ -389,7 +474,10 @@ void NetworkControl::OnNetSpawn(const NetSpawn& spawn, uint32_t tick) {
         remote.body = true;
         if (remote.entity == 0) return;
     } else {
-        remote.entity = m_Scene->CreateEntity(static_cast<EntityCategory>(spawn.category), spawn.name);
+        const EntityCategory safeCat = spawn.category < static_cast<uint8_t>(EntityCategory::Count)
+            ? static_cast<EntityCategory>(spawn.category)
+            : EntityCategory::Environment;
+        remote.entity = m_Scene->CreateEntity(safeCat, spawn.name);
         if (!spawn.categoryName.empty()) registry.SetCategoryName(remote.entity, spawn.categoryName);
         registry.AddComponent<TransformComponent>(remote.entity);
         if (look.flags & NetLook::kSprite) registry.AddComponent<SpriteComponent2D>(remote.entity);
@@ -397,6 +485,7 @@ void NetworkControl::OnNetSpawn(const NetSpawn& spawn, uint32_t tick) {
         if (look.flags & NetLook::kCollider) {
             ColliderComponent collider(spawn.colliderOffset, spawn.colliderSize, (look.flags & NetLook::kTrigger) != 0);
             collider.SetAutoBounds(spawn.autoBounds);
+            collider.SetLayer(spawn.colliderLayer);
             collider.SetLayerMask(spawn.layerMask);
             registry.AddComponent<ColliderComponent>(remote.entity, collider);
             RigidBodyComponent rb;
@@ -444,17 +533,32 @@ void NetworkControl::OnNetDestroy(uint32_t netId) {
 }
 
 void NetworkControl::OnNetLook(uint32_t netId, const NetLook& look) {
-    RemoteEntity& remote = m_Remote[netId];
+    if (!m_Scene) return;
+    const auto it = m_Remote.find(netId);
+    if (it == m_Remote.end()) return;
+    RemoteEntity& remote = it->second;
     auto& registry = m_Scene->registry;
     const EntityID e = remote.entity;
     if (look.flags & NetLook::kController) {
         ControllerComponent c = registry.HasComponent<ControllerComponent>(e) ? registry.GetComponent<ControllerComponent>(e) : ControllerComponent();
-        c.type = static_cast<ControllerComponent::Type>(look.controller);
+        c.type = look.controller <= static_cast<uint8_t>(ControllerComponent::Type::Spaceship)
+            ? static_cast<ControllerComponent::Type>(look.controller)
+            : ControllerComponent::Type::Platformer;
+        c.freeze = (look.controllerFlags & NetLook::kCtrlFreeze) != 0;
         c.speed = look.speed / 64.0f;
         c.jump = look.jump / 64.0f;
         c.acceleration = look.acceleration / 64.0f;
+        c.damping = look.damping / 64.0f;
         c.turnSpeed = look.turnSpeed / 64.0f;
         c.grip = look.grip / 64.0f;
+        c.fallGravity = look.fallGravity / 64.0f;
+        c.maxFallSpeed = look.maxFallSpeed / 64.0f;
+        c.airControl = look.airControl / 64.0f;
+        c.coyoteTime = look.coyoteTime / 256.0f;
+        c.groundCheckDist = look.groundCheckDist / 256.0f;
+        c.brakeForce = look.brakeForce / 64.0f;
+        c.reverseFactor = look.reverseFactor / 64.0f;
+        c.minSteerSpeed = look.minSteerSpeed / 64.0f;
         c.groundCategories.clear();
         if (!look.groundCategories.empty()) {
             size_t start = 0;
@@ -469,7 +573,17 @@ void NetworkControl::OnNetLook(uint32_t netId, const NetLook& look) {
             }
         }
         registry.AddComponent<ControllerComponent>(e, c);
-        if (e == m_MyLocalPlayerID) ApplyOwnController();
+        if (e == m_MyLocalPlayerID) {
+            if ((look.controllerFlags & NetLook::kCtrlRbSync) && registry.HasComponent<RigidBodyComponent>(e)) {
+                auto& rb = registry.GetComponent<RigidBodyComponent>(e);
+                const bool useGrav = (look.controllerFlags & NetLook::kCtrlUseGravity) != 0;
+                remote.gravity = useGrav;
+                rb.SetGravityScale(look.rbGravityScale / 64.0f);
+                rb.SetDrag(look.rbDrag / 64.0f);
+                if (OwnIsPredicted()) rb.SetUseGravity(useGrav);
+            }
+            ApplyOwnController();
+        }
     }
     if (registry.HasComponent<TransformComponent>(e))
         registry.GetComponent<TransformComponent>(e).size = {look.width / 256.0f, look.height / 256.0f};
@@ -479,7 +593,9 @@ void NetworkControl::OnNetLook(uint32_t netId, const NetLook& look) {
     if ((look.flags & NetLook::kSprite) && registry.HasComponent<SpriteComponent2D>(e)) {
         auto& sprite = registry.GetComponent<SpriteComponent2D>(e);
         sprite.frameIndex = look.frame;
-        sprite.layer = static_cast<Layer>(look.layer);
+        sprite.layer = look.layer <= static_cast<uint8_t>(Layer::UI)
+            ? static_cast<Layer>(look.layer)
+            : Layer::Foreground;
         if (m_AssetManager && !look.sprite.empty() && look.sprite != sprite.objectId) {
             try {
                 sprite.spriteSheet = m_AssetManager->GetSpriteSheet(look.sprite);
@@ -511,7 +627,10 @@ void NetworkControl::OnNetLook(uint32_t netId, const NetLook& look) {
 }
 
 void NetworkControl::OnNetMotion(uint32_t netId, const NetMotion& motion, uint32_t tick) {
-    RemoteEntity& remote = m_Remote[netId];
+    if (!m_Scene) return;
+    const auto it = m_Remote.find(netId);
+    if (it == m_Remote.end()) return;
+    RemoteEntity& remote = it->second;
     auto& registry = m_Scene->registry;
     const bool own = remote.entity == m_MyLocalPlayerID;
     if ((own && OwnIsPredicted()) || !registry.HasComponent<TransformComponent>(remote.entity)) return;
@@ -600,6 +719,7 @@ void NetworkControl::OnClientDisconnected(ENetPeer* peer) {
     if (m_PeerToEntity.find(peer) != m_PeerToEntity.end()) {
         EntityID entID = m_PeerToEntity[peer];
         m_PlayerInputs.erase(entID);
+        m_PlayerHud.erase(entID);
         if (auto* scene = dynamic_cast<DataDrivenScene*>(m_Scene)) scene->NotifyPlayer(entID, false);
         OnDestroyPlayer(entID);
         m_PeerToEntity.erase(peer);
@@ -626,6 +746,8 @@ void NetworkControl::OnSceneChanged() {
     m_VelocityCorrections.clear();
     m_InGame = false;
     m_PlayerInputs.clear();
+    m_GlobalHud.clear();
+    m_PlayerHud.clear();
     m_ReplicationStale = true;
     ENGINE_LOG("NetworkControl: Cleared connection entities and ticks for scene transition.");
 }

@@ -43,6 +43,39 @@ export const editorApi = {
     request(`/api/projects/${projectId}/scenes/${encodeURIComponent(sceneName)}`, {
       method: 'DELETE',
     }),
+  renameScene: (projectId, sceneName, newName) =>
+    request(`/api/projects/${projectId}/scenes/${encodeURIComponent(sceneName)}/rename`, {
+      method: 'POST',
+      body: JSON.stringify({ newName }),
+    }),
+  duplicateScene: (projectId, sceneName, newName = '') =>
+    request(`/api/projects/${projectId}/scenes/${encodeURIComponent(sceneName)}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify(newName ? { newName } : {}),
+    }),
+
+  // Game server controls & .spack backup
+  getServerStatus: (projectId) => request(`/api/projects/${projectId}/server/status`),
+  startServer: (projectId) => request(`/api/projects/${projectId}/server/start`, { method: 'POST' }),
+  stopServer: (projectId) => request(`/api/projects/${projectId}/server/stop`, { method: 'POST' }),
+  restartServer: (projectId) => request(`/api/projects/${projectId}/server/restart`, { method: 'POST' }),
+  downloadBackup: async (projectId, fallbackName = 'project') => {
+    const token = getToken();
+    const res = await fetch(`${API_URL}/api/projects/${projectId}/backup`, {
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`Backup download failed (${res.status})`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${String(fallbackName).replace(/[^a-zA-Z0-9_-]/g, '_') || 'project'}.spack`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  },
 
   // Settings & Join code
   getSettings: (projectId) => request(`/api/projects/${projectId}/settings`),
@@ -71,6 +104,23 @@ export const editorApi = {
   deleteAsset: (projectId, type, name) =>
     request(`/api/projects/${projectId}/${type}/${encodeURIComponent(name)}`, {
       method: 'DELETE',
+    }),
+  renameAsset: (projectId, type, name, newName) =>
+    request(`/api/projects/${projectId}/${type}/${encodeURIComponent(name)}/rename`, {
+      method: 'POST',
+      body: JSON.stringify({ newName }),
+    }),
+  duplicateAsset: (projectId, type, name, newName = '') =>
+    request(`/api/projects/${projectId}/${type}/${encodeURIComponent(name)}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify(newName ? { newName } : {}),
+    }),
+  getAssetReferences: (projectId, type, name) =>
+    request(`/api/projects/${projectId}/${type}/${encodeURIComponent(name)}/references`),
+  checkScript: (projectId, content) =>
+    request(`/api/projects/${projectId}/scripts/check`, {
+      method: 'POST',
+      body: JSON.stringify({ content }),
     }),
 
   // Textures

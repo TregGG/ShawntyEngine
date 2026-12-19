@@ -21,7 +21,8 @@ enum class PacketType : uint8_t {
     // Replication (see services/replication.h)
     NetSnapshot,     // Server -> Client (unreliable)
     NetSpawn,        // Server -> Client (reliable)
-    NetDestroy       // Server -> Client (reliable)
+    NetDestroy,      // Server -> Client (reliable)
+    HudUpdate        // Server -> Client (reliable scriptable HUD text)
 };
 
 #pragma pack(push, 1)
@@ -68,6 +69,19 @@ struct EntityTransformData {
     uint32_t entityID;
     float x, y, z;
     float yaw, pitch, roll;
+};
+
+// Server -> Client: Scriptable HUD overlay element (empty text clears it)
+struct HudUpdatePacket {
+    PacketHeader header;
+    char id[32];
+    char text[160];
+    float x;
+    float y;
+    float scale;
+    float r;
+    float g;
+    float b;
 };
 
 #pragma pack(pop)

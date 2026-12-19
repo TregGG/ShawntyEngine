@@ -12,11 +12,14 @@ function sameToken(a, b) {
 
 // Game output and the join address go to editors only, not to game clients
 const editorsOf = (projectId) => `editors:${projectId}`;
+const watchersOf = (projectId) => `watch:${projectId}`;
 
 module.exports = function(io) {
     serverManager.events.on('log', (projectId, event) => io.to(editorsOf(projectId)).emit('game_log', event));
     serverManager.events.on('status', (projectId) =>
-        io.to(editorsOf(projectId)).emit('game_status', { address: serverManager.getJoinAddress(projectId) }));
+        io.to(editorsOf(projectId)).emit('game_status', serverManager.getStatus(projectId)));
+    serverManager.events.on('snapshot', (projectId, snapshot) =>
+        io.to(watchersOf(projectId)).emit('live_snapshot', snapshot));
 
     io.on('connection', (socket) => {
         // projectId -> { editor: boolean, expires: seconds | null }
@@ -48,15 +51,29 @@ module.exports = function(io) {
                 socket.join(projectId);
                 if (grant.editor) socket.join(editorsOf(projectId));
                 const server = serverManager.startServer(projectId);
+                const status = grant.editor ? serverManager.getStatus(projectId) : undefined;
                 socket.emit('joined', {
                     projectId,
                     server,
-                    address: grant.editor ? serverManager.getJoinAddress(projectId) : undefined,
+                    address: status ? status.address : undefined,
+                    status,
                     message: `Successfully joined project ${projectId}`
                 });
             } catch (err) {
                 console.error('join_project failed:', err);
                 socket.emit('error', { message: 'Server error' });
+            }
+        });
+
+        socket.on('set_live_watch', ({ projectId, enabled } = {}) => {
+            const grant = access.get(projectId);
+            if (!grant || !grant.editor) return;
+            if (enabled) {
+                socket.join(watchersOf(projectId));
+                const snap = serverManager.getLastSnapshot(projectId);
+                if (snap) socket.emit('live_snapshot', snap);
+            } else {
+                socket.leave(watchersOf(projectId));
             }
         });
 

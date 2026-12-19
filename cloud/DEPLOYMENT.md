@@ -10,8 +10,38 @@ az login
 ./deploy/deploy.sh azureuser@my-unique-name.westeurope.cloudapp.azure.com
 ```
 
-Run `deploy.sh` again to update; this stops running games. Without local Azure CLI, run
-`create-vm.sh` in Cloud Shell with `SSH_FROM=<your IP>/32` and your own SSH key.
+Run `deploy.sh` again to update; it builds into `/opt/shawnty/releases/<RELEASE_ID>` before
+flipping `/opt/shawnty/current` atomically and rolls back automatically if `/api/health` fails.
+To roll back manually at any time: `sudo /usr/local/sbin/shawnty-rollback [RELEASE_ID]`.
+Without local Azure CLI, run `create-vm.sh` in Cloud Shell with `SSH_FROM=<your IP>/32` and your own SSH key.
+
+## Automatic GitHub Actions CI/CD
+
+Pushes to `production` run `.github/workflows/ci-deploy.yml`:
+1. **Test job:** builds C++ (debug + release), runs `--server --test`, runs `make BUILD=asan nettest`, lints & builds the React frontend, and runs the full Node + sandboxed game-server backend test suite.
+2. **Deploy job (only if all tests pass on `production`):** syncs the repo to the VM, builds a fresh atomic release in `/opt/shawnty/releases/<timestamp>-<sha>`, flips `/opt/shawnty/current`, restarts `shawnty`, verifies `https://$DOMAIN/api/health`, and automatically rolls back if health fails.
+
+### Required GitHub Repository Secrets
+Add these under **GitHub → Settings → Secrets and variables → Actions**:
+- `DEPLOY_HOST` — VM public hostname or IP (e.g. `mygame.westeurope.cloudapp.azure.com`)
+- `DEPLOY_SSH_KEY` — Private SSH key authorized for `DEPLOY_USER` on the VM (generate a dedicated keypair with `ssh-keygen -t ed25519 -f shawnty_deploy -N ""` and append `shawnty_deploy.pub` to `~/.ssh/authorized_keys` on the VM)
+- `DEPLOY_USER` *(optional, default `azureuser`)* — SSH username with passwordless `sudo`
+- `DEPLOY_DOMAIN` *(optional, default `DEPLOY_HOST`)* — Public HTTPS domain served by Caddy
+- `DEPLOY_PORT` *(optional, default `22`)* — SSH port
+- `DEPLOY_SSH_KNOWN_HOSTS` *(optional)* — Output of `ssh-keyscan -H <DEPLOY_HOST>` to pin the VM host key
+
+> **Firewall note:** `create-vm.sh` restricts port 22 to your IP (`SSH_FROM`). For GitHub-hosted runners to SSH into the VM, allow SSH from GitHub Actions (or set `SSH_FROM=0.0.0.0/0` with **SSH key-only auth** / `PasswordAuthentication no` in `/etc/ssh/sshd_config`), or install a GitHub self-hosted runner on the VM.
+
+## Nightly Backups
+
+`setup-vm.sh` installs `/usr/local/sbin/shawnty-backup` and enables `shawnty-backup.timer` (daily).
+It performs a WAL-safe `sqlite3 .backup` of `/var/lib/shawnty/database.sqlite` plus `uploads/`,
+writes compressed archives to `/var/backups/shawnty` (14-day retention), and optionally uploads
+them to Azure Blob Storage if you create `/etc/shawnty/backup.env`:
+
+```bash
+AZURE_BACKUP_SAS_URL="https://<account>.blob.core.windows.net/<container>?<sas-token>"
+```
 
 | | Limit |
 |---|---|

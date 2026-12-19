@@ -1,0 +1,163 @@
+name: Test & Deploy ShawntyEngine
+
+on:
+  push:
+    branches: [production, master]
+  pull_request:
+    branches: [production, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Build & Test (C++, Network, Frontend, Backend)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install native build & test dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy \
+            build-essential pkg-config libglfw3-dev libgl1-mesa-dev libfreetype6-dev \
+            python3-dev pybind11-dev python3-pybind11 imagemagick bubblewrap sqlite3
+          # Ubuntu 24.04 restricts unprivileged userns by default; allow bwrap for sandboxed game-server tests
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Verify deploy scripts syntax
+        run: bash -n deploy/deploy.sh deploy/setup-vm.sh deploy/rollback.sh deploy/backup.sh deploy/create-vm.sh deploy/shawnty-game
+
+      - name: Build C++ engine (debug & release)
+        run: |
+          make -j"$(nproc)"
+          make -j"$(nproc)" BUILD=release
+
+      - name: Run C++ server transition test
+        run: ./bin/framework --server --test
+
+      - name: Run C++ network & packet fuzz tests (ASan + UBSan)
+        run: make -j"$(nproc)" BUILD=asan nettest
+
+      - name: Lint & build frontend
+        working-directory: cloud/frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+
+      - name: Run backend & real game-server test suite
+        working-directory: cloud/backend
+        run: |
+          npm ci
+          npm test
+
+  deploy:
+    name: Deploy to Production VM
+    needs: test
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/production'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: production-vm-deploy
+      cancel-in-progress: false
+    environment: production
+
+    steps:
+      - name: Check deployment secrets
+        id: check
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          if [[ -z "$DEPLOY_HOST" || -z "$DEPLOY_SSH_KEY" ]]; then
+            echo "Skipping deploy: set GitHub Secrets DEPLOY_HOST and DEPLOY_SSH_KEY (and optionally DEPLOY_USER, DEPLOY_DOMAIN) to enable automatic deployment."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository (with submodules)
+        if: steps.check.outputs.configured == 'true'
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure SSH key & known_hosts
+        if: steps.check.outputs.configured == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          PORT="${DEPLOY_PORT:-22}"
+          if [[ -n "$DEPLOY_SSH_KNOWN_HOSTS" ]]; then
+            printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -p "$PORT" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+          fi
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Sync source & run atomic VM release deploy
+        if: steps.check.outputs.configured == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_DOMAIN: ${{ secrets.DEPLOY_DOMAIN }}
+        run: |
+          USER="${DEPLOY_USER:-azureuser}"
+          PORT="${DEPLOY_PORT:-22}"
+          DOMAIN="${DEPLOY_DOMAIN:-$DEPLOY_HOST}"
+          RELEASE_ID="$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA::8}"
+          SSH_CMD="ssh -i ~/.ssh/id_deploy -p $PORT -o BatchMode=yes -o StrictHostKeyChecking=yes"
+
+          $SSH_CMD "$USER@$DEPLOY_HOST" 'command -v rsync >/dev/null || (sudo apt-get update -q && sudo apt-get install -qy rsync); mkdir -p ~/shawnty-src'
+          rsync -az --delete -e "$SSH_CMD" \
+            --exclude .git --exclude node_modules --exclude dist --exclude venv \
+            --exclude /obj --exclude /bin --exclude /release --exclude /asan \
+            --exclude '*.log' --exclude logs.txt --exclude .env --exclude 'database.sqlite*' \
+            --exclude /cloud/backend/uploads --exclude /cloud/backend/runtime \
+            ./ "$USER@$DEPLOY_HOST:shawnty-src/"
+
+          $SSH_CMD "$USER@$DEPLOY_HOST" "sudo DOMAIN='$DOMAIN' RELEASE_ID='$RELEASE_ID' bash shawnty-src/deploy/setup-vm.sh"
+
+      - name: Verify live HTTPS health check
+        if: steps.check.outputs.configured == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_DOMAIN: ${{ secrets.DEPLOY_DOMAIN }}
+        run: |
+          DOMAIN="${DEPLOY_DOMAIN:-$DEPLOY_HOST}"
+          for i in $(seq 1 12); do
+            if curl -fsS "https://$DOMAIN/api/health"; then
+              echo ""
+              echo "Production deploy verified at https://$DOMAIN"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "External health check failed for https://$DOMAIN/api/health" >&2
+          exit 1

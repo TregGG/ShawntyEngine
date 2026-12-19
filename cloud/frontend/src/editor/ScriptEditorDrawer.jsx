@@ -1,21 +1,49 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState } from '@codemirror/state';
-import { keymap } from '@codemirror/view';
+import { keymap, hoverTooltip } from '@codemirror/view';
 import { python } from '@codemirror/lang-python';
+import { autocompletion } from '@codemirror/autocomplete';
 import { oneDark } from '@codemirror/theme-one-dark';
-import { Code2, Save, X, Plus, BookOpen, Check, AlertCircle, Search, ChevronDown, ChevronRight } from 'lucide-react';
+import { Code2, Save, X, Plus, BookOpen, Check, AlertCircle, Search, ChevronDown, ChevronRight, PanelRight, Maximize2, HelpCircle } from 'lucide-react';
 import { editorApi } from './editorApi';
 import { SNIPPET_CATEGORIES } from './scriptSnippets';
+import { createShawntyCompletionSource } from './shawntyCompletions';
+import { lookupSymbolDoc } from './docsData';
+
+function extractSymbolAtPos(doc, pos) {
+  const line = doc.lineAt(pos);
+  const col = pos - line.from;
+  const text = line.text;
+  let start = col;
+  let end = col;
+  while (start > 0 && /[A-Za-z0-9_]/.test(text[start - 1])) start--;
+  while (end < text.length && /[A-Za-z0-9_]/.test(text[end])) end++;
+  const word = text.slice(start, end);
+  if (!word) return null;
+  let objPrefix = '';
+  if (start >= 2 && text[start - 1] === '.') {
+    let pStart = start - 1;
+    while (pStart > 0 && /[A-Za-z0-9_]/.test(text[pStart - 1])) pStart--;
+    objPrefix = text.slice(pStart, start - 1);
+  }
+  return { word, objPrefix, from: line.from + start, to: line.from + end };
+}
 
 export default function ScriptEditorDrawer({
   projectId,
   scripts,
+  assets,
+  scenes,
   activeScript,
+  jumpTo,
   onSelectScript,
   onClose,
+  onRequestConfirm,
   onCreateScript,
   onSaved,
+  onOpenDocs,
+  insertCodeRef,
 }) {
   const [contentMap, setContentMap] = useState({});   // name -> string
   const [dirtyMap, setDirtyMap] = useState({});       // name -> bool
@@ -23,6 +51,7 @@ export default function ScriptEditorDrawer({
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState(null);         // { kind: 'ok'|'error', text }
   const [showSnippets, setShowSnippets] = useState(true);
+  const [dockedSplit, setDockedSplit] = useState(false);
   const [snippetQuery, setSnippetQuery] = useState('');
   const [collapsedCats, setCollapsedCats] = useState({});
 
@@ -47,6 +76,34 @@ export default function ScriptEditorDrawer({
   const viewRef = useRef(null);
   const activeRef = useRef(activeScript);
   activeRef.current = activeScript;
+  const contentRef = useRef(contentMap);
+  contentRef.current = contentMap;
+  const openDocsRef = useRef(onOpenDocs);
+  openDocsRef.current = onOpenDocs;
+
+  const insertSnippet = useCallback((code) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    view.dispatch({
+      changes: { from, to, insert: code },
+      selection: { anchor: from + code.length },
+    });
+    view.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!insertCodeRef) return;
+    insertCodeRef.current = insertSnippet;
+    return () => {
+      if (insertCodeRef.current === insertSnippet) insertCodeRef.current = null;
+    };
+  }, [insertCodeRef, insertSnippet]);
+
+  const dirtyScripts = useMemo(
+    () => Object.entries(dirtyMap).filter(([, isDirty]) => isDirty).map(([k]) => k),
+    [dirtyMap]
+  );
 
   // Ensure an active script is selected if scripts exist
   useEffect(() => {
@@ -73,25 +130,110 @@ export default function ScriptEditorDrawer({
     return () => { alive = false; };
   }, [projectId, activeScript, contentMap]);
 
+  const jumpToLine = useCallback((lineNumber) => {
+    const view = viewRef.current;
+    if (!view || !lineNumber) return;
+    const clamped = Math.max(1, Math.min(view.state.doc.lines, lineNumber));
+    const line = view.state.doc.line(clamped);
+    view.dispatch({
+      selection: { anchor: line.from, head: line.to },
+      effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
+    });
+    view.focus();
+  }, []);
+
+  const saveOneScript = useCallback(async (name, text) => {
+    // Pure AST pre-save Python syntax check (catches syntax typos before touching the live server!)
+    try {
+      const check = await editorApi.checkScript(projectId, text);
+      if (check && check.ok === false) {
+        setStatus({ kind: 'error', text: `${name} line ${check.line}: ${check.message}` });
+        if (name === activeRef.current) jumpToLine(check.line);
+        return false;
+      }
+    } catch {
+      // If check endpoint fails, fall through to normal save
+    }
+    await editorApi.updateAsset(projectId, 'scripts', name, { content: text });
+    setContentMap((prev) => ({ ...prev, [name]: text }));
+    setDirtyMap((prev) => ({ ...prev, [name]: false }));
+    return true;
+  }, [projectId, jumpToLine]);
+
   const handleSave = useCallback(async () => {
     const name = activeRef.current;
-    if (!projectId || !name) return;
-    const text = viewRef.current ? viewRef.current.state.doc.toString() : (contentMap[name] || '');
+    if (!projectId || !name) return false;
+    const text = viewRef.current ? viewRef.current.state.doc.toString() : (contentRef.current[name] || '');
     setSaving(true);
     setStatus(null);
     try {
-      await editorApi.updateAsset(projectId, 'scripts', name, { content: text });
-      setContentMap((prev) => ({ ...prev, [name]: text }));
-      setDirtyMap((prev) => ({ ...prev, [name]: false }));
-      setStatus({ kind: 'ok', text: `Saved ${name} and reloaded server` });
-      onSaved?.(name);
-      setTimeout(() => setStatus(null), 2500);
+      const ok = await saveOneScript(name, text);
+      if (ok) {
+        setStatus({ kind: 'ok', text: `Saved ${name} and reloaded server` });
+        onSaved?.(name);
+        setTimeout(() => setStatus(null), 2500);
+      }
+      return ok;
     } catch (err) {
       setStatus({ kind: 'error', text: err.message });
+      return false;
     } finally {
       setSaving(false);
     }
-  }, [projectId, contentMap, onSaved]);
+  }, [projectId, saveOneScript, onSaved]);
+
+  const handleSaveAll = useCallback(async () => {
+    if (!projectId || dirtyScripts.length === 0) return true;
+    setSaving(true);
+    setStatus(null);
+    try {
+      for (const name of dirtyScripts) {
+        const text = name === activeRef.current && viewRef.current
+          ? viewRef.current.state.doc.toString()
+          : (contentRef.current[name] || '');
+        const ok = await saveOneScript(name, text);
+        if (!ok) return false;
+      }
+      setStatus({ kind: 'ok', text: `Saved ${dirtyScripts.length} scripts and reloaded server` });
+      onSaved?.();
+      setTimeout(() => setStatus(null), 2500);
+      return true;
+    } catch (err) {
+      setStatus({ kind: 'error', text: err.message });
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }, [projectId, dirtyScripts, saveOneScript, onSaved]);
+
+  const handleCloseAttempt = useCallback(() => {
+    if (dirtyScripts.length === 0 || !onRequestConfirm) {
+      onClose();
+      return;
+    }
+    onRequestConfirm({
+      title: 'Unsaved Script Changes',
+      message: `You have unsaved changes in ${dirtyScripts.join(', ')}. Save before closing the script editor?`,
+      confirmLabel: 'Save All & Close',
+      secondaryLabel: 'Discard & Close',
+      secondaryDanger: true,
+      cancelLabel: 'Keep Editing',
+      onConfirm: async () => {
+        const ok = await handleSaveAll();
+        if (ok) onClose();
+      },
+      onSecondary: () => onClose(),
+    });
+  }, [dirtyScripts, onRequestConfirm, onClose, handleSaveAll]);
+
+  const completionSource = useMemo(
+    () => createShawntyCompletionSource({
+      prefabs: assets?.prefabs || [],
+      scenes: scenes || [],
+      sprites: assets?.objects || [],
+    }),
+    [assets?.prefabs, assets?.objects, scenes]
+  );
 
   // Mount / rebuild CodeMirror when activeScript or its initial content loads
   const loadedText = activeScript ? contentMap[activeScript] : undefined;
@@ -106,13 +248,73 @@ export default function ScriptEditorDrawer({
           return true;
         },
       },
+      {
+        key: 'Mod-Shift-s',
+        run: () => {
+          handleSaveAll();
+          return true;
+        },
+      },
+      {
+        key: 'F1',
+        run: (view) => {
+          const sym = extractSymbolAtPos(view.state.doc, view.state.selection.main.head);
+          const hit = sym ? lookupSymbolDoc(sym.word, sym.objPrefix) : null;
+          openDocsRef.current?.(hit?.entryId || null, hit?.member || null);
+          return true;
+        },
+      },
     ]);
+
+    const docsHover = hoverTooltip((view, pos) => {
+      const sym = extractSymbolAtPos(view.state.doc, pos);
+      if (!sym) return null;
+      const hit = lookupSymbolDoc(sym.word, sym.objPrefix);
+      if (!hit) return null;
+      return {
+        pos: sym.from,
+        end: sym.to,
+        above: true,
+        create() {
+          const dom = document.createElement('div');
+          dom.className = 'cm-shawnty-hover';
+          const sigEl = document.createElement('div');
+          sigEl.className = 'cm-shawnty-hover-sig';
+          sigEl.textContent = hit.sig || hit.title;
+          const descEl = document.createElement('div');
+          descEl.className = 'cm-shawnty-hover-desc';
+          descEl.textContent = hit.desc;
+          const hintEl = document.createElement('div');
+          hintEl.className = 'cm-shawnty-hover-hint';
+          hintEl.textContent = 'Press F1 or Ctrl+Click for full docs';
+          dom.append(sigEl, descEl, hintEl);
+          return { dom };
+        },
+      };
+    });
+
+    const ctrlClickDocs = EditorView.domEventHandlers({
+      mousedown(e, view) {
+        if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return false;
+        const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+        if (pos == null) return false;
+        const sym = extractSymbolAtPos(view.state.doc, pos);
+        const hit = sym ? lookupSymbolDoc(sym.word, sym.objPrefix) : null;
+        if (!hit) return false;
+        e.preventDefault();
+        openDocsRef.current?.(hit.entryId, hit.member);
+        return true;
+      },
+    });
 
     const state = EditorState.create({
       doc: loadedText,
       extensions: [
         basicSetup,
         python(),
+        autocompletion({ override: [completionSource] }),
+        docsHover,
+        ctrlClickDocs,
         oneDark,
         saveKeymap,
         EditorView.updateListener.of((update) => {
@@ -133,33 +335,35 @@ export default function ScriptEditorDrawer({
     const view = new EditorView({ state, parent: hostRef.current });
     viewRef.current = view;
 
+    if (jumpTo && jumpTo.name === activeScript && jumpTo.line) {
+      requestAnimationFrame(() => jumpToLine(jumpTo.line));
+    }
+
     return () => {
       view.destroy();
       viewRef.current = null;
     };
     // Only re-init when switching scripts or when content first finishes loading
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeScript, loadedText === undefined]);
+  }, [activeScript, loadedText === undefined, completionSource]);
 
-  const insertSnippet = (code) => {
-    const view = viewRef.current;
-    if (!view) return;
-    const { from, to } = view.state.selection.main;
-    view.dispatch({
-      changes: { from, to, insert: code },
-      selection: { anchor: from + code.length },
-    });
-    view.focus();
-  };
+  // Jump to line when clicking a Console traceback for an already-open script
+  useEffect(() => {
+    if (jumpTo && jumpTo.name === activeScript && jumpTo.line && viewRef.current) {
+      jumpToLine(jumpTo.line);
+    }
+  }, [jumpTo, activeScript, jumpToLine]);
 
   return (
-    <div className="ed-script-overlay" role="dialog" aria-label="Python Script Editor">
-      <div className="ed-script-shell">
+    <div className={`ed-script-overlay ${dockedSplit ? 'is-docked' : ''}`} role="dialog" aria-label="Python Script Editor">
+      <div className={`ed-script-shell ${dockedSplit ? 'is-docked' : ''}`}>
         <div className="ed-script-header">
           <div className="ed-script-title">
             <Code2 size={16} className="ed-accent-icon" />
             <span>Python Script Editor</span>
-            <span className="ed-script-hint">Runs on the server; save to hot-reload live</span>
+            {!dockedSplit && (
+              <span className="ed-script-hint">Hover symbols for docs · F1 or Ctrl+Click to open reference</span>
+            )}
           </div>
 
           <div className="ed-script-header-actions">
@@ -172,6 +376,32 @@ export default function ScriptEditorDrawer({
                 <span>{status.text}</span>
               </span>
             )}
+            {onOpenDocs && (
+              <button
+                type="button"
+                className="ed-btn ed-btn-ghost ed-btn-sm"
+                onClick={() => onOpenDocs('api-shawnty', null)}
+                title="Open Live Help Reference (F1)"
+              >
+                <HelpCircle size={14} />
+                <span>Docs</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className={`ed-btn ed-btn-sm ${dockedSplit ? 'ed-btn-active' : 'ed-btn-ghost'}`}
+              onClick={() => {
+                setDockedSplit((v) => {
+                  const next = !v;
+                  if (next) setShowSnippets(false);
+                  return next;
+                });
+              }}
+              title={dockedSplit ? 'Switch to full overlay' : 'Dock to right side (keep Viewport & Console visible)'}
+            >
+              {dockedSplit ? <Maximize2 size={13} /> : <PanelRight size={14} />}
+              <span>{dockedSplit ? 'Expand' : 'Split'}</span>
+            </button>
             <button
               type="button"
               className={`ed-btn ed-btn-sm ${showSnippets ? 'ed-btn-active' : 'ed-btn-ghost'}`}
@@ -180,12 +410,24 @@ export default function ScriptEditorDrawer({
               <BookOpen size={14} />
               <span>Snippets</span>
             </button>
+            {dirtyScripts.length > 1 && (
+              <button
+                type="button"
+                className="ed-btn ed-btn-secondary ed-btn-sm"
+                disabled={saving}
+                onClick={handleSaveAll}
+                title="Save all modified scripts (Ctrl+Shift+S)"
+              >
+                <Save size={14} />
+                <span>Save All ({dirtyScripts.length})</span>
+              </button>
+            )}
             <button
               type="button"
               className="ed-btn ed-btn-primary ed-btn-sm"
               disabled={!activeScript || saving}
               onClick={handleSave}
-              title="Save script & reload server (Ctrl+S)"
+              title="Check syntax, save & reload server (Ctrl+S)"
             >
               <Save size={14} />
               <span>{saving ? 'Saving...' : dirtyMap[activeScript] ? 'Save *' : 'Save'}</span>
@@ -193,7 +435,7 @@ export default function ScriptEditorDrawer({
             <button
               type="button"
               className="ed-btn ed-btn-ghost ed-btn-icon"
-              onClick={onClose}
+              onClick={handleCloseAttempt}
               aria-label="Close script editor"
             >
               <X size={16} />

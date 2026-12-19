@@ -107,21 +107,46 @@ function parsePythonScriptMeta(content) {
     const classes = [];
     const lines = String(content || '').split(/\r?\n/);
     let current = null;
+    let pendingHeader = null;
+
+    const stripComment = (raw) => {
+        let quote = null;
+        for (let i = 0; i < raw.length; i++) {
+            const ch = raw[i];
+            if (quote) {
+                if (ch === '\\') { i++; continue; }
+                if (ch === quote) quote = null;
+            } else if (ch === '"' || ch === "'") {
+                quote = ch;
+            } else if (ch === '#') {
+                return raw.slice(0, i).trim();
+            }
+        }
+        return raw.trim();
+    };
 
     const parseDefault = (valRaw) => {
         if (/^-?\d+(?:\.\d+)?$/.test(valRaw)) return { type: 'number', value: Number(valRaw) };
         if (valRaw === 'True' || valRaw === 'False') return { type: 'boolean', value: valRaw === 'True' };
         if (/^(['"])(.*)\1$/.test(valRaw)) return { type: 'string', value: valRaw.slice(1, -1) };
         if (valRaw === 'None') return { type: 'string', value: '' };
+        const vecMatch = valRaw.match(/^(?:(?:shawnty\.)?Vec2)?\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)$/);
+        if (vecMatch) return { type: 'vec2', value: [Number(vecMatch[1]), Number(vecMatch[2])] };
+        const arrMatch = valRaw.match(/^\[\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\]$/);
+        if (arrMatch) return { type: 'vec2', value: [Number(arrMatch[1]), Number(arrMatch[2])] };
         return null;
     };
 
     const mapAnnotationType = (rawType) => {
-        const t = String(rawType || '').replace(/^shawnty\./, '').trim();
+        const unwrapped = String(rawType || '').trim().replace(/^Optional\[(.+)\]$/, '$1').trim();
+        const t = unwrapped.replace(/^shawnty\./, '').trim();
         if (t === 'Prefab') return 'prefab';
         if (t === 'Sprite') return 'sprite';
         if (t === 'Scene') return 'scene';
         if (t === 'Entity') return 'entity';
+        if (t === 'Raycast') return 'raycast';
+        if (t === 'Vec2') return 'vec2';
+        if (t === 'Color') return 'color';
         if (t === 'int' || t === 'float') return 'number';
         if (t === 'bool') return 'boolean';
         if (t === 'str') return 'string';
@@ -129,26 +154,54 @@ function parsePythonScriptMeta(content) {
     };
 
     const upsertProp = (cls, prop) => {
-        const idx = cls.properties.findIndex(p => p.name === prop.name);
-        if (idx === -1) cls.properties.push(prop);
-        else cls.properties[idx] = { ...cls.properties[idx], ...prop };
+        const withHeader = pendingHeader ? { ...prop, header: pendingHeader } : prop;
+        pendingHeader = null;
+        const idx = cls.properties.findIndex(p => p.name === withHeader.name);
+        if (idx === -1) cls.properties.push(withHeader);
+        else cls.properties[idx] = { ...cls.properties[idx], ...withHeader };
     };
 
     for (const rawLine of lines) {
         const classMatch = rawLine.match(/^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\([^)]*\))?\s*:/);
         if (classMatch) {
             current = { name: classMatch[1], properties: [] };
+            pendingHeader = null;
             classes.push(current);
             continue;
         }
         if (!current) continue;
         if (rawLine.length > 0 && !/^\s/.test(rawLine) && !rawLine.startsWith('#')) {
             current = null;
+            pendingHeader = null;
             continue;
         }
 
-        // Comment decorators: # @export_prefab var, # @export_sprite var, # @export_scene var, # @export_entity var
-        const exportKindMatch = rawLine.match(/^\s*#\s*@export_(prefab|sprite|scene|entity)\s+([A-Za-z_][A-Za-z0-9_]*)/);
+        // Section header decorator: # @header("Combat") or # @header(Combat)
+        const headerMatch = rawLine.match(/^\s*#\s*@header\(\s*['"]?([^)'"]+)['"]?\s*\)/);
+        if (headerMatch) {
+            pendingHeader = headerMatch[1].trim();
+            continue;
+        }
+
+        // Range slider decorator: # @export_range(0, 100[, 1]) var
+        const rangeMatch = rawLine.match(/^\s*#\s*@export_range\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)\s+([A-Za-z_][A-Za-z0-9_]*)/);
+        if (rangeMatch) {
+            const min = Number(rangeMatch[1]);
+            const max = Number(rangeMatch[2]);
+            const step = rangeMatch[3] ? Number(rangeMatch[3]) : (Number.isInteger(min) && Number.isInteger(max) ? 1 : 0.1);
+            upsertProp(current, { name: rangeMatch[4], type: 'range', min, max, step, default: min });
+            continue;
+        }
+
+        // Color picker decorator: # @export_color var
+        const colorMatch = rawLine.match(/^\s*#\s*@export_color\s+([A-Za-z_][A-Za-z0-9_]*)/);
+        if (colorMatch) {
+            upsertProp(current, { name: colorMatch[1], type: 'color', default: '#ffffff' });
+            continue;
+        }
+
+        // Comment decorators: # @export_prefab var, # @export_sprite var, # @export_scene var, # @export_entity var, # @export_raycast var
+        const exportKindMatch = rawLine.match(/^\s*#\s*@export_(prefab|sprite|scene|entity|raycast)\s+([A-Za-z_][A-Za-z0-9_]*)/);
         if (exportKindMatch) {
             upsertProp(current, { name: exportKindMatch[2], type: exportKindMatch[1], default: '' });
             continue;
@@ -166,15 +219,20 @@ function parsePythonScriptMeta(content) {
             continue;
         }
 
-        // Class-level annotated property: e.g. bullet_prefab: shawnty.Prefab = "bullet"
-        const typedMatch = rawLine.match(/^(?:    |\t)([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(?:=\s*(.+))?$/);
+        // Class-level annotated property: e.g. bullet_prefab: shawnty.Prefab = "bullet" or sight: Optional[shawnty.Raycast] = "sight"
+        const typedMatch = rawLine.match(/^(?:    |\t)([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z_][A-Za-z0-9_.\[\]]*)\s*(?:=\s*(.+))?$/);
         if (typedMatch && !rawLine.trim().startsWith('def ')) {
             const name = typedMatch[1];
             const mapped = mapAnnotationType(typedMatch[2]);
             if (mapped) {
-                const valRaw = typedMatch[3] ? typedMatch[3].split('#')[0].trim() : '';
+                const valRaw = typedMatch[3] ? stripComment(typedMatch[3]) : '';
                 const parsed = valRaw ? parseDefault(valRaw) : null;
-                const def = parsed ? parsed.value : (mapped === 'number' ? 0 : mapped === 'boolean' ? false : '');
+                const def = parsed ? parsed.value
+                    : mapped === 'number' ? 0
+                    : mapped === 'boolean' ? false
+                    : mapped === 'vec2' ? [0, 0]
+                    : mapped === 'color' ? '#ffffff'
+                    : '';
                 upsertProp(current, { name, type: mapped, default: def });
                 continue;
             }
@@ -184,20 +242,54 @@ function parsePythonScriptMeta(content) {
         const propMatch = rawLine.match(/^(?:    |\t)([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/);
         if (propMatch && !rawLine.trim().startsWith('def ')) {
             const name = propMatch[1];
-            const valRaw = propMatch[2].split('#')[0].trim();
+            const valRaw = stripComment(propMatch[2]);
             const parsed = parseDefault(valRaw);
             if (!parsed) continue;
             const existing = current.properties.find(p => p.name === name);
             if (existing) {
-                // Keep specialized type from @export_* comment, just fill in its default value
                 existing.default = parsed.value;
+                if (pendingHeader) {
+                    existing.header = pendingHeader;
+                    pendingHeader = null;
+                }
             } else {
-                current.properties.push({ name, type: parsed.type, default: parsed.value });
+                const item = { name, type: parsed.type, default: parsed.value };
+                if (pendingHeader) {
+                    item.header = pendingHeader;
+                    pendingHeader = null;
+                }
+                current.properties.push(item);
             }
         }
     }
     return classes;
 }
+
+// Pure AST Python syntax check (never executes user code)
+router.post('/:projectId/scripts/check', checkProjectOwnership, (req, res) => {
+    const content = (req.body || {}).content;
+    if (typeof content !== 'string' || content.length > 512 * 1024) {
+        return res.status(400).json({ error: "Invalid script content" });
+    }
+    const { execFile: execFileRaw } = require('child_process');
+    const pyCheck = `import ast, json, sys
+src = sys.stdin.read()
+try:
+    ast.parse(src)
+    print(json.dumps({"ok": True}))
+except SyntaxError as e:
+    print(json.dumps({"ok": False, "line": e.lineno or 1, "col": e.offset or 1, "message": e.msg or "Syntax error"}))
+`;
+    const child = execFileRaw('python3', ['-I', '-c', pyCheck], { timeout: 3000, maxBuffer: 64 * 1024 }, (err, stdout) => {
+        if (err) return res.json({ ok: true, skipped: true });
+        try {
+            return res.json(JSON.parse(stdout.trim()));
+        } catch {
+            return res.json({ ok: true, skipped: true });
+        }
+    });
+    child.stdin.end(content);
+});
 
 // TEXTURES
 router.get('/:projectId/textures', checkProjectOwnership, (req, res) => {
@@ -424,6 +516,260 @@ router.delete('/:projectId/:type/:name', checkProjectOwnership, (req, res) => {
         serverManager.reloadServer(projectId);
         res.json({ status: "ok" });
     } catch (err) {
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+// Helper: walk entity objects (in scene or nested prefab tree)
+function visitEntities(list, fn) {
+    if (!Array.isArray(list)) return;
+    for (const ent of list) {
+        if (!ent || typeof ent !== 'object') continue;
+        fn(ent);
+        if (Array.isArray(ent.children)) visitEntities(ent.children, fn);
+    }
+}
+
+function entityReferencesAsset(ent, type, name) {
+    const comps = ent.components || {};
+    if (type === 'objects') {
+        if (comps.sprite?.objectId === name || comps.animator?.objectId === name) return true;
+    } else if (type === 'scripts') {
+        const target = `scripts/${name}`;
+        const list = [];
+        if (Array.isArray(comps.scripts)) list.push(...comps.scripts);
+        if (comps.script && typeof comps.script === 'object') list.push(comps.script);
+        if (list.some(s => s && (s.path === target || s.path === name))) return true;
+    } else if (type === 'prefabs') {
+        if (ent.prefabRef === name) return true;
+        const list = [];
+        if (Array.isArray(comps.scripts)) list.push(...comps.scripts);
+        if (comps.script && typeof comps.script === 'object') list.push(comps.script);
+        for (const s of list) {
+            if (s?.properties && Object.values(s.properties).includes(name)) return true;
+        }
+    }
+    return false;
+}
+
+function rewriteEntityAssetRef(ent, type, oldName, newName) {
+    let changed = false;
+    const comps = ent.components || {};
+    if (type === 'objects') {
+        if (comps.sprite?.objectId === oldName) { comps.sprite.objectId = newName; changed = true; }
+        if (comps.animator?.objectId === oldName) { comps.animator.objectId = newName; changed = true; }
+    } else if (type === 'scripts') {
+        const oldPath = `scripts/${oldName}`;
+        const newPath = `scripts/${newName}`;
+        const rewrite = (s) => {
+            if (s && (s.path === oldPath || s.path === oldName)) { s.path = newPath; changed = true; }
+        };
+        if (Array.isArray(comps.scripts)) comps.scripts.forEach(rewrite);
+        if (comps.script && typeof comps.script === 'object') rewrite(comps.script);
+    } else if (type === 'prefabs') {
+        if (ent.prefabRef === oldName) { ent.prefabRef = newName; changed = true; }
+        const list = [];
+        if (Array.isArray(comps.scripts)) list.push(...comps.scripts);
+        if (comps.script && typeof comps.script === 'object') list.push(comps.script);
+        for (const s of list) {
+            if (!s?.properties) continue;
+            for (const [k, v] of Object.entries(s.properties)) {
+                if (v === oldName) { s.properties[k] = newName; changed = true; }
+            }
+        }
+    }
+    return changed;
+}
+
+// Find all references to an asset across scenes, prefabs, and project settings
+router.get('/:projectId/:type/:name/references', checkProjectOwnership, (req, res) => {
+    const { projectId, type, name } = req.params;
+    try {
+        const references = [];
+        const proj = db.prepare('SELECT scene_data, settings FROM projects WHERE id = ?').get(projectId);
+        if (proj) {
+            try {
+                const settings = JSON.parse(proj.settings || '{}') || {};
+                if (type === 'prefabs' && (settings.defaultPlayerPrefab || 'player') === name) {
+                    references.push({ kind: 'setting', name: 'Project Settings', entityName: 'Default Player Prefab' });
+                }
+            } catch { /* ignore */ }
+            try {
+                const raw = JSON.parse(proj.scene_data || '{}');
+                const mainScene = raw.scene || raw;
+                if (type === 'prefabs' && mainScene.settings?.playerPrefab === name) {
+                    references.push({ kind: 'scene', name: 'main', entityName: 'Scene Player Prefab' });
+                }
+                visitEntities(mainScene.entities, (ent) => {
+                    if (entityReferencesAsset(ent, type, name)) {
+                        references.push({ kind: 'scene', name: 'main', entityName: ent.name || 'Entity' });
+                    }
+                });
+            } catch { /* ignore */ }
+        }
+        const extraScenes = db.prepare('SELECT name, scene_data FROM project_scenes WHERE project_id = ?').all(projectId);
+        for (const row of extraScenes) {
+            try {
+                const raw = JSON.parse(row.scene_data || '{}');
+                const sc = raw.scene || raw;
+                if (type === 'prefabs' && sc.settings?.playerPrefab === name) {
+                    references.push({ kind: 'scene', name: row.name, entityName: 'Scene Player Prefab' });
+                }
+                visitEntities(sc.entities, (ent) => {
+                    if (entityReferencesAsset(ent, type, name)) {
+                        references.push({ kind: 'scene', name: row.name, entityName: ent.name || 'Entity' });
+                    }
+                });
+            } catch { /* ignore */ }
+        }
+        const prefabs = db.prepare("SELECT name, content FROM assets_text WHERE project_id = ? AND type = 'prefabs'").all(projectId);
+        for (const pf of prefabs) {
+            if (type === 'prefabs' && pf.name === name) continue;
+            try {
+                const raw = JSON.parse(pf.content || '{}');
+                const root = raw.prefab || raw;
+                visitEntities([root], (ent) => {
+                    if (entityReferencesAsset(ent, type, name)) {
+                        references.push({ kind: 'prefab', name: pf.name, entityName: ent.name || pf.name });
+                    }
+                });
+            } catch { /* ignore */ }
+        }
+        res.json({ count: references.length, references });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+// Rename an asset and automatically update references in scenes, prefabs & settings
+router.post('/:projectId/:type/:name/rename', checkProjectOwnership, (req, res) => {
+    const { projectId, type, name } = req.params;
+    let newName = String((req.body || {}).newName || '').trim();
+    if (type === 'scripts' && newName && !newName.endsWith('.py')) newName += '.py';
+    if (!isSafeName(newName)) return res.status(400).json({ error: "Invalid new name" });
+    if (newName === name) return res.json({ status: "ok", name: newName, updatedRefs: 0 });
+
+    try {
+        const existing = db.prepare('SELECT content FROM assets_text WHERE project_id = ? AND type = ? AND name = ?').get(projectId, type, name);
+        if (!existing) return res.status(404).json({ error: "Asset not found" });
+
+        db.prepare('UPDATE assets_text SET name = ? WHERE project_id = ? AND type = ? AND name = ?').run(newName, projectId, type, name);
+
+        let updatedRefs = 0;
+        const proj = db.prepare('SELECT scene_data, settings FROM projects WHERE id = ?').get(projectId);
+        if (proj) {
+            try {
+                const raw = JSON.parse(proj.scene_data || '{}');
+                const sc = raw.scene || raw;
+                let changed = false;
+                if (type === 'prefabs' && sc.settings?.playerPrefab === name) {
+                    sc.settings.playerPrefab = newName;
+                    changed = true;
+                    updatedRefs++;
+                }
+                visitEntities(sc.entities, (ent) => {
+                    if (rewriteEntityAssetRef(ent, type, name, newName)) { changed = true; updatedRefs++; }
+                });
+                if (changed) {
+                    db.prepare('UPDATE projects SET scene_data = ? WHERE id = ?').run(JSON.stringify(raw), projectId);
+                }
+            } catch { /* ignore */ }
+
+            try {
+                const settings = JSON.parse(proj.settings || '{}') || {};
+                let sChanged = false;
+                if (type === 'prefabs' && settings.defaultPlayerPrefab === name) {
+                    settings.defaultPlayerPrefab = newName;
+                    sChanged = true;
+                    updatedRefs++;
+                }
+                const keyKind = type === 'prefabs' ? 'prefab' : type === 'scripts' ? 'script' : type === 'objects' ? 'sprite' : null;
+                if (keyKind && settings.assetTree?.placements && `${keyKind}:${name}` in settings.assetTree.placements) {
+                    settings.assetTree.placements[`${keyKind}:${newName}`] = settings.assetTree.placements[`${keyKind}:${name}`];
+                    delete settings.assetTree.placements[`${keyKind}:${name}`];
+                    sChanged = true;
+                }
+                if (sChanged) {
+                    db.prepare('UPDATE projects SET settings = ? WHERE id = ?').run(JSON.stringify(settings), projectId);
+                }
+            } catch { /* ignore */ }
+        }
+
+        const extraScenes = db.prepare('SELECT name, scene_data FROM project_scenes WHERE project_id = ?').all(projectId);
+        for (const row of extraScenes) {
+            try {
+                const raw = JSON.parse(row.scene_data || '{}');
+                const sc = raw.scene || raw;
+                let changed = false;
+                if (type === 'prefabs' && sc.settings?.playerPrefab === name) {
+                    sc.settings.playerPrefab = newName;
+                    changed = true;
+                    updatedRefs++;
+                }
+                visitEntities(sc.entities, (ent) => {
+                    if (rewriteEntityAssetRef(ent, type, name, newName)) { changed = true; updatedRefs++; }
+                });
+                if (changed) {
+                    db.prepare('UPDATE project_scenes SET scene_data = ? WHERE project_id = ? AND name = ?').run(JSON.stringify(raw), projectId, row.name);
+                }
+            } catch { /* ignore */ }
+        }
+
+        const prefabs = db.prepare("SELECT name, content FROM assets_text WHERE project_id = ? AND type = 'prefabs'").all(projectId);
+        for (const pf of prefabs) {
+            try {
+                const raw = JSON.parse(pf.content || '{}');
+                const root = raw.prefab || raw;
+                let changed = false;
+                visitEntities([root], (ent) => {
+                    if (rewriteEntityAssetRef(ent, type, name, newName)) { changed = true; updatedRefs++; }
+                });
+                if (changed) {
+                    db.prepare("UPDATE assets_text SET content = ? WHERE project_id = ? AND type = 'prefabs' AND name = ?").run(JSON.stringify(raw, null, 2), projectId, pf.name);
+                }
+            } catch { /* ignore */ }
+        }
+
+        serverManager.reloadServer(projectId);
+        res.json({ status: "ok", name: newName, updatedRefs });
+    } catch (err) {
+        if (db.isUniqueViolation(err)) return res.status(409).json({ error: "An asset with that name already exists" });
+        console.error(err);
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+// Duplicate an asset
+router.post('/:projectId/:type/:name/duplicate', checkProjectOwnership, (req, res) => {
+    const { projectId, type, name } = req.params;
+    try {
+        const existing = db.prepare('SELECT content FROM assets_text WHERE project_id = ? AND type = ? AND name = ?').get(projectId, type, name);
+        if (!existing) return res.status(404).json({ error: "Asset not found" });
+
+        const allNames = new Set(
+            db.prepare('SELECT name FROM assets_text WHERE project_id = ? AND type = ?').all(projectId, type).map(r => r.name)
+        );
+        let target = String((req.body || {}).newName || '').trim();
+        if (!target) {
+            const isPy = type === 'scripts' && name.endsWith('.py');
+            const stem = isPy ? name.slice(0, -3) : name;
+            const ext = isPy ? '.py' : '';
+            target = `${stem}_copy${ext}`;
+            let n = 2;
+            while (allNames.has(target)) target = `${stem}_copy_${n++}${ext}`;
+        } else if (type === 'scripts' && !target.endsWith('.py')) {
+            target += '.py';
+        }
+        if (!isSafeName(target)) return res.status(400).json({ error: "Invalid name" });
+        if (allNames.has(target)) return res.status(409).json({ error: "Asset already exists" });
+
+        db.prepare('INSERT INTO assets_text (project_id, type, name, content) VALUES (?, ?, ?, ?)').run(projectId, type, target, existing.content);
+        serverManager.reloadServer(projectId);
+        res.json({ status: "ok", name: target });
+    } catch (err) {
+        if (db.isUniqueViolation(err)) return res.status(409).json({ error: "Asset already exists" });
+        console.error(err);
         res.status(500).json({ error: "Server error" });
     }
 });

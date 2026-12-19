@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo } from 'react';
+import { useState, useRef, useMemo, useEffect } from 'react';
 import {
   Folder,
   FolderOpen,
@@ -21,6 +21,11 @@ import {
   ChevronDown,
   ArrowUp,
   X,
+  ArrowDownToLine,
+  Combine,
+  ExternalLink,
+  Copy,
+  Link2,
 } from 'lucide-react';
 
 const DEFAULT_FOLDERS = ['Prefabs', 'Scripts', 'Sprites', 'Textures', 'Scenes'];
@@ -32,6 +37,8 @@ const DEFAULT_FOLDER_FOR_KIND = {
   textures: 'Textures',
   scenes: 'Scenes',
 };
+
+const IMAGE_EXT_RE = /\.(png|jpg|jpeg|webp|gif|tga|bmp)$/i;
 
 function normalizeTree(raw) {
   const customFolders = Array.isArray(raw?.folders) ? raw.folders : [];
@@ -50,6 +57,28 @@ function baseName(folderPath) {
   return idx === -1 ? folderPath : folderPath.slice(idx + 1);
 }
 
+// Parse Python traceback or script error references like:
+//   File "/project/scripts/player.py", line 14
+//   scripts/mover.py:12
+function extractScriptReference(message, knownScripts) {
+  const text = String(message || '');
+  const m1 = text.match(/([A-Za-z0-9_-]+\.py)["']?,\s*line\s+(\d+)/i);
+  if (m1) {
+    const file = m1[1];
+    if (!knownScripts.length || knownScripts.includes(file)) {
+      return { name: file, line: parseInt(m1[2], 10) };
+    }
+  }
+  const m2 = text.match(/(?:scripts\/)?([A-Za-z0-9_-]+\.py):(\d+)/i);
+  if (m2) {
+    const file = m2[1];
+    if (!knownScripts.length || knownScripts.includes(file)) {
+      return { name: file, line: parseInt(m2[2], 10) };
+    }
+  }
+  return null;
+}
+
 export default function AssetBrowser({
   assets,
   scenes,
@@ -63,30 +92,131 @@ export default function AssetBrowser({
   spriteCache,
   logs,
   onClearLogs,
+  onJumpToScript,
   onOpenPrefab,
   onCreatePrefab,
   onDeleteAsset,
+  onRenameAsset,
+  onDuplicateAsset,
+  onFindReferences,
   onPlacePrefab,
   onOpenScript,
   onCreateScript,
   onPlaceSprite,
-  onUploadImage,
+  onEditSprite,
+  onUploadImages,
   onCreateSpriteFromTexture,
   onDeleteTexture,
   onSelectScene,
+  onRenameScene,
+  onDuplicateScene,
+  onDeleteScene,
 }) {
   const [tab, setTab] = useState('assets');
   const [query, setQuery] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [osDropActive, setOsDropActive] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [folderError, setFolderError] = useState('');
   const [expanded, setExpanded] = useState({ '': true, Prefabs: true, Scripts: true, Sprites: true });
   const [dropTargetFolder, setDropTargetFolder] = useState(null);
+  const [renamingKey, setRenamingKey] = useState(null); // e.g. 'folder:Foo' or 'prefabs:enemy'
+  const [renameVal, setRenameVal] = useState('');
+  const [assetMenu, setAssetMenu] = useState(null); // { x, y, kind, name, folderPath }
+
+  // Pro Console state
+  const [logFilter, setLogFilter] = useState('all'); // 'all' | 'error' | 'info' | 'log'
+  const [logQuery, setLogQuery] = useState('');
+  const [collapseLogs, setCollapseLogs] = useState(false);
+  const [autoScroll, setAutoScroll] = useState(true);
+  const consoleRef = useRef(null);
   const fileRef = useRef(null);
 
   const tree = useMemo(() => normalizeTree(assetTree), [assetTree]);
   const errorCount = useMemo(() => logs.filter((l) => l.level === 'error').length, [logs]);
+
+  // Filtered + optionally collapsed Console entries
+  const visibleLogs = useMemo(() => {
+    const q = logQuery.trim().toLowerCase();
+    const filtered = logs.filter((l) => {
+      const lvl = l.level || 'log';
+      if (logFilter !== 'all' && lvl !== logFilter) return false;
+      if (q && !String(l.message || '').toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if (!collapseLogs) return filtered.map((l) => ({ ...l, count: 1 }));
+    const map = new Map();
+    for (const l of filtered) {
+      const key = `${l.level || 'log'}::${l.message}`;
+      if (map.has(key)) {
+        const cur = map.get(key);
+        cur.count += 1;
+        cur.timestamp = l.timestamp;
+      } else {
+        map.set(key, { ...l, count: 1 });
+      }
+    }
+    return [...map.values()];
+  }, [logs, logFilter, logQuery, collapseLogs]);
+
+  // Auto-scroll console when new logs arrive
+  useEffect(() => {
+    if (tab === 'console' && autoScroll && consoleRef.current) {
+      consoleRef.current.scrollTop = consoleRef.current.scrollHeight;
+    }
+  }, [tab, autoScroll, visibleLogs.length]);
+
+  // Dismiss asset context menu on click outside or Escape
+  useEffect(() => {
+    if (!assetMenu) return;
+    const onDown = () => setAssetMenu(null);
+    const onKey = (e) => { if (e.key === 'Escape') setAssetMenu(null); };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [assetMenu]);
+
+  const handleRenameFolder = (oldPath, newSeg) => {
+    const clean = newSeg.trim();
+    if (!clean || !/^[A-Za-z0-9 _-]{1,40}$/.test(clean)) return;
+    const parent = parentOf(oldPath);
+    const nextPath = parent ? `${parent}/${clean}` : clean;
+    if (nextPath === oldPath || tree.folders.includes(nextPath)) return;
+    const nextFolders = tree.folders.map((f) => {
+      if (f === oldPath) return nextPath;
+      if (f.startsWith(`${oldPath}/`)) return `${nextPath}${f.slice(oldPath.length)}`;
+      return f;
+    });
+    const nextPlacements = { ...tree.placements };
+    for (const [k, v] of Object.entries(nextPlacements)) {
+      if (v === oldPath) nextPlacements[k] = nextPath;
+      else if (typeof v === 'string' && v.startsWith(`${oldPath}/`)) {
+        nextPlacements[k] = `${nextPath}${v.slice(oldPath.length)}`;
+      }
+    }
+    onUpdateAssetTree({ folders: nextFolders, placements: nextPlacements });
+    if (currentFolder === oldPath) onFolderChange(nextPath);
+    else if (currentFolder.startsWith(`${oldPath}/`)) {
+      onFolderChange(`${nextPath}${currentFolder.slice(oldPath.length)}`);
+    }
+  };
+
+  const commitInlineRename = async (kind, name, folderPath = null) => {
+    const clean = renameVal.trim();
+    setRenamingKey(null);
+    if (!clean) return;
+    if (kind === 'folder' && folderPath) {
+      handleRenameFolder(folderPath, clean);
+    } else if (kind === 'scenes' && clean !== name) {
+      await onRenameScene?.(name, clean);
+    } else if (kind !== 'textures' && clean !== name) {
+      await onRenameAsset?.(kind, name, clean);
+    }
+  };
 
   // Flatten all project assets with their resolved folder path
   const allItems = useMemo(() => {
@@ -111,7 +241,6 @@ export default function AssetBrowser({
     return list;
   }, [assets, scenes, tree]);
 
-  // Direct subfolders of a given folder path ('' = Project root)
   const subfoldersOf = useMemo(() => {
     const map = { '': [] };
     for (const f of tree.folders) {
@@ -132,7 +261,6 @@ export default function AssetBrowser({
     return map;
   }, [tree.folders]);
 
-  // Recursive count of assets inside a folder
   const countInFolder = useMemo(() => {
     const counts = {};
     for (const f of ['', ...tree.folders]) counts[f] = 0;
@@ -156,16 +284,36 @@ export default function AssetBrowser({
     return allItems.filter((it) => it.folder === currentFolder);
   }, [allItems, currentFolder, trimmedQ]);
 
-  const handleUpload = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const uploadFiles = async (fileList) => {
+    const valid = Array.from(fileList || []).filter((f) => IMAGE_EXT_RE.test(f.name));
+    if (valid.length === 0) return;
     setUploading(true);
     try {
-      await onUploadImage(file);
+      await onUploadImages?.(valid);
     } finally {
       setUploading(false);
     }
+  };
+
+  const handleUpload = async (e) => {
+    const files = e.target.files;
+    e.target.value = '';
+    await uploadFiles(files);
+  };
+
+  const handleOsDragOver = (e) => {
+    if (e.dataTransfer.types.includes('Files')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      if (!osDropActive) setOsDropActive(true);
+    }
+  };
+
+  const handleOsDrop = async (e) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    setOsDropActive(false);
+    await uploadFiles(e.dataTransfer.files);
   };
 
   const handleCreateFolder = (e) => {
@@ -297,7 +445,15 @@ export default function AssetBrowser({
   const crumbs = currentFolder ? currentFolder.split('/') : [];
 
   return (
-    <section className="ed-panel ed-bottom" aria-label="Assets and Console">
+    <section
+      className={`ed-panel ed-bottom ${osDropActive ? 'is-os-drop' : ''}`}
+      aria-label="Assets and Console"
+      onDragOver={handleOsDragOver}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOsDropActive(false);
+      }}
+      onDrop={handleOsDrop}
+    >
       <div className="ed-bottom-bar">
         <div className="ed-tabs" role="tablist">
           <button
@@ -382,6 +538,7 @@ export default function AssetBrowser({
             <input
               ref={fileRef}
               type="file"
+              multiple
               accept=".png,.jpg,.jpeg,.webp,.gif,.tga,.bmp"
               style={{ display: 'none' }}
               onChange={handleUpload}
@@ -391,6 +548,7 @@ export default function AssetBrowser({
               className="ed-btn ed-btn-secondary ed-btn-xs"
               disabled={uploading}
               onClick={() => fileRef.current?.click()}
+              title="Upload one or more images (or drag files from desktop)"
             >
               <Upload size={12} />
               <span>{uploading ? 'Uploading...' : 'Upload'}</span>
@@ -398,6 +556,55 @@ export default function AssetBrowser({
           </div>
         ) : (
           <div className="ed-bottom-actions">
+            <div className="ed-search-inline">
+              <Search size={12} className="ed-search-icon" />
+              <input
+                type="search"
+                className="ed-search-input ed-search-sm"
+                placeholder="Filter logs..."
+                value={logQuery}
+                onChange={(e) => setLogQuery(e.target.value)}
+                aria-label="Filter console logs"
+              />
+            </div>
+
+            <div className="ed-btn-segmented" role="group" aria-label="Log level filter">
+              {[
+                ['all', 'All'],
+                ['error', `Errors${errorCount ? ` (${errorCount})` : ''}`],
+                ['info', 'Info'],
+                ['log', 'Print'],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`ed-btn ed-btn-xs ${logFilter === id ? 'ed-btn-active' : 'ed-btn-ghost'}`}
+                  onClick={() => setLogFilter(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              className={`ed-btn ed-btn-xs ${collapseLogs ? 'ed-btn-active' : 'ed-btn-ghost'}`}
+              onClick={() => setCollapseLogs((v) => !v)}
+              title="Collapse duplicate log messages"
+              aria-pressed={collapseLogs}
+            >
+              <Combine size={12} />
+              <span>Collapse</span>
+            </button>
+            <button
+              type="button"
+              className={`ed-btn ed-btn-xs ${autoScroll ? 'ed-btn-active' : 'ed-btn-ghost'}`}
+              onClick={() => setAutoScroll((v) => !v)}
+              title="Auto-scroll to latest log"
+              aria-pressed={autoScroll}
+            >
+              <ArrowDownToLine size={12} />
+            </button>
             <button type="button" className="ed-btn ed-btn-ghost ed-btn-xs" onClick={onClearLogs}>
               <Eraser size={12} />
               <span>Clear</span>
@@ -406,14 +613,18 @@ export default function AssetBrowser({
         )}
       </div>
 
+      {osDropActive && (
+        <div className="ed-os-drop-overlay">
+          Drop images here to batch-import sprites into <strong>{currentFolder || 'Sprites'}</strong>
+        </div>
+      )}
+
       {tab === 'assets' ? (
         <div className="ed-assets-split">
-          {/* Left Folder Tree */}
           <nav className="ed-folder-tree" aria-label="Asset folders">
             {renderFolderTreeNode('', 0)}
           </nav>
 
-          {/* Right Breadcrumbs + Folder/Asset Grid */}
           <div className="ed-assets-main">
             <div className="ed-breadcrumbs">
               {currentFolder && !trimmedQ && (
@@ -458,7 +669,7 @@ export default function AssetBrowser({
                   })}
                 </>
               )}
-              <span className="ed-crumb-tip">Drag items onto folders to organize, or onto the Viewport to place</span>
+              <span className="ed-crumb-tip">Drop images from your computer to import · Drag assets onto folders or Viewport</span>
             </div>
 
             <div className="ed-asset-grid">
@@ -466,11 +677,18 @@ export default function AssetBrowser({
                 const isDefault = DEFAULT_FOLDERS.includes(folderPath);
                 const count = countInFolder[folderPath] || 0;
                 const isDropTarget = dropTargetFolder === folderPath;
+                const fKey = `folder:${folderPath}`;
+                const isRenaming = renamingKey === fKey;
                 return (
                   <div
-                    key={`folder:${folderPath}`}
+                    key={fKey}
                     className={`ed-asset-card ed-folder-card ${isDropTarget ? 'is-drop' : ''}`}
-                    onClick={() => onFolderChange(folderPath)}
+                    onClick={() => { if (!isRenaming) onFolderChange(folderPath); }}
+                    onContextMenu={(e) => {
+                      if (isDefault) return;
+                      e.preventDefault();
+                      setAssetMenu({ x: e.clientX, y: e.clientY, kind: 'folder', name: baseName(folderPath), folderPath });
+                    }}
                     onDragOver={(e) => handleFolderDragOver(e, folderPath)}
                     onDragLeave={() => setDropTargetFolder((cur) => (cur === folderPath ? null : cur))}
                     onDrop={(e) => handleFolderDrop(e, folderPath)}
@@ -479,7 +697,22 @@ export default function AssetBrowser({
                       <Folder size={26} className="ed-folder-card-icon" />
                     </div>
                     <div className="ed-asset-meta">
-                      <span className="ed-asset-name" title={baseName(folderPath)}>{baseName(folderPath)}</span>
+                      {isRenaming ? (
+                        <input
+                          className="ed-input ed-input-sm"
+                          value={renameVal}
+                          autoFocus
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => setRenameVal(e.target.value)}
+                          onBlur={() => commitInlineRename('folder', baseName(folderPath), folderPath)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') commitInlineRename('folder', baseName(folderPath), folderPath);
+                            if (e.key === 'Escape') setRenamingKey(null);
+                          }}
+                        />
+                      ) : (
+                        <span className="ed-asset-name" title={baseName(folderPath)}>{baseName(folderPath)}</span>
+                      )}
                       <span className="ed-asset-type">{count} {count === 1 ? 'item' : 'items'}</span>
                     </div>
                     <div className="ed-asset-actions">
@@ -491,15 +724,30 @@ export default function AssetBrowser({
                         <span>Open</span>
                       </button>
                       {!isDefault && (
-                        <button
-                          type="button"
-                          className="ed-mini-btn ed-mini-danger"
-                          onClick={(e) => { e.stopPropagation(); handleDeleteFolder(folderPath); }}
-                          title="Delete folder (items move to parent folder)"
-                          aria-label={`Delete folder ${baseName(folderPath)}`}
-                        >
-                          <Trash2 size={11} />
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="ed-mini-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setRenamingKey(fKey);
+                              setRenameVal(baseName(folderPath));
+                            }}
+                            title="Rename folder"
+                            aria-label={`Rename folder ${baseName(folderPath)}`}
+                          >
+                            <Pencil size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            className="ed-mini-btn ed-mini-danger"
+                            onClick={(e) => { e.stopPropagation(); handleDeleteFolder(folderPath); }}
+                            title="Delete folder (items move to parent folder)"
+                            aria-label={`Delete folder ${baseName(folderPath)}`}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -516,14 +764,23 @@ export default function AssetBrowser({
                 if (item.kind === 'textures') thumbUrl = spriteCache.getTextureUrl(item.name);
 
                 const hasSpriteObj = item.kind === 'textures' && (assets.objects || []).includes(item.name);
+                const itemKey = `${item.kind}:${item.name}`;
+                const isRenaming = renamingKey === itemKey;
+                const canRename = item.kind === 'prefabs' || item.kind === 'scripts' || item.kind === 'objects' || (item.kind === 'scenes' && item.name !== 'main');
+                const canDuplicate = item.kind === 'prefabs' || item.kind === 'scripts' || item.kind === 'objects' || item.kind === 'scenes';
 
                 return (
                   <div
                     key={item.id}
                     className={`ed-asset-card ${isActivePrefab || isActiveScene ? 'is-active' : ''}`}
-                    draggable
+                    draggable={!isRenaming}
                     onDragStart={(e) => handleCardDragStart(e, item)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setAssetMenu({ x: e.clientX, y: e.clientY, kind: item.kind, name: item.name, canRename, canDuplicate });
+                    }}
                     onDoubleClick={() => {
+                      if (isRenaming) return;
                       if (item.kind === 'prefabs') onOpenPrefab(item.name);
                       else if (item.kind === 'scripts') onOpenScript(item.name);
                       else if (item.kind === 'scenes') onSelectScene(item.name);
@@ -546,7 +803,22 @@ export default function AssetBrowser({
                     </div>
 
                     <div className="ed-asset-meta">
-                      <span className="ed-asset-name" title={item.name}>{item.name}</span>
+                      {isRenaming ? (
+                        <input
+                          className="ed-input ed-input-sm"
+                          value={renameVal}
+                          autoFocus
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => setRenameVal(e.target.value)}
+                          onBlur={() => commitInlineRename(item.kind, item.name)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') commitInlineRename(item.kind, item.name);
+                            if (e.key === 'Escape') setRenamingKey(null);
+                          }}
+                        />
+                      ) : (
+                        <span className="ed-asset-name" title={`${item.name} (Right-click for Rename / Duplicate / Find References)`}>{item.name}</span>
+                      )}
                       <span className="ed-asset-type">
                         {trimmedQ && item.folder ? `${item.folder} · ` : ''}
                         {item.kind === 'objects' ? 'Sprite' : item.kind.slice(0, -1)}
@@ -556,66 +828,59 @@ export default function AssetBrowser({
                     <div className="ed-asset-actions">
                       {item.kind === 'prefabs' && (
                         <>
-                          <button
-                            type="button"
-                            className="ed-mini-btn"
-                            onClick={() => onOpenPrefab(item.name)}
-                            title="Edit prefab"
-                          >
-                            <Pencil size={11} />
-                            <span>Edit</span>
+                          <button type="button" className="ed-mini-btn" onClick={() => onOpenPrefab(item.name)} title="Edit prefab">
+                            <Pencil size={11} /><span>Edit</span>
                           </button>
-                          <button
-                            type="button"
-                            className="ed-mini-btn"
-                            onClick={() => onPlacePrefab(item.name)}
-                            title="Place instance in current scene"
-                          >
-                            <Plus size={11} />
-                            <span>Place</span>
+                          <button type="button" className="ed-mini-btn" onClick={() => onPlacePrefab(item.name)} title="Place instance in current scene">
+                            <Plus size={11} /><span>Place</span>
                           </button>
                         </>
                       )}
                       {item.kind === 'scripts' && (
-                        <button
-                          type="button"
-                          className="ed-mini-btn"
-                          onClick={() => onOpenScript(item.name)}
-                          title="Open in Python editor"
-                        >
-                          <Pencil size={11} />
-                          <span>Code</span>
+                        <button type="button" className="ed-mini-btn" onClick={() => onOpenScript(item.name)} title="Open in Python editor">
+                          <Pencil size={11} /><span>Code</span>
                         </button>
                       )}
                       {item.kind === 'objects' && (
-                        <button
-                          type="button"
-                          className="ed-mini-btn"
-                          onClick={() => onPlaceSprite(item.name)}
-                          title="Place sprite in scene"
-                        >
-                          <Plus size={11} />
-                          <span>Place</span>
-                        </button>
+                        <>
+                          <button type="button" className="ed-mini-btn" onClick={() => onEditSprite?.(item.name)} title="Edit spritesheet frames & animation clips">
+                            <Pencil size={11} /><span>Edit</span>
+                          </button>
+                          <button type="button" className="ed-mini-btn" onClick={() => onPlaceSprite(item.name)} title="Place sprite in scene">
+                            <Plus size={11} /><span>Place</span>
+                          </button>
+                        </>
                       )}
                       {item.kind === 'textures' && !hasSpriteObj && (
-                        <button
-                          type="button"
-                          className="ed-mini-btn"
-                          onClick={() => onCreateSpriteFromTexture(item.name)}
-                          title="Create usable Sprite asset from this texture"
-                        >
-                          <Sparkles size={11} />
-                          <span>Use as Sprite</span>
+                        <button type="button" className="ed-mini-btn" onClick={() => onCreateSpriteFromTexture(item.name)} title="Create usable Sprite asset from this texture">
+                          <Sparkles size={11} /><span>Use as Sprite</span>
                         </button>
                       )}
                       {item.kind === 'scenes' && (
+                        <>
+                          <button type="button" className="ed-mini-btn" onClick={() => onSelectScene(item.name)}>
+                            <span>Open</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="ed-mini-btn"
+                            onClick={() => onDuplicateScene?.(item.name)}
+                            title={`Duplicate ${item.name}.scene`}
+                            aria-label={`Duplicate scene ${item.name}`}
+                          >
+                            <Copy size={11} />
+                          </button>
+                        </>
+                      )}
+                      {item.kind !== 'scenes' && canDuplicate && (
                         <button
                           type="button"
                           className="ed-mini-btn"
-                          onClick={() => onSelectScene(item.name)}
+                          onClick={() => onDuplicateAsset?.(item.kind, item.name)}
+                          title={`Duplicate ${item.name}`}
+                          aria-label={`Duplicate ${item.name}`}
                         >
-                          <span>Open</span>
+                          <Copy size={11} />
                         </button>
                       )}
                       {item.kind !== 'scenes' && (
@@ -639,32 +904,147 @@ export default function AssetBrowser({
 
               {visibleFolders.length === 0 && visibleItems.length === 0 && (
                 <div className="ed-empty-hint">
-                  This folder is empty. Create a subfolder, add an asset, or drag assets here from another folder.
+                  This folder is empty. Drag images from your computer, create a subfolder, or move assets here.
                 </div>
               )}
             </div>
           </div>
         </div>
       ) : (
-        <div className="ed-console" role="log" aria-live="polite">
-          {logs.length === 0 ? (
+        <div className="ed-console" ref={consoleRef} role="log" aria-live="polite">
+          {visibleLogs.length === 0 ? (
             <div className="ed-empty-hint">
-              Server output, Python print statements, and script errors appear here when your game runs.
+              {logs.length === 0
+                ? 'Server output, Python print statements, and script errors appear here when your game runs.'
+                : 'No logs match the current filter.'}
             </div>
           ) : (
-            logs.map((entry, idx) => (
-              <div key={idx} className={`ed-log-row is-${entry.level || 'log'}`}>
-                <span className="ed-log-time ed-mono">
-                  {new Date(entry.timestamp).toLocaleTimeString()}
-                </span>
-                {entry.level === 'error' ? (
-                  <AlertCircle size={13} className="ed-log-icon" />
-                ) : entry.level === 'info' ? (
-                  <Info size={13} className="ed-log-icon" />
-                ) : null}
-                <span className="ed-log-msg ed-mono">{entry.message}</span>
-              </div>
-            ))
+            visibleLogs.map((entry, idx) => {
+              const ref = extractScriptReference(entry.message, assets.scripts || []);
+              return (
+                <div key={idx} className={`ed-log-row is-${entry.level || 'log'}`}>
+                  <span className="ed-log-time ed-mono">
+                    {new Date(entry.timestamp).toLocaleTimeString()}
+                  </span>
+                  {entry.level === 'error' ? (
+                    <AlertCircle size={13} className="ed-log-icon" />
+                  ) : entry.level === 'info' ? (
+                    <Info size={13} className="ed-log-icon" />
+                  ) : null}
+                  {entry.count > 1 && <span className="ed-log-count ed-mono">×{entry.count}</span>}
+                  <span className="ed-log-msg ed-mono">{entry.message}</span>
+                  {ref && onJumpToScript && (
+                    <button
+                      type="button"
+                      className="ed-log-jump ed-mono"
+                      onClick={() => onJumpToScript(ref.name, ref.line)}
+                      title={`Open ${ref.name} at line ${ref.line}`}
+                    >
+                      <ExternalLink size={11} />
+                      <span>{ref.name}:{ref.line}</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {assetMenu && (
+        <div
+          className="ed-ctx-menu"
+          style={{ left: Math.min(assetMenu.x, window.innerWidth - 200), top: Math.min(assetMenu.y, window.innerHeight - 190) }}
+          role="menu"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          {(assetMenu.kind === 'folder' || assetMenu.canRename) && (
+            <button
+              type="button"
+              className="ed-menu-item"
+              role="menuitem"
+              onClick={() => {
+                const key = assetMenu.kind === 'folder' ? `folder:${assetMenu.folderPath}` : `${assetMenu.kind}:${assetMenu.name}`;
+                setRenamingKey(key);
+                setRenameVal(assetMenu.name);
+                setAssetMenu(null);
+              }}
+            >
+              <Pencil size={13} />
+              <span>Rename</span>
+            </button>
+          )}
+          {assetMenu.canDuplicate && (
+            <button
+              type="button"
+              className="ed-menu-item"
+              role="menuitem"
+              onClick={() => {
+                if (assetMenu.kind === 'scenes') onDuplicateScene?.(assetMenu.name);
+                else onDuplicateAsset?.(assetMenu.kind, assetMenu.name);
+                setAssetMenu(null);
+              }}
+            >
+              <Copy size={13} />
+              <span>Duplicate</span>
+            </button>
+          )}
+          {(assetMenu.kind === 'prefabs' || assetMenu.kind === 'scripts' || assetMenu.kind === 'objects') && onFindReferences && (
+            <button
+              type="button"
+              className="ed-menu-item"
+              role="menuitem"
+              onClick={() => {
+                onFindReferences(assetMenu.kind, assetMenu.name);
+                setAssetMenu(null);
+              }}
+            >
+              <Link2 size={13} />
+              <span>Find References</span>
+            </button>
+          )}
+          {assetMenu.kind === 'folder' && (
+            <button
+              type="button"
+              className="ed-menu-item is-danger"
+              role="menuitem"
+              onClick={() => {
+                handleDeleteFolder(assetMenu.folderPath);
+                setAssetMenu(null);
+              }}
+            >
+              <Trash2 size={13} />
+              <span>Delete Folder</span>
+            </button>
+          )}
+          {assetMenu.kind === 'scenes' && assetMenu.name !== 'main' && onDeleteScene && (
+            <button
+              type="button"
+              className="ed-menu-item is-danger"
+              role="menuitem"
+              onClick={() => {
+                onDeleteScene(assetMenu.name);
+                setAssetMenu(null);
+              }}
+            >
+              <Trash2 size={13} />
+              <span>Delete Scene</span>
+            </button>
+          )}
+          {assetMenu.kind !== 'folder' && assetMenu.kind !== 'scenes' && (
+            <button
+              type="button"
+              className="ed-menu-item is-danger"
+              role="menuitem"
+              onClick={() => {
+                if (assetMenu.kind === 'textures') onDeleteTexture?.(assetMenu.name);
+                else onDeleteAsset?.(assetMenu.kind, assetMenu.name);
+                setAssetMenu(null);
+              }}
+            >
+              <Trash2 size={13} />
+              <span>Delete</span>
+            </button>
           )}
         </div>
       )}

@@ -9,6 +9,7 @@
 #include "../objects/components/components.h"
 #include "../objects/components/rigidbodycomponent.h"
 #include "../objects/components/collidercomponent.h"
+#include "../objects/components/raycastcomponent.h"
 #include "../objects/components/animator.h"
 #include "../core/input.h"
 #include "../services/networkservice.h"
@@ -134,6 +135,50 @@ namespace
     {
         return entity.is_none() ? 0 : entity.cast<EntityHandle>().entityId;
     }
+
+    RaycastEntry* GetRaycastEntry(const RaycastProxy& p)
+    {
+        if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<RaycastComponent>(p.entityId))
+            return nullptr;
+        auto& comp = p.registry->GetComponent<RaycastComponent>(p.entityId);
+        if (p.index >= comp.raycasts.size()) return nullptr;
+        return &comp.raycasts[p.index];
+    }
+
+    glm::vec2 Rotate2D(const glm::vec2& v, float angle)
+    {
+        const float c = std::cos(angle);
+        const float s = std::sin(angle);
+        return {v.x * c - v.y * s, v.x * s + v.y * c};
+    }
+
+    void ComputeRaycastWorld(const RaycastProxy& p, const RaycastEntry& entry, glm::vec2& outOrigin, glm::vec2& outDir)
+    {
+        glm::vec2 pos(0.0f);
+        float rot = 0.0f;
+        if (p.registry && p.registry->HasComponent<TransformComponent>(p.entityId)) {
+            const auto& t = p.registry->GetComponent<TransformComponent>(p.entityId);
+            pos = t.GetWorldPosition();
+            rot = t.rotation;
+        }
+        glm::vec2 offset = entry.rotateWithEntity ? Rotate2D(entry.offset, rot) : entry.offset;
+        glm::vec2 dir = entry.rotateWithEntity ? Rotate2D(entry.direction, rot) : entry.direction;
+        const float len = glm::length(dir);
+        dir = len > 1e-6f ? (dir / len) : glm::vec2(1.0f, 0.0f);
+        outOrigin = pos + offset;
+        outDir = dir;
+    }
+
+    RaycastHit CastProxy(const RaycastProxy& p)
+    {
+        RaycastHit hit;
+        const RaycastEntry* entry = GetRaycastEntry(p);
+        if (!entry || !entry->enabled || entry->length <= 0.0f) return hit;
+        glm::vec2 origin, dir;
+        ComputeRaycastWorld(p, *entry, origin, dir);
+        CurrentScene().GetPhysics().Raycast(origin, dir, entry->length, hit, entry->layerMask, p.entityId, entry->hitTriggers);
+        return hit;
+    }
 }
 
 // ============================================================
@@ -258,6 +303,15 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
                 if (!r.registry->HasComponent<RigidBodyComponent>(r.entityId)) return;
                 r.registry->GetComponent<RigidBodyComponent>(r.entityId).SetDrag(Finite(d));
             })
+        .def_property("damping",
+            [](const RigidBodyProxy& r) -> float {
+                if (!r.registry->HasComponent<RigidBodyComponent>(r.entityId)) return 0.0f;
+                return r.registry->GetComponent<RigidBodyComponent>(r.entityId).GetDrag();
+            },
+            [](RigidBodyProxy& r, float d) {
+                if (!r.registry->HasComponent<RigidBodyComponent>(r.entityId)) return;
+                r.registry->GetComponent<RigidBodyComponent>(r.entityId).SetDrag(Finite(d));
+            })
         .def_property("gravity_scale",
             [](const RigidBodyProxy& r) -> float {
                 if (!r.registry->HasComponent<RigidBodyComponent>(r.entityId)) return 1.0f;
@@ -307,6 +361,17 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             [](ColliderProxy& c, bool trigger) {
                 if (!c.registry->HasComponent<ColliderComponent>(c.entityId)) return;
                 c.registry->GetComponent<ColliderComponent>(c.entityId).SetTrigger(trigger);
+            })
+        .def_property("layer",
+            [](const ColliderProxy& c) -> int {
+                if (!c.registry->HasComponent<ColliderComponent>(c.entityId)) return 0;
+                return static_cast<int>(c.registry->GetComponent<ColliderComponent>(c.entityId).GetLayer());
+            },
+            [](ColliderProxy& c, int layer) {
+                if (!c.registry->HasComponent<ColliderComponent>(c.entityId)) return;
+                if (layer < 0) layer = 0;
+                if (layer > 31) layer = 31;
+                c.registry->GetComponent<ColliderComponent>(c.entityId).SetLayer(static_cast<uint8_t>(layer));
             })
         .def_property("layer_mask",
             [](const ColliderProxy& c) -> uint32_t {
@@ -426,12 +491,42 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         .def_property("acceleration",
             [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).acceleration; },
             [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).acceleration = Finite(v); })
+        .def_property("damping",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).damping; },
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).damping = Finite(v); })
+        .def_property("fall_gravity",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).fallGravity; },
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).fallGravity = Finite(v); })
+        .def_property("max_fall_speed",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).maxFallSpeed; },
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).maxFallSpeed = Finite(v); })
+        .def_property("air_control",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).airControl; },
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).airControl = Finite(v); })
+        .def_property("coyote_time",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).coyoteTime; },
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).coyoteTime = Finite(v); })
+        .def_property("ground_check_dist",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).groundCheckDist; },
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).groundCheckDist = Finite(v); })
         .def_property("turn_speed",
             [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).turnSpeed; },
             [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).turnSpeed = Finite(v); })
         .def_property("grip",
             [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).grip; },
             [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).grip = Finite(v); })
+        .def_property("brake_force",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).brakeForce; },
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).brakeForce = Finite(v); })
+        .def_property("reverse_factor",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).reverseFactor; },
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).reverseFactor = Finite(v); })
+        .def_property("min_steer_speed",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).minSteerSpeed; },
+            [](ControllerProxy& p, float v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).minSteerSpeed = Finite(v); })
+        .def_property("freeze",
+            [](const ControllerProxy& p) { return p.registry->GetComponent<ControllerComponent>(p.entityId).freeze; },
+            [](ControllerProxy& p, bool v) { if (p.registry->HasComponent<ControllerComponent>(p.entityId)) p.registry->GetComponent<ControllerComponent>(p.entityId).freeze = v; })
         .def_property("ground_categories",
             [](const ControllerProxy& p) {
                 py::list out;
@@ -453,6 +548,119 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         .def_readonly("point", &RaycastHit::point)
         .def_readonly("normal", &RaycastHit::normal)
         .def_readonly("distance", &RaycastHit::distance);
+
+    // ========================================
+    // Raycast — proxy for a RaycastEntry on RaycastComponent
+    // ========================================
+    py::class_<RaycastProxy>(m, "Raycast")
+        .def("cast", [](const RaycastProxy& p) -> py::object {
+            return HitOrNone(CastProxy(p));
+        })
+        .def("is_colliding", [](const RaycastProxy& p) -> bool {
+            return CastProxy(p).hit;
+        })
+        .def("get_collider", [](const RaycastProxy& p) -> py::object {
+            const RaycastHit hit = CastProxy(p);
+            return hit.hit ? py::cast(Handle(hit.entity)) : py::object(py::none());
+        })
+        .def("get_point", [](const RaycastProxy& p) -> glm::vec2 {
+            const RaycastHit hit = CastProxy(p);
+            return hit.hit ? hit.point : glm::vec2(0.0f);
+        })
+        .def("get_normal", [](const RaycastProxy& p) -> glm::vec2 {
+            const RaycastHit hit = CastProxy(p);
+            return hit.hit ? hit.normal : glm::vec2(0.0f);
+        })
+        .def("get_distance", [](const RaycastProxy& p) -> float {
+            const RaycastHit hit = CastProxy(p);
+            return hit.hit ? hit.distance : 0.0f;
+        })
+        .def("get_origin", [](const RaycastProxy& p) -> glm::vec2 {
+            const RaycastEntry* entry = GetRaycastEntry(p);
+            if (!entry) return glm::vec2(0.0f);
+            glm::vec2 origin, dir;
+            ComputeRaycastWorld(p, *entry, origin, dir);
+            return origin;
+        })
+        .def("get_world_direction", [](const RaycastProxy& p) -> glm::vec2 {
+            const RaycastEntry* entry = GetRaycastEntry(p);
+            if (!entry) return glm::vec2(1.0f, 0.0f);
+            glm::vec2 origin, dir;
+            ComputeRaycastWorld(p, *entry, origin, dir);
+            return dir;
+        })
+        .def_property("name",
+            [](const RaycastProxy& p) -> std::string {
+                const RaycastEntry* e = GetRaycastEntry(p);
+                return e ? e->name : "";
+            },
+            [](RaycastProxy& p, const std::string& v) {
+                if (RaycastEntry* e = GetRaycastEntry(p)) e->name = v;
+            })
+        .def_property("enabled",
+            [](const RaycastProxy& p) -> bool {
+                const RaycastEntry* e = GetRaycastEntry(p);
+                return e && e->enabled;
+            },
+            [](RaycastProxy& p, bool v) {
+                if (RaycastEntry* e = GetRaycastEntry(p)) e->enabled = v;
+            })
+        .def_property("offset",
+            [](const RaycastProxy& p) -> glm::vec2 {
+                const RaycastEntry* e = GetRaycastEntry(p);
+                return e ? e->offset : glm::vec2(0.0f);
+            },
+            [](RaycastProxy& p, const glm::vec2& v) {
+                if (RaycastEntry* e = GetRaycastEntry(p)) e->offset = Finite(v);
+            })
+        .def_property("direction",
+            [](const RaycastProxy& p) -> glm::vec2 {
+                const RaycastEntry* e = GetRaycastEntry(p);
+                return e ? e->direction : glm::vec2(1.0f, 0.0f);
+            },
+            [](RaycastProxy& p, const glm::vec2& v) {
+                if (RaycastEntry* e = GetRaycastEntry(p)) e->direction = Finite(v);
+            })
+        .def_property("length",
+            [](const RaycastProxy& p) -> float {
+                const RaycastEntry* e = GetRaycastEntry(p);
+                return e ? e->length : 0.0f;
+            },
+            [](RaycastProxy& p, float v) {
+                if (RaycastEntry* e = GetRaycastEntry(p)) e->length = std::max(0.0f, Finite(v));
+            })
+        .def_property("rotate_with_entity",
+            [](const RaycastProxy& p) -> bool {
+                const RaycastEntry* e = GetRaycastEntry(p);
+                return e && e->rotateWithEntity;
+            },
+            [](RaycastProxy& p, bool v) {
+                if (RaycastEntry* e = GetRaycastEntry(p)) e->rotateWithEntity = v;
+            })
+        .def_property("hit_triggers",
+            [](const RaycastProxy& p) -> bool {
+                const RaycastEntry* e = GetRaycastEntry(p);
+                return e && e->hitTriggers;
+            },
+            [](RaycastProxy& p, bool v) {
+                if (RaycastEntry* e = GetRaycastEntry(p)) e->hitTriggers = v;
+            })
+        .def_property("layer_mask",
+            [](const RaycastProxy& p) -> uint32_t {
+                const RaycastEntry* e = GetRaycastEntry(p);
+                return e ? e->layerMask : 0xFFFFFFFFu;
+            },
+            [](RaycastProxy& p, uint32_t v) {
+                if (RaycastEntry* e = GetRaycastEntry(p)) e->layerMask = v;
+            })
+        .def("__bool__", [](const RaycastProxy& p) -> bool {
+            return GetRaycastEntry(p) != nullptr;
+        })
+        .def("__repr__", [](const RaycastProxy& p) -> std::string {
+            const RaycastEntry* e = GetRaycastEntry(p);
+            if (!e) return "Raycast(invalid)";
+            return "Raycast('" + e->name + "', length=" + std::to_string(e->length) + ")";
+        });
 
     // ========================================
     // Entity — handle to an engine entity
@@ -499,6 +707,30 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         .def("get_controller", [](const EntityHandle& e) -> py::object {
             if (!e.registry || !e.registry->HasComponent<ControllerComponent>(e.entityId)) return py::none();
             return py::cast(ControllerProxy{e.registry, e.entityId});
+        })
+        .def("get_raycast", [](const EntityHandle& e, const py::object& nameOrRef) -> py::object {
+            if (py::isinstance<RaycastProxy>(nameOrRef)) return nameOrRef;
+            if (!e.registry || !e.registry->IsAlive(e.entityId) || !e.registry->HasComponent<RaycastComponent>(e.entityId))
+                return py::none();
+            const auto& comp = e.registry->GetComponent<RaycastComponent>(e.entityId);
+            if (comp.raycasts.empty()) return py::none();
+            if (nameOrRef.is_none()) return py::cast(RaycastProxy{e.registry, e.entityId, 0});
+            const std::string want = nameOrRef.cast<std::string>();
+            if (want.empty()) return py::cast(RaycastProxy{e.registry, e.entityId, 0});
+            for (size_t i = 0; i < comp.raycasts.size(); ++i) {
+                if (comp.raycasts[i].name == want) return py::cast(RaycastProxy{e.registry, e.entityId, i});
+            }
+            return py::none();
+        }, py::arg("name") = "")
+        .def("get_raycasts", [](const EntityHandle& e) -> py::list {
+            py::list out;
+            if (!e.registry || !e.registry->IsAlive(e.entityId) || !e.registry->HasComponent<RaycastComponent>(e.entityId))
+                return out;
+            const auto& comp = e.registry->GetComponent<RaycastComponent>(e.entityId);
+            for (size_t i = 0; i < comp.raycasts.size(); ++i) {
+                out.append(py::cast(RaycastProxy{e.registry, e.entityId, i}));
+            }
+            return out;
         })
         // Python object(s) attached to this entity
         .def("get_script", [](const EntityHandle& e, const std::string& className) -> py::object {
@@ -710,24 +942,24 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
     // ========================================
     // Physics queries
     // ========================================
-    m.def("raycast", [](const glm::vec2& origin, const glm::vec2& direction, float length, const py::object& ignore, bool triggers) {
+    m.def("raycast", [](const glm::vec2& origin, const glm::vec2& direction, float length, const py::object& ignore, bool triggers, uint32_t layerMask) {
         if (glm::length(Finite(direction)) < 1e-6f) throw py::value_error("the direction must not be zero");
         RaycastHit hit;
-        CurrentScene().GetPhysics().Raycast(Finite(origin), direction, Finite(length), hit, 0xFFFFFFFF, IdOrZero(ignore), triggers);
+        CurrentScene().GetPhysics().Raycast(Finite(origin), direction, Finite(length), hit, layerMask, IdOrZero(ignore), triggers);
         return HitOrNone(hit);
-    }, py::arg("origin"), py::arg("direction"), py::arg("length"), py::arg("ignore") = py::none(), py::arg("hit_triggers") = false);
+    }, py::arg("origin"), py::arg("direction"), py::arg("length"), py::arg("ignore") = py::none(), py::arg("hit_triggers") = false, py::arg("layer_mask") = 0xFFFFFFFFu);
 
-    m.def("box_cast", [](const glm::vec2& start, const glm::vec2& end, const glm::vec2& size, const py::object& ignore, bool triggers) {
+    m.def("box_cast", [](const glm::vec2& start, const glm::vec2& end, const glm::vec2& size, const py::object& ignore, bool triggers, uint32_t layerMask) {
         RaycastHit hit;
-        CurrentScene().GetPhysics().BoxCast(Finite(start), Finite(end), Finite(size), hit, 0xFFFFFFFF, IdOrZero(ignore), triggers);
+        CurrentScene().GetPhysics().BoxCast(Finite(start), Finite(end), Finite(size), hit, layerMask, IdOrZero(ignore), triggers);
         return HitOrNone(hit);
-    }, py::arg("start"), py::arg("end"), py::arg("size"), py::arg("ignore") = py::none(), py::arg("hit_triggers") = false);
+    }, py::arg("start"), py::arg("end"), py::arg("size"), py::arg("ignore") = py::none(), py::arg("hit_triggers") = false, py::arg("layer_mask") = 0xFFFFFFFFu);
 
-    m.def("circle_cast", [](const glm::vec2& start, const glm::vec2& end, float radius, const py::object& ignore, bool triggers) {
+    m.def("circle_cast", [](const glm::vec2& start, const glm::vec2& end, float radius, const py::object& ignore, bool triggers, uint32_t layerMask) {
         RaycastHit hit;
-        CurrentScene().GetPhysics().CircleCast(Finite(start), Finite(end), Finite(radius), hit, 0xFFFFFFFF, IdOrZero(ignore), triggers);
+        CurrentScene().GetPhysics().CircleCast(Finite(start), Finite(end), Finite(radius), hit, layerMask, IdOrZero(ignore), triggers);
         return HitOrNone(hit);
-    }, py::arg("start"), py::arg("end"), py::arg("radius"), py::arg("ignore") = py::none(), py::arg("hit_triggers") = false);
+    }, py::arg("start"), py::arg("end"), py::arg("radius"), py::arg("ignore") = py::none(), py::arg("hit_triggers") = false, py::arg("layer_mask") = 0xFFFFFFFFu);
 
     m.def("overlap_box", [](const glm::vec2& center, const glm::vec2& size) {
         Finite(center);
@@ -753,4 +985,32 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         return AddScriptTimer(CurrentScene().GetScriptEngine(), seconds, true, std::move(callback));
     }, py::arg("seconds"), py::arg("callback"));
     m.def("cancel", [](uint64_t timer) { CancelScriptTimer(CurrentScene().GetScriptEngine(), timer); }, py::arg("timer"));
+
+    // ========================================
+    // Scriptable HUD (replicated over ENet to client UIText)
+    // ========================================
+    m.def("set_hud", [](const std::string& id, const std::string& text, float x, float y,
+                        const py::object& color, float scale, const py::object& player) {
+        if (id.empty()) throw py::value_error("hud id cannot be empty");
+        float fx = Finite(x);
+        float fy = Finite(y);
+        float fscale = Finite(scale);
+        float r = 1.0f, g = 1.0f, b = 1.0f;
+        if (!color.is_none()) {
+            py::sequence seq = color.cast<py::sequence>();
+            if (seq.size() < 3) throw py::value_error("color must be an (r, g, b) tuple of 3 floats in 0..1");
+            r = Finite(seq[0].cast<float>());
+            g = Finite(seq[1].cast<float>());
+            b = Finite(seq[2].cast<float>());
+        }
+        EntityID target = IdOrZero(player);
+        if (s_NetControl) s_NetControl->SetHud(id, text, fx, fy, fscale, r, g, b, target);
+    }, py::arg("id"), py::arg("text"), py::arg("x") = 24.0f, py::arg("y") = 24.0f,
+       py::arg("color") = py::none(), py::arg("scale") = 1.0f, py::arg("player") = py::none());
+
+    m.def("clear_hud", [](const std::string& id, const py::object& player) {
+        if (id.empty()) throw py::value_error("hud id cannot be empty");
+        EntityID target = IdOrZero(player);
+        if (s_NetControl) s_NetControl->ClearHud(id, target);
+    }, py::arg("id"), py::arg("player") = py::none());
 }

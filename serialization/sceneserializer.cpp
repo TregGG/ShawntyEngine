@@ -128,7 +128,7 @@ void LoadComponents(const json& compJson, EntityID entityId,
     }
 
     // --- Collider ---
-    if (compJson.contains("collider")) {
+    if (compJson.contains("collider") && compJson["collider"].is_object() && compJson["collider"].value("enabled", true)) {
         const auto& c = compJson["collider"];
         glm::vec2 localOffset = ReadVec2(c, "localOffset");
         glm::vec2 localSize = ReadVec2(c, "localSize", {1.0f, 1.0f});
@@ -136,6 +136,7 @@ void LoadComponents(const json& compJson, EntityID entityId,
 
         ColliderComponent cc(localOffset, localSize, isTrigger);
         cc.SetAutoBounds(c.value("autoBounds", false));
+        cc.SetLayer(static_cast<uint8_t>(c.value("layer", 0)));
         cc.SetLayerMask(c.value("layerMask", (uint32_t)0xFFFFFFFF));
 
         registry.AddComponent<ColliderComponent>(entityId, cc);
@@ -193,11 +194,21 @@ void LoadComponents(const json& compJson, EntityID entityId,
         else if (type == "none") cc.type = ControllerComponent::Type::None;
         else if (type == "car") cc.type = ControllerComponent::Type::Car;
         else if (type == "spaceship") cc.type = ControllerComponent::Type::Spaceship;
+        const bool isVehicle = (cc.type == ControllerComponent::Type::Car || cc.type == ControllerComponent::Type::Spaceship);
         cc.speed = c.value("speed", cc.speed);
+        cc.acceleration = c.value("acceleration", isVehicle ? 14.0f : 0.0f);
+        cc.damping = c.value("damping", cc.type == ControllerComponent::Type::Car ? 5.0f : 0.0f);
         cc.jump = c.value("jump", cc.jump);
-        cc.acceleration = c.value("acceleration", cc.acceleration);
+        cc.fallGravity = c.value("fallGravity", cc.fallGravity);
+        cc.maxFallSpeed = c.value("maxFallSpeed", cc.maxFallSpeed);
+        cc.airControl = c.value("airControl", cc.airControl);
+        cc.coyoteTime = c.value("coyoteTime", cc.coyoteTime);
+        cc.groundCheckDist = c.value("groundCheckDist", cc.groundCheckDist);
         cc.turnSpeed = c.value("turnSpeed", cc.turnSpeed);
         cc.grip = c.value("grip", cc.grip);
+        cc.brakeForce = c.value("brakeForce", cc.brakeForce);
+        cc.reverseFactor = c.value("reverseFactor", cc.reverseFactor);
+        cc.minSteerSpeed = c.value("minSteerSpeed", cc.minSteerSpeed);
         cc.freeze = c.value("freeze", false);
         if (c.contains("groundCategories") && c["groundCategories"].is_array()) {
             for (const auto& g : c["groundCategories"]) {
@@ -225,14 +236,41 @@ void LoadComponents(const json& compJson, EntityID entityId,
     ScriptComponent scriptComp;
     if (compJson.contains("scripts") && compJson["scripts"].is_array()) {
         for (const auto& sc : compJson["scripts"]) {
-            if (sc.is_object()) scriptComp.scripts.push_back(parseScriptEntry(sc));
+            if (sc.is_object() && sc.value("enabled", true)) scriptComp.scripts.push_back(parseScriptEntry(sc));
         }
     }
-    if (compJson.contains("script") && compJson["script"].is_object()) {
+    if (compJson.contains("script") && compJson["script"].is_object() && compJson["script"].value("enabled", true)) {
         scriptComp.scripts.push_back(parseScriptEntry(compJson["script"]));
     }
     if (!scriptComp.scripts.empty()) {
         registry.AddComponent<ScriptComponent>(entityId, scriptComp);
+    }
+
+    // --- Raycast / Raycasts ---
+    auto parseRaycastEntry = [](const json& rc, size_t idx) -> RaycastEntry {
+        RaycastEntry entry;
+        entry.name = rc.value("name", "ray_" + std::to_string(idx + 1));
+        entry.offset = ReadVec2(rc, "offset");
+        entry.direction = ReadVec2(rc, "direction", {1.0f, 0.0f});
+        entry.length = rc.value("length", 3.0f);
+        entry.rotateWithEntity = rc.value("rotateWithEntity", true);
+        entry.hitTriggers = rc.value("hitTriggers", false);
+        entry.enabled = rc.value("enabled", true);
+        entry.layerMask = rc.value("layerMask", (uint32_t)0xFFFFFFFF);
+        return entry;
+    };
+
+    RaycastComponent rayComp;
+    if (compJson.contains("raycasts") && compJson["raycasts"].is_array()) {
+        for (const auto& rc : compJson["raycasts"]) {
+            if (rc.is_object()) rayComp.raycasts.push_back(parseRaycastEntry(rc, rayComp.raycasts.size()));
+        }
+    }
+    if (compJson.contains("raycast") && compJson["raycast"].is_object()) {
+        rayComp.raycasts.push_back(parseRaycastEntry(compJson["raycast"], rayComp.raycasts.size()));
+    }
+    if (!rayComp.raycasts.empty()) {
+        registry.AddComponent<RaycastComponent>(entityId, rayComp);
     }
 }
 
@@ -268,13 +306,27 @@ std::unique_ptr<UIObject> LoadUIElement(const json& uiJson, Scene* scene, FontEn
     
     std::unique_ptr<UIObject> el;
     
+    auto parseHAlign = [](const std::string& s) {
+        if (s == "Left") return TextAlignment::Left;
+        if (s == "Right") return TextAlignment::Right;
+        return TextAlignment::Center;
+    };
+    auto parseVAlign = [](const std::string& s) {
+        if (s == "Top") return VerticalAlignment::Top;
+        if (s == "Bottom") return VerticalAlignment::Bottom;
+        return VerticalAlignment::Middle;
+    };
+
     if (type == "Panel") {
         el = std::make_unique<UIPanel>(scene, name);
     } else if (type == "Text") {
         auto t = std::make_unique<UIText>(scene, name, fontEngine);
         t->Text = uiJson.value("text", "Text");
         auto colorVec = uiJson.value("textColor", std::vector<float>{1.0f, 1.0f, 1.0f});
-        t->TextColor = glm::vec3(colorVec[0], colorVec[1], colorVec[2]);
+        if (colorVec.size() >= 3) t->TextColor = glm::vec3(colorVec[0], colorVec[1], colorVec[2]);
+        t->Scale = uiJson.value("scale", 1.0f);
+        t->HorizontalAlign = parseHAlign(uiJson.value("horizontalAlign", "Center"));
+        t->VerticalAlign = parseVAlign(uiJson.value("verticalAlign", "Middle"));
         el = std::move(t);
     } else if (type == "Button") {
         auto b = std::make_unique<UIButton>(scene, name, eventService);
@@ -284,7 +336,10 @@ std::unique_ptr<UIObject> LoadUIElement(const json& uiJson, Scene* scene, FontEn
             auto t = std::make_unique<UIText>(scene, name + "_text", fontEngine);
             t->Text = uiJson.value("text", "Button");
             auto colorVec = uiJson.value("textColor", std::vector<float>{1.0f, 1.0f, 1.0f});
-            t->TextColor = glm::vec3(colorVec[0], colorVec[1], colorVec[2]);
+            if (colorVec.size() >= 3) t->TextColor = glm::vec3(colorVec[0], colorVec[1], colorVec[2]);
+            t->Scale = uiJson.value("scale", 1.0f);
+            t->HorizontalAlign = parseHAlign(uiJson.value("horizontalAlign", "Center"));
+            t->VerticalAlign = parseVAlign(uiJson.value("verticalAlign", "Middle"));
             b->AddChild(std::move(t));
         }
         el = std::move(b);
@@ -293,7 +348,8 @@ std::unique_ptr<UIObject> LoadUIElement(const json& uiJson, Scene* scene, FontEn
         if (i->GetTextElement()) {
             i->GetTextElement()->Text = uiJson.value("text", "");
             auto colorVec = uiJson.value("textColor", std::vector<float>{1.0f, 1.0f, 1.0f});
-            i->GetTextElement()->TextColor = glm::vec3(colorVec[0], colorVec[1], colorVec[2]);
+            if (colorVec.size() >= 3) i->GetTextElement()->TextColor = glm::vec3(colorVec[0], colorVec[1], colorVec[2]);
+            i->GetTextElement()->Scale = uiJson.value("scale", 1.0f);
         }
         el = std::move(i);
     } else {
@@ -377,10 +433,13 @@ SceneSerializer::SceneLoadResult SceneSerializer::LoadScene(
     }
 
     // Scene settings (per-scene overrides)
-    if (sceneData.contains("settings")) {
+    if (sceneData.contains("settings") && sceneData["settings"].is_object()) {
         const auto& settings = sceneData["settings"];
         if (settings.contains("playerPrefab") && settings["playerPrefab"].is_string()) {
             scene->SetPlayerPrefab(settings["playerPrefab"].get<std::string>());
+        }
+        if (settings.contains("spawnPosition")) {
+            scene->SetSpawnPosition(ReadVec2(settings, "spawnPosition"));
         }
     }
 
@@ -526,6 +585,7 @@ bool SceneSerializer::SaveScene(const std::string& filepath, const Scene* scene)
                 json cj;
                 cj["isTrigger"] = c.IsTrigger();
                 cj["autoBounds"] = c.GetAutoBounds();
+                cj["layer"] = c.GetLayer();
                 cj["layerMask"] = c.GetLayerMask();
                 comps["collider"] = cj;
             }
@@ -550,6 +610,36 @@ bool SceneSerializer::SaveScene(const std::string& filepath, const Scene* scene)
                 comps["animator"] = aj;
             }
 
+            // Controller
+            if (scene->registry.HasComponent<ControllerComponent>(eid)) {
+                const auto& cc = scene->registry.GetComponent<ControllerComponent>(eid);
+                json cj;
+                switch (cc.type) {
+                    case ControllerComponent::Type::TopDown: cj["type"] = "topdown"; break;
+                    case ControllerComponent::Type::None: cj["type"] = "none"; break;
+                    case ControllerComponent::Type::Car: cj["type"] = "car"; break;
+                    case ControllerComponent::Type::Spaceship: cj["type"] = "spaceship"; break;
+                    default: cj["type"] = "platformer"; break;
+                }
+                cj["speed"] = cc.speed;
+                cj["acceleration"] = cc.acceleration;
+                cj["damping"] = cc.damping;
+                cj["jump"] = cc.jump;
+                cj["fallGravity"] = cc.fallGravity;
+                cj["maxFallSpeed"] = cc.maxFallSpeed;
+                cj["airControl"] = cc.airControl;
+                cj["coyoteTime"] = cc.coyoteTime;
+                cj["groundCheckDist"] = cc.groundCheckDist;
+                cj["turnSpeed"] = cc.turnSpeed;
+                cj["grip"] = cc.grip;
+                cj["brakeForce"] = cc.brakeForce;
+                cj["reverseFactor"] = cc.reverseFactor;
+                cj["minSteerSpeed"] = cc.minSteerSpeed;
+                cj["freeze"] = cc.freeze;
+                if (!cc.groundCategories.empty()) cj["groundCategories"] = cc.groundCategories;
+                comps["controller"] = cj;
+            }
+
             // Scripts
             if (scene->registry.HasComponent<ScriptComponent>(eid)) {
                 const auto& sc = scene->registry.GetComponent<ScriptComponent>(eid);
@@ -565,6 +655,27 @@ bool SceneSerializer::SaveScene(const std::string& filepath, const Scene* scene)
                         arr.push_back(scj);
                     }
                     comps["scripts"] = arr;
+                }
+            }
+
+            // Raycasts
+            if (scene->registry.HasComponent<RaycastComponent>(eid)) {
+                const auto& rc = scene->registry.GetComponent<RaycastComponent>(eid);
+                if (!rc.raycasts.empty()) {
+                    json arr = json::array();
+                    for (const auto& entry : rc.raycasts) {
+                        json rj;
+                        rj["name"] = entry.name;
+                        rj["offset"] = {entry.offset.x, entry.offset.y};
+                        rj["direction"] = {entry.direction.x, entry.direction.y};
+                        rj["length"] = entry.length;
+                        rj["rotateWithEntity"] = entry.rotateWithEntity;
+                        rj["hitTriggers"] = entry.hitTriggers;
+                        rj["enabled"] = entry.enabled;
+                        rj["layerMask"] = entry.layerMask;
+                        arr.push_back(rj);
+                    }
+                    comps["raycasts"] = arr;
                 }
             }
 
@@ -715,11 +826,14 @@ EntityID SceneSerializer::InstantiatePrefab(
         scene->registry.SetEditorId(rootId, editorId);
     }
 
-    // Process children
-    if (prefabData.contains("children") && prefabData["children"].is_array()) {
-        RelationshipComponent parentRel;
+    // Process children recursively
+    auto loadChildren = [&](const json& nodeJson, EntityID parentId, auto& selfRef) -> void {
+        if (!nodeJson.contains("children") || !nodeJson["children"].is_array()) return;
+        RelationshipComponent parentRel = scene->registry.HasComponent<RelationshipComponent>(parentId)
+            ? scene->registry.GetComponent<RelationshipComponent>(parentId)
+            : RelationshipComponent{};
 
-        for (const auto& childJson : prefabData["children"]) {
+        for (const auto& childJson : nodeJson["children"]) {
             std::string childName = childJson.value("name", "Child");
             std::string childCatStr = childJson.value("category", "Environment");
             EntityCategory childCat = ParseCategory(childCatStr);
@@ -727,35 +841,34 @@ EntityID SceneSerializer::InstantiatePrefab(
             EntityID childId = scene->CreateEntity(childCat, childName);
             scene->registry.SetCategoryName(childId, childCatStr);
 
-            // Load child components
             if (childJson.contains("components")) {
                 LoadComponents(childJson["components"], childId, scene->registry, assets);
             }
 
-            // Child editor ID
             if (childJson.contains("editorId")) {
                 std::string childEditorId = childJson["editorId"].get<std::string>();
                 localEditorIdMap[childEditorId] = childId;
                 scene->registry.SetEditorId(childId, childEditorId);
             }
 
-            // Parent-child relationship
             parentRel.children.push_back(childId);
 
             RelationshipComponent childRel;
-            childRel.parent = rootId;
+            childRel.parent = parentId;
             scene->registry.AddComponent<RelationshipComponent>(childId, childRel);
 
-            // Wire transform parent pointer
             if (scene->registry.HasComponent<TransformComponent>(childId) &&
-                scene->registry.HasComponent<TransformComponent>(rootId)) {
+                scene->registry.HasComponent<TransformComponent>(parentId)) {
                 scene->registry.GetComponent<TransformComponent>(childId).parentTransform =
-                    &scene->registry.GetComponent<TransformComponent>(rootId);
+                    &scene->registry.GetComponent<TransformComponent>(parentId);
             }
+
+            selfRef(childJson, childId, selfRef);
         }
 
-        scene->registry.AddComponent<RelationshipComponent>(rootId, parentRel);
-    }
+        scene->registry.AddComponent<RelationshipComponent>(parentId, parentRel);
+    };
+    loadChildren(prefabData, rootId, loadChildren);
 
     // Copy editor ID map to output if requested
     if (outEditorIdMap) {

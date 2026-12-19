@@ -32,7 +32,12 @@ function collectProjectFiles(projectId) {
 
   // server_token is deliberately left out: scripts and players can read these files.
   addJson('manifest.json', { id: project.id, name: project.name, initialScene: `scenes/${initialSceneName}.scene` }, 2);
-  addJson('project.json', { defaultPlayerPrefab, initialScene: initialSceneName }, 2);
+  addJson('project.json', {
+    defaultPlayerPrefab,
+    initialScene: initialSceneName,
+    preventPlayerPushing: settings.preventPlayerPushing !== false,
+    playersTransparent: !!settings.playersTransparent,
+  }, 2);
 
   let scene = null;
   try {

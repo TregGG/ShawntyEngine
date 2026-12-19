@@ -1,7 +1,7 @@
 framework.cbp
 bin/
 obj/
-.github/
+.github/copilot-instructions.md
 .vscode/
 logs.txt
 client1.log

@@ -82,12 +82,39 @@ function getServer(projectId) {
   return entry ? { host: config.publicGameHost, port: entry.port } : null;
 }
 
+function getStatus(projectId) {
+  const entry = active.get(projectId);
+  if (!entry) {
+    return {
+      running: false,
+      available: isAvailable(),
+      host: config.publicGameHost,
+      port: null,
+      address: null,
+      playerCount: 0,
+    };
+  }
+  return {
+    running: true,
+    available: true,
+    host: config.publicGameHost,
+    port: entry.port,
+    address: getJoinAddress(projectId),
+    playerCount: entry.playerCount || 0,
+  };
+}
+
+function getLastSnapshot(projectId) {
+  return active.get(projectId)?.lastSnapshot || null;
+}
+
 // What a player types. Contains the join code, so only for the project's owner.
 function getJoinAddress(projectId) {
   const entry = active.get(projectId);
   if (!entry) return null;
-  const { join_code: code } = db.prepare('SELECT join_code FROM projects WHERE id = ?').get(projectId);
-  return `${config.publicGameHost}:${entry.port}/${code}`;
+  const row = db.prepare('SELECT join_code FROM projects WHERE id = ?').get(projectId);
+  if (!row) return null;
+  return `${config.publicGameHost}:${entry.port}/${row.join_code}`;
 }
 
 // Forwards script output and engine events to the project's editors. Output is written by
@@ -99,11 +126,13 @@ function watchOutput(projectId, stream, defaultLevel) {
   stream.setEncoding('utf8');
   stream.on('data', chunk => {
     const lines = (pending + chunk).split('\n');
-    pending = lines.pop().slice(-8192);
+    pending = lines.pop().slice(-65536);
     for (const raw of lines) {
       // Engine log lines start with a colored [HH:MM:SS]; they go to the server log only
       // eslint-disable-next-line no-control-regex
-      const line = raw.replace(/\x1b\[[0-9;]*m/g, '').replace(/[\x00-\x08\x0b-\x1f]/g, '').slice(0, 8192);
+      const isEvent = raw.startsWith(EVENT_PREFIX);
+      const maxLen = isEvent ? 65536 : 8192;
+      const line = raw.replace(/\x1b\[[0-9;]*m/g, '').replace(/[\x00-\x08\x0b-\x1f]/g, '').slice(0, maxLen);
       if (!line.trim()) continue;
       const now = Date.now();
       if (now - windowStart > 1000) { windowStart = now; counts = {}; }
@@ -111,15 +140,29 @@ function watchOutput(projectId, stream, defaultLevel) {
         if (allow('engine', 200)) process.stdout.write(`[game:${projectId}] ${line}\n`);
         continue;
       }
-      if (!allow(line.startsWith(EVENT_PREFIX) ? 'event' : 'print', MAX_LINES_PER_SECOND)) continue;
-      let event = { level: defaultLevel, message: line };
       if (line.startsWith(EVENT_PREFIX)) {
-        try {
-          const { level, message } = JSON.parse(line.slice(EVENT_PREFIX.length));
-          event = { level: ['info', 'error'].includes(level) ? level : 'log', message: String(message) };
-        } catch { continue; }
+        let parsed;
+        try { parsed = JSON.parse(line.slice(EVENT_PREFIX.length)); } catch { continue; }
+        if (parsed && parsed.type === 'snapshot') {
+          if (!allow('snapshot', 15)) continue;
+          const entry = active.get(projectId);
+          if (entry) {
+            const nextPlayers = Number(parsed.players) || 0;
+            const prevPlayers = entry.playerCount || 0;
+            entry.playerCount = nextPlayers;
+            entry.lastSnapshot = parsed;
+            if (nextPlayers !== prevPlayers) events.emit('status', projectId);
+          }
+          events.emit('snapshot', projectId, parsed);
+          continue;
+        }
+        if (!allow('event', MAX_LINES_PER_SECOND)) continue;
+        const { level, message } = parsed || {};
+        events.emit('log', projectId, { level: ['info', 'error'].includes(level) ? level : 'log', message: String(message || '') });
+        continue;
       }
-      events.emit('log', projectId, event);
+      if (!allow('print', MAX_LINES_PER_SECOND)) continue;
+      events.emit('log', projectId, { level: defaultLevel, message: line });
     }
   });
 }
@@ -137,11 +180,16 @@ function startServer(projectId) {
   const projectDir = runtimeDirFor(projectId);
   if (!syncProjectToDisk(projectId, projectDir)) return null;
 
-  const entry = { slot, port: config.gamePortBase + slot, reloadPort: config.reloadPortBase + slot };
+  const entry = { slot, port: config.gamePortBase + slot, reloadPort: config.reloadPortBase + slot, playerCount: 0, lastSnapshot: null };
   const [command, args] = useSystemd
     ? ['sudo', [...HELPER, 'start', String(slot), projectId]]
     : sandboxCommand(projectDir, entry.port, entry.reloadPort);
-  const child = spawn(command, args, { cwd: '/', env: { PATH: process.env.PATH }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(command, args, {
+    cwd: '/',
+    env: { PATH: process.env.PATH },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: !useSystemd,
+  });
   entry.child = child;
   active.set(projectId, entry);
 
@@ -175,12 +223,48 @@ function stopServer(projectId) {
   const entry = active.get(projectId);
   if (!entry) return;
   // The systemd launcher runs as root, so it has to stop the unit for us
-  if (useSystemd) spawn('sudo', [...HELPER, 'stop', String(entry.slot)], { stdio: 'ignore' }).on('error', () => {});
-  else entry.child.kill('SIGKILL');
+  if (useSystemd) {
+    spawn('sudo', [...HELPER, 'stop', String(entry.slot)], { stdio: 'ignore' }).on('error', () => {});
+  } else {
+    try {
+      // Kill the entire sandbox process group (prlimit + bwrap + framework) so no child can survive an instant stop/restart
+      process.kill(-entry.child.pid, 'SIGKILL');
+    } catch {
+      try { entry.child.kill('SIGKILL'); } catch { /* already exited */ }
+    }
+  }
+}
+
+function restartServer(projectId) {
+  if (!isAvailable()) return Promise.resolve(null);
+  const existing = active.get(projectId);
+  if (!existing) return Promise.resolve(startServer(projectId));
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve(startServer(projectId));
+    };
+    existing.child.once('exit', finish);
+    stopServer(projectId);
+    setTimeout(finish, 1500).unref();
+  });
 }
 
 function stopAll() {
   for (const projectId of active.keys()) stopServer(projectId);
 }
 
-module.exports = { startServer, reloadServer, stopServer, stopAll, getServer, getJoinAddress, events };
+module.exports = {
+  startServer,
+  reloadServer,
+  stopServer,
+  restartServer,
+  stopAll,
+  getServer,
+  getStatus,
+  getLastSnapshot,
+  getJoinAddress,
+  events,
+};

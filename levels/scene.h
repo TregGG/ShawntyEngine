@@ -64,6 +64,10 @@ public:
     void SetPlayerPrefab(const std::string& prefab) { m_PlayerPrefabOverride = prefab; }
     const std::string& GetPlayerPrefab() const { return m_PlayerPrefabOverride; }
 
+    // Per-scene player spawn position (defaults to origin)
+    void SetSpawnPosition(const glm::vec2& pos) { m_SpawnPosition = pos; }
+    const glm::vec2& GetSpawnPosition() const { return m_SpawnPosition; }
+
     void SetCameraFollow(bool follow, float smoothness = 8.0f) {
         m_CameraFollowPlayer = follow;
         m_CameraSmoothness = smoothness;
@@ -80,6 +84,7 @@ protected:
     int m_ViewportWidth = 1280;
     int m_ViewportHeight = 720;
     std::string m_PlayerPrefabOverride;
+    glm::vec2 m_SpawnPosition = {0.0f, 0.0f};
     bool m_CameraFollowPlayer = false;
     float m_CameraSmoothness = 8.0f;
 

@@ -20,12 +20,34 @@ import {
   Pencil,
   Layers,
   Check,
+  MoreVertical,
+  Copy,
+  ClipboardPaste,
+  RotateCcw,
+  Search,
+  MapPin,
+  AlignStartVertical,
+  AlignCenterVertical,
+  AlignEndVertical,
+  AlignStartHorizontal,
+  AlignCenterHorizontal,
+  AlignEndHorizontal,
+  AlignHorizontalSpaceAround,
+  AlignVerticalSpaceAround,
+  Crop,
+  Crosshair,
+  Settings2,
+  Unlink,
+  HelpCircle,
 } from 'lucide-react';
 import { editorApi } from './editorApi';
+import { getSelectedIndices, getUiAtPath, radToDeg, degToRad } from './sceneUtils';
+import { INSPECTOR_TOOLTIPS } from './docsData';
 
 const LAYERS = ['Background', 'Foreground', 'Player', 'UI'];
 const BODY_TYPES = ['Static', 'Dynamic', 'Kinematic'];
 const DEFAULT_CATEGORIES = ['Environment', 'Ground', 'Player', 'Enemy', 'Projectile'];
+const DEFAULT_PHYSICS_LAYERS = ['Default', 'Ground', 'Player', 'Enemy', 'Projectile', 'Trigger', 'FX', 'Water'];
 const CONTROLLER_TYPES = [
   { value: 'platformer', label: 'Platformer (A/D + Space)' },
   { value: 'topdown', label: 'Top-Down (WASD)' },
@@ -35,6 +57,11 @@ const CONTROLLER_TYPES = [
 ];
 const UI_TYPES = ['Panel', 'Text', 'Button', 'Input'];
 const UI_ACTIONS = ['', 'Join', 'Host', 'Quit', 'ToggleActive'];
+const H_ALIGNS = ['Left', 'Center', 'Right'];
+const V_ALIGNS = ['Top', 'Middle', 'Bottom'];
+
+// Module-level component clipboard for Unity-style Copy/Paste Component Values
+let componentClipboard = null; // { type: string, data: object }
 
 function rgbaToHex(rgba) {
   if (!Array.isArray(rgba)) return '#2d314d';
@@ -61,10 +88,240 @@ function getEntityScripts(comps) {
   return list;
 }
 
-function Section({ title, icon: Icon, onRemove, defaultOpen = true, children }) {
-  const [open, setOpen] = useState(defaultOpen);
+function getEntityRaycasts(comps) {
+  const list = [];
+  if (Array.isArray(comps?.raycasts)) {
+    for (const r of comps.raycasts) if (r && typeof r === 'object') list.push(r);
+  }
+  if (comps?.raycast && typeof comps.raycast === 'object') {
+    list.push(comps.raycast);
+  }
+  return list;
+}
+
+const RAY_DIR_PRESETS = [
+  { label: 'Right', dir: [1, 0] },
+  { label: 'Left', dir: [-1, 0] },
+  { label: 'Up', dir: [0, 1] },
+  { label: 'Down', dir: [0, -1] },
+];
+
+function RaycastCard({
+  ray,
+  index,
+  entityIdx,
+  layerNames,
+  onChange,
+  onRemove,
+  onOpenSettings,
+  onOpenDocs,
+}) {
+  const mask = ray.layerMask !== undefined ? (ray.layerMask >>> 0) : 0xFFFFFFFF;
+  const dir = Array.isArray(ray.direction) && ray.direction.length >= 2 ? ray.direction : [1, 0];
+  const title = ray.name ? `Raycast: ${ray.name}` : `Raycast #${index + 1}`;
+
   return (
-    <section className="ed-comp">
+    <Section
+      title={title}
+      icon={Crosshair}
+      enabled={ray.enabled !== false}
+      onToggleEnabled={(enabled) => onChange({ ...ray, enabled })}
+      onHelp={onOpenDocs ? () => onOpenDocs('comp-raycast') : undefined}
+      onCopy={() => { componentClipboard = { type: 'raycast', data: structuredClone(ray) }; }}
+      onPaste={() => {
+        if (componentClipboard?.type === 'raycast') onChange(structuredClone(componentClipboard.data));
+      }}
+      canPaste={componentClipboard?.type === 'raycast'}
+      onReset={() => onChange({
+        name: ray.name || `ray_${index + 1}`,
+        enabled: true,
+        offset: [0, 0],
+        direction: [1, 0],
+        length: 3,
+        rotateWithEntity: true,
+        hitTriggers: false,
+        layerMask: 0xFFFFFFFF,
+      })}
+      onRemove={onRemove}
+    >
+      <label className="ed-field">
+        <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['raycast.name']}>Name</span>
+        <input
+          className="ed-input ed-mono"
+          placeholder="sight"
+          value={ray.name || ''}
+          onChange={(e) => onChange({ ...ray, name: e.target.value }, `rc_nm_${entityIdx}_${index}`)}
+        />
+      </label>
+
+      <Vec2Field
+        label="Offset"
+        value={ray.offset || [0, 0]}
+        step={0.1}
+        onChange={(offset) => onChange({ ...ray, offset }, `rc_off_${entityIdx}_${index}`)}
+      />
+
+      <Vec2Field
+        label="Direction"
+        value={dir}
+        step={0.1}
+        onChange={(direction) => onChange({ ...ray, direction }, `rc_dir_${entityIdx}_${index}`)}
+      />
+
+      <div className="ed-dir-presets" role="group" aria-label="Quick direction presets">
+        {RAY_DIR_PRESETS.map((p) => {
+          const active = Math.abs(dir[0] - p.dir[0]) < 0.01 && Math.abs(dir[1] - p.dir[1]) < 0.01;
+          return (
+            <button
+              key={p.label}
+              type="button"
+              className={`ed-cat-chip ${active ? 'is-on' : ''}`}
+              onClick={() => onChange({ ...ray, direction: [...p.dir] })}
+            >
+              {p.label}
+            </button>
+          );
+        })}
+      </div>
+
+      <NumField
+        label="Length"
+        value={ray.length ?? 3}
+        step={0.25}
+        min={0.1}
+        onChange={(length) => onChange({ ...ray, length: Math.max(0.1, length) }, `rc_len_${entityIdx}_${index}`)}
+      />
+
+      <CheckField
+        label="Rotate w/ Entity"
+        tooltip={INSPECTOR_TOOLTIPS['raycast.rotateWithEntity']}
+        checked={ray.rotateWithEntity !== false}
+        onChange={(rotateWithEntity) => onChange({ ...ray, rotateWithEntity })}
+      />
+
+      <CheckField
+        label="Hit Triggers"
+        tooltip={INSPECTOR_TOOLTIPS['raycast.hitTriggers']}
+        checked={!!ray.hitTriggers}
+        onChange={(hitTriggers) => onChange({ ...ray, hitTriggers })}
+      />
+
+      <div className="ed-ground-section">
+        <div className="ed-ground-head">
+          <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['raycast.layerMask']}>Target Layers</span>
+          <div className="ed-head-links">
+            {mask !== 0xFFFFFFFF ? (
+              <button
+                type="button"
+                className="ed-link-btn"
+                onClick={() => onChange({ ...ray, layerMask: 0xFFFFFFFF })}
+              >
+                Reset (All)
+              </button>
+            ) : (
+              <span className="ed-ground-any">All layers</span>
+            )}
+            {onOpenSettings && (
+              <button
+                type="button"
+                className="ed-link-btn"
+                onClick={onOpenSettings}
+                title="Define physics layer names in Project Settings"
+              >
+                Edit Layers
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="ed-cat-chips" role="group" aria-label="Raycast target layers">
+          {layerNames.map((lname, bit) => {
+            const bitMask = (1 << bit) >>> 0;
+            const isOn = (mask & bitMask) !== 0;
+            return (
+              <button
+                key={`${bit}_${lname}`}
+                type="button"
+                aria-pressed={isOn}
+                className={`ed-cat-chip ${isOn ? 'is-on' : ''}`}
+                onClick={() => {
+                  const base = mask === 0xFFFFFFFF ? ((1 << layerNames.length) - 1) >>> 0 : mask;
+                  const next = (isOn ? (base & ~bitMask) : (base | bitMask)) >>> 0;
+                  onChange({ ...ray, layerMask: next });
+                }}
+              >
+                {isOn && <Check size={11} />}
+                <span>{lname}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <p className="ed-help-text">
+        Python ref: <code className="ed-inline-code">{`${(ray.name || 'ray').replace(/[^A-Za-z0-9_]/g, '_')}: shawnty.Raycast = "${ray.name || 'ray_1'}"`}</code> — drag the cyan tip in the viewport to aim.
+      </p>
+    </Section>
+  );
+}
+
+// Smooth Unity-style drag-to-scrub on number field labels
+function startLabelScrub(e, startVal, step, min, max, onChange) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const startX = e.clientX;
+  const baseVal = Number.isFinite(startVal) ? startVal : 0;
+  document.body.style.cursor = 'ew-resize';
+
+  const onMove = (ev) => {
+    const dx = ev.clientX - startX;
+    const fine = ev.shiftKey ? 0.1 : 1;
+    const delta = Math.round(dx / 5) * step * fine;
+    let next = Math.round((baseVal + delta) * 1000) / 1000;
+    if (min !== undefined) next = Math.max(min, next);
+    if (max !== undefined) next = Math.min(max, next);
+    onChange(next);
+  };
+  const onUp = () => {
+    document.body.style.cursor = '';
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+}
+
+function Section({
+  title,
+  icon: Icon,
+  compKey,
+  enabled,
+  onToggleEnabled,
+  onHelp,
+  onReset,
+  onCopy,
+  onPaste,
+  canPaste,
+  onRemove,
+  defaultOpen = true,
+  children,
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) setMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [menuOpen]);
+
+  const hasMenu = Boolean(onReset || onCopy || onPaste);
+
+  return (
+    <section className={`ed-comp ${enabled === false ? 'is-disabled-comp' : ''}`}>
       <div className="ed-comp-header">
         <button
           type="button"
@@ -76,27 +333,99 @@ function Section({ title, icon: Icon, onRemove, defaultOpen = true, children }) 
           {Icon && <Icon size={14} className="ed-comp-icon" />}
           <span>{title}</span>
         </button>
-        {onRemove && (
-          <button
-            type="button"
-            className="ed-btn ed-btn-ghost ed-btn-icon ed-btn-danger-hover"
-            onClick={onRemove}
-            title={`Remove ${title}`}
-            aria-label={`Remove ${title} component`}
-          >
-            <X size={13} />
-          </button>
-        )}
+
+        <div className="ed-comp-head-actions">
+          {onHelp && (
+            <button
+              type="button"
+              className="ed-btn ed-btn-ghost ed-btn-icon ed-comp-help-btn"
+              onClick={onHelp}
+              title={`Open Live Help for ${title}`}
+              aria-label={`Help for ${title}`}
+            >
+              <HelpCircle size={12} />
+            </button>
+          )}
+          {onToggleEnabled && (
+            <input
+              type="checkbox"
+              className="ed-comp-enable"
+              checked={enabled !== false}
+              onChange={(e) => onToggleEnabled(e.target.checked)}
+              title={enabled === false ? `Enable ${title}` : `Disable ${title}`}
+              aria-label={`Enable ${title}`}
+            />
+          )}
+          {hasMenu && (
+            <div className="ed-dropdown" ref={menuRef}>
+              <button
+                type="button"
+                className="ed-btn ed-btn-ghost ed-btn-icon"
+                onClick={() => setMenuOpen((v) => !v)}
+                title={`${title} options`}
+                aria-label={`${title} options`}
+              >
+                <MoreVertical size={13} />
+              </button>
+              {menuOpen && (
+                <div className="ed-menu ed-menu-right" role="menu">
+                  {onCopy && (
+                    <button type="button" className="ed-menu-item" role="menuitem" onClick={() => { onCopy(); setMenuOpen(false); }}>
+                      <Copy size={13} />
+                      <span>Copy Component</span>
+                    </button>
+                  )}
+                  {onPaste && (
+                    <button
+                      type="button"
+                      className="ed-menu-item"
+                      role="menuitem"
+                      disabled={!canPaste}
+                      onClick={() => { onPaste(); setMenuOpen(false); }}
+                    >
+                      <ClipboardPaste size={13} />
+                      <span>Paste Values{compKey && !canPaste ? '' : ''}</span>
+                    </button>
+                  )}
+                  {onReset && (
+                    <button type="button" className="ed-menu-item" role="menuitem" onClick={() => { onReset(); setMenuOpen(false); }}>
+                      <RotateCcw size={13} />
+                      <span>Reset to Default</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+          {onRemove && (
+            <button
+              type="button"
+              className="ed-btn ed-btn-ghost ed-btn-icon ed-btn-danger-hover"
+              onClick={onRemove}
+              title={`Remove ${title}`}
+              aria-label={`Remove ${title} component`}
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
       </div>
       {open && <div className="ed-comp-body">{children}</div>}
     </section>
   );
 }
 
-function NumField({ label, value, onChange, step = 0.5, min, max }) {
+function NumField({ label, value, onChange, step = 0.5, min, max, tooltip }) {
+  const hint = tooltip ? `${tooltip} — Drag label to scrub (Shift = fine)` : 'Drag horizontally to scrub (hold Shift for fine step)';
   return (
     <label className="ed-field">
-      <span className="ed-field-label">{label}</span>
+      <span
+        className="ed-field-label ed-scrub-label"
+        title={hint}
+        onMouseDown={(e) => startLabelScrub(e, value, step, min, max, onChange)}
+      >
+        {label}
+      </span>
       <input
         type="number"
         className="ed-input ed-mono"
@@ -120,7 +449,13 @@ function Vec2Field({ label, value, onChange, step = 0.5 }) {
       <span className="ed-field-label">{label}</span>
       <div className="ed-vec2">
         <label className="ed-vec2-axis">
-          <span>X</span>
+          <span
+            className="ed-scrub-axis"
+            title="Drag horizontally to scrub X"
+            onMouseDown={(e) => startLabelScrub(e, x, step, undefined, undefined, (nx) => onChange([nx, y]))}
+          >
+            X
+          </span>
           <input
             type="number"
             className="ed-input ed-mono"
@@ -130,7 +465,13 @@ function Vec2Field({ label, value, onChange, step = 0.5 }) {
           />
         </label>
         <label className="ed-vec2-axis">
-          <span>Y</span>
+          <span
+            className="ed-scrub-axis"
+            title="Drag horizontally to scrub Y"
+            onMouseDown={(e) => startLabelScrub(e, y, step, undefined, undefined, (ny) => onChange([x, ny]))}
+          >
+            Y
+          </span>
           <input
             type="number"
             className="ed-input ed-mono"
@@ -144,10 +485,10 @@ function Vec2Field({ label, value, onChange, step = 0.5 }) {
   );
 }
 
-function CheckField({ label, checked, onChange }) {
+function CheckField({ label, checked, onChange, tooltip }) {
   return (
     <label className="ed-field ed-field-check">
-      <span className="ed-field-label">{label}</span>
+      <span className="ed-field-label" title={tooltip}>{label}</span>
       <input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.target.checked)} />
     </label>
   );
@@ -155,7 +496,7 @@ function CheckField({ label, checked, onChange }) {
 
 function AssetRefField({
   label,
-  kind, // 'prefab' | 'sprite' | 'scene' | 'entity'
+  kind,
   value,
   options,
   spriteCache,
@@ -188,7 +529,11 @@ function AssetRefField({
   };
 
   const spriteThumb = kind === 'sprite' && value ? spriteCache?.resolveSprite(value, 0)?.url : null;
-  const Icon = kind === 'prefab' ? Box : kind === 'sprite' ? ImageIcon : kind === 'scene' ? Layers : Move;
+  const Icon = kind === 'prefab' ? Box
+    : kind === 'sprite' ? ImageIcon
+    : kind === 'scene' ? Layers
+    : kind === 'raycast' ? Crosshair
+    : Move;
 
   return (
     <div className="ed-field">
@@ -239,12 +584,15 @@ function ScriptCard({
   assets,
   scenes,
   sceneEntities,
+  entityRaycasts,
   spriteCache,
   onChange,
   onRemove,
+  onAddRaycast,
   onOpenScript,
   onCreateScript,
   onEditPrefab,
+  onOpenDocs,
 }) {
   const [meta, setMeta] = useState(null);
   const [newPropKey, setNewPropKey] = useState('');
@@ -273,7 +621,7 @@ function ScriptCard({
   const metaNames = new Set(metaProps.map((p) => p.name));
   const extraKeys = Object.keys(savedProps).filter((k) => !metaNames.has(k));
 
-  const setProp = (key, val) => onChange({ ...script, properties: { ...savedProps, [key]: val } });
+  const setProp = (key, val, coalesce = null) => onChange({ ...script, properties: { ...savedProps, [key]: val } }, coalesce);
   const removeProp = (key) => {
     const next = { ...savedProps };
     delete next[key];
@@ -297,7 +645,20 @@ function ScriptCard({
     : `Script #${index + 1}`;
 
   return (
-    <Section title={title} icon={Code2} onRemove={onRemove}>
+    <Section
+      title={title}
+      icon={Code2}
+      enabled={script.enabled !== false}
+      onToggleEnabled={(enabled) => onChange({ ...script, enabled })}
+      onHelp={onOpenDocs ? () => onOpenDocs('comp-script') : undefined}
+      onCopy={() => { componentClipboard = { type: 'script', data: structuredClone(script) }; }}
+      onPaste={() => {
+        if (componentClipboard?.type === 'script') onChange(structuredClone(componentClipboard.data));
+      }}
+      canPaste={componentClipboard?.type === 'script'}
+      onReset={() => onChange({ ...script, properties: {} })}
+      onRemove={onRemove}
+    >
       <label className="ed-field">
         <span className="ed-field-label">Script File</span>
         <select
@@ -365,7 +726,7 @@ function ScriptCard({
             className="ed-input"
             placeholder="ClassName"
             value={script.class || ''}
-            onChange={(e) => onChange({ ...script, class: e.target.value })}
+            onChange={(e) => onChange({ ...script, class: e.target.value }, `sc_cls_${index}`)}
           />
         )}
       </label>
@@ -373,16 +734,53 @@ function ScriptCard({
       <div className="ed-subhead">Properties</div>
       {metaProps.map((mp) => {
         const currentVal = savedProps[mp.name] !== undefined ? savedProps[mp.name] : mp.default;
+        const ck = `sc_${index}_${mp.name}`;
+        let fieldEl;
         if (mp.type === 'boolean') {
-          return <CheckField key={mp.name} label={mp.name} checked={!!currentVal} onChange={(v) => setProp(mp.name, v)} />;
-        }
-        if (mp.type === 'number') {
-          return <NumField key={mp.name} label={mp.name} value={Number(currentVal)} step={0.5} onChange={(v) => setProp(mp.name, v)} />;
-        }
-        if (mp.type === 'prefab') {
-          return (
+          fieldEl = <CheckField label={mp.name} checked={!!currentVal} onChange={(v) => setProp(mp.name, v)} />;
+        } else if (mp.type === 'range') {
+          const numVal = Number(currentVal ?? mp.min ?? 0);
+          fieldEl = (
+            <div className="ed-field">
+              <span className="ed-field-label">{mp.name}</span>
+              <div className="ed-range-row">
+                <input
+                  type="range"
+                  min={mp.min ?? 0}
+                  max={mp.max ?? 100}
+                  step={mp.step ?? 1}
+                  value={Number.isFinite(numVal) ? numVal : 0}
+                  onChange={(e) => setProp(mp.name, Number(e.target.value), ck)}
+                />
+                <input
+                  type="number"
+                  className="ed-input ed-mono ed-range-num"
+                  step={mp.step ?? 1}
+                  value={Number.isFinite(numVal) ? numVal : 0}
+                  onChange={(e) => setProp(mp.name, parseFloat(e.target.value) || 0, ck)}
+                />
+              </div>
+            </div>
+          );
+        } else if (mp.type === 'vec2') {
+          const arr = Array.isArray(currentVal) ? currentVal : [0, 0];
+          fieldEl = <Vec2Field label={mp.name} value={arr} step={0.25} onChange={(v) => setProp(mp.name, v, ck)} />;
+        } else if (mp.type === 'color') {
+          const hex = typeof currentVal === 'string' && /^#[0-9a-fA-F]{6}$/.test(currentVal) ? currentVal : '#ffffff';
+          fieldEl = (
+            <label className="ed-field">
+              <span className="ed-field-label">{mp.name}</span>
+              <div className="ed-color-row">
+                <input type="color" value={hex} onChange={(e) => setProp(mp.name, e.target.value, ck)} />
+                <span className="ed-mono ed-color-hex">{hex}</span>
+              </div>
+            </label>
+          );
+        } else if (mp.type === 'number') {
+          fieldEl = <NumField label={mp.name} value={Number(currentVal)} step={0.5} onChange={(v) => setProp(mp.name, v, ck)} />;
+        } else if (mp.type === 'prefab') {
+          fieldEl = (
             <AssetRefField
-              key={mp.name}
               label={mp.name}
               kind="prefab"
               value={String(currentVal ?? '')}
@@ -391,11 +789,9 @@ function ScriptCard({
               onEditPrefab={onEditPrefab}
             />
           );
-        }
-        if (mp.type === 'sprite') {
-          return (
+        } else if (mp.type === 'sprite') {
+          fieldEl = (
             <AssetRefField
-              key={mp.name}
               label={mp.name}
               kind="sprite"
               value={String(currentVal ?? '')}
@@ -404,12 +800,10 @@ function ScriptCard({
               onChange={(v) => setProp(mp.name, v)}
             />
           );
-        }
-        if (mp.type === 'entity') {
+        } else if (mp.type === 'entity') {
           const names = [...new Set((sceneEntities || []).map((e) => e.name).filter(Boolean))];
-          return (
+          fieldEl = (
             <AssetRefField
-              key={mp.name}
               label={mp.name}
               kind="entity"
               value={String(currentVal ?? '')}
@@ -417,11 +811,51 @@ function ScriptCard({
               onChange={(v) => setProp(mp.name, v)}
             />
           );
-        }
-        if (mp.type === 'scene') {
-          return (
+        } else if (mp.type === 'raycast') {
+          const rayOpts = (entityRaycasts || [])
+            .map((r, ri) => r?.name || `ray_${ri + 1}`)
+            .filter(Boolean)
+            .map((n) => ({ value: n, label: n }));
+          const curStr = String(currentVal ?? '');
+          const hasMatch = curStr && rayOpts.some((o) => o.value === curStr);
+          fieldEl = (
+            <div className="ed-field">
+              <span className="ed-field-label" title={`${mp.name} (shawnty.Raycast reference)`}>{mp.name}</span>
+              <div className="ed-inline-field">
+                <div className="ed-ref-slot" style={{ flex: 1 }}>
+                  <Crosshair size={13} className="ed-ref-icon" style={{ color: '#38bdf8' }} />
+                  <select
+                    className="ed-ref-select"
+                    value={curStr}
+                    aria-label={mp.name}
+                    onChange={(e) => setProp(mp.name, e.target.value)}
+                  >
+                    <option value="">{rayOpts.length ? '(Select raycast...)' : '(No raycasts on entity)'}</option>
+                    {curStr && !hasMatch && (
+                      <option value={curStr}>{curStr} (missing)</option>
+                    )}
+                    {rayOpts.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+                {onAddRaycast && (
+                  <button
+                    type="button"
+                    className="ed-btn ed-btn-secondary ed-btn-icon"
+                    title={`Add Raycast '${curStr || mp.name}' to this entity`}
+                    aria-label={`Add Raycast for ${mp.name}`}
+                    onClick={() => onAddRaycast(curStr || mp.name, mp.name)}
+                  >
+                    <Plus size={12} />
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        } else if (mp.type === 'scene') {
+          fieldEl = (
             <AssetRefField
-              key={mp.name}
               label={mp.name}
               kind="scene"
               value={String(currentVal ?? '')}
@@ -429,42 +863,48 @@ function ScriptCard({
               onChange={(v) => setProp(mp.name, v)}
             />
           );
-        }
-        if (mp.type === 'enum') {
-          return (
-            <label key={mp.name} className="ed-field">
+        } else if (mp.type === 'enum') {
+          fieldEl = (
+            <label className="ed-field">
               <span className="ed-field-label">{mp.name}</span>
-              <select className="ed-select" value={currentVal || ''} onChange={(e) => setProp(mp.name, e.target.value)}>
-                {mp.options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+              <select className="ed-select" value={String(currentVal ?? '')} onChange={(e) => setProp(mp.name, e.target.value)}>
+                {(mp.options || []).map((opt) => <option key={opt} value={opt}>{opt}</option>)}
               </select>
+            </label>
+          );
+        } else {
+          fieldEl = (
+            <label className="ed-field">
+              <span className="ed-field-label">{mp.name}</span>
+              <input className="ed-input" value={String(currentVal ?? '')} onChange={(e) => setProp(mp.name, e.target.value, ck)} />
             </label>
           );
         }
         return (
-          <label key={mp.name} className="ed-field">
-            <span className="ed-field-label">{mp.name}</span>
-            <input className="ed-input" value={String(currentVal ?? '')} onChange={(e) => setProp(mp.name, e.target.value)} />
-          </label>
+          <div key={mp.name}>
+            {mp.header && <div className="ed-subhead">{mp.header}</div>}
+            {fieldEl}
+          </div>
         );
       })}
 
       {extraKeys.map((k) => (
-        <div key={k} className="ed-prop-custom">
+        <div key={k} className="ed-prop-extra">
           <span className="ed-field-label">{k}</span>
           <input
-            className="ed-input ed-mono"
+            className="ed-input"
             value={String(savedProps[k] ?? '')}
             onChange={(e) => {
               const raw = e.target.value;
-              const val = raw === 'true' ? true : raw === 'false' ? false : (raw !== '' && !Number.isNaN(Number(raw)) ? Number(raw) : raw);
-              setProp(k, val);
+              const num = Number(raw);
+              setProp(k, raw !== '' && !Number.isNaN(num) ? num : raw, `sc_${index}_x_${k}`);
             }}
           />
           <button
             type="button"
-            className="ed-btn ed-btn-ghost ed-btn-icon"
+            className="ed-btn ed-btn-ghost ed-btn-icon ed-btn-danger-hover"
             onClick={() => removeProp(k)}
-            aria-label={`Remove property ${k}`}
+            aria-label={`Delete property ${k}`}
           >
             <Trash2 size={12} />
           </button>
@@ -472,25 +912,112 @@ function ScriptCard({
       ))}
 
       <form className="ed-prop-add" onSubmit={addCustomProp}>
-        <input
-          className="ed-input ed-input-sm"
-          placeholder="key"
-          value={newPropKey}
-          onChange={(e) => setNewPropKey(e.target.value)}
-          aria-label="New property name"
-        />
-        <input
-          className="ed-input ed-input-sm ed-mono"
-          placeholder="value"
-          value={newPropVal}
-          onChange={(e) => setNewPropVal(e.target.value)}
-          aria-label="New property value"
-        />
-        <button type="submit" className="ed-btn ed-btn-secondary ed-btn-xs" title="Add property">
+        <input className="ed-input ed-input-sm" placeholder="key" value={newPropKey} onChange={(e) => setNewPropKey(e.target.value)} />
+        <input className="ed-input ed-input-sm" placeholder="value" value={newPropVal} onChange={(e) => setNewPropVal(e.target.value)} />
+        <button type="submit" className="ed-btn ed-btn-secondary ed-btn-xs" title="Add custom property">
           <Plus size={12} />
         </button>
       </form>
     </Section>
+  );
+}
+
+// Unity-style searchable Add Component popover (includes built-in components + 1-click project scripts!)
+function AddComponentMenu({ singularComponents, scripts, onAddBuiltin, onAttachScript }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [open]);
+
+  const lower = q.trim().toLowerCase();
+  const builtins = [
+    { key: 'script', label: 'Python Script (Blank)', icon: Code2 },
+    { key: 'raycast', label: 'Raycast Sensor', icon: Crosshair },
+    ...singularComponents.map((k) => ({
+      key: k,
+      label: k === 'rigidbody' ? 'RigidBody' : k.charAt(0).toUpperCase() + k.slice(1),
+      icon: k === 'sprite' ? ImageIcon : k === 'collider' ? Box : k === 'rigidbody' ? Gauge : k === 'controller' ? Gamepad2 : Film,
+    })),
+  ].filter((b) => !lower || b.label.toLowerCase().includes(lower));
+
+  const matchedScripts = (scripts || []).filter((s) => !lower || s.toLowerCase().includes(lower));
+
+  return (
+    <div className="ed-add-comp-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className="ed-btn ed-btn-secondary ed-add-comp-btn"
+        onClick={() => { setOpen((v) => !v); setQ(''); }}
+        aria-expanded={open}
+      >
+        <Plus size={14} />
+        <span>Add Component</span>
+      </button>
+
+      {open && (
+        <div className="ed-add-comp-pop" role="dialog" aria-label="Add Component">
+          <div className="ed-search-wrap">
+            <Search size={12} className="ed-search-icon" />
+            <input
+              type="search"
+              className="ed-search-input"
+              placeholder="Search components or scripts..."
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              autoFocus
+            />
+          </div>
+          <div className="ed-add-comp-list">
+            {builtins.length > 0 && (
+              <>
+                <div className="ed-add-comp-group">Components</div>
+                {builtins.map((b) => {
+                  const Icon = b.icon;
+                  return (
+                    <button
+                      key={b.key}
+                      type="button"
+                      className="ed-menu-item"
+                      onClick={() => { onAddBuiltin(b.key); setOpen(false); }}
+                    >
+                      <Icon size={13} />
+                      <span>{b.label}</span>
+                    </button>
+                  );
+                })}
+              </>
+            )}
+            {matchedScripts.length > 0 && (
+              <>
+                <div className="ed-add-comp-group">Project Scripts</div>
+                {matchedScripts.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    className="ed-menu-item"
+                    onClick={() => { onAttachScript(name); setOpen(false); }}
+                  >
+                    <Code2 size={13} className="ed-icon-script" />
+                    <span>{name}</span>
+                  </button>
+                ))}
+              </>
+            )}
+            {builtins.length === 0 && matchedScripts.length === 0 && (
+              <div className="ed-empty-hint">No matches for &ldquo;{q.trim()}&rdquo;.</div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -500,29 +1027,68 @@ export default function ComponentInspector({
   sceneData,
   scenes,
   categories,
+  physicsLayers,
   assets,
   spriteCache,
   editingPrefab,
+  editCollider,
+  onToggleEditCollider,
   onUpdateSceneMeta,
   onUpdateEntity,
+  onBulkCategory,
+  onAlign,
+  onDuplicateSelected,
+  onDeleteSelected,
   onUpdateUi,
+  onAddUiChild,
   onAddCategory,
   onSaveAsPrefab,
   onOpenScript,
   onCreateScript,
   onOpenPrefab,
+  onOpenPlayerPrefab,
+  onOpenSettings,
+  onOpenDocs,
+  onRevertPrefab,
+  onApplyPrefab,
+  onUnpackPrefab,
+  onEditSprite,
   onUploadSprite,
 }) {
   const [animClips, setAnimClips] = useState([]);
   const [uploadingSprite, setUploadingSprite] = useState(false);
   const [addingCategory, setAddingCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [prefabSource, setPrefabSource] = useState(null);
+  const [prefabBusy, setPrefabBusy] = useState(false);
   const spriteFileRef = useRef(null);
 
-  const entity = selected?.type === 'entity' ? (sceneData.entities || [])[selected.index] : null;
-  const uiEl = selected?.type === 'ui' ? (sceneData.ui || [])[selected.index] : null;
+  const selIndices = getSelectedIndices(selected);
+  const entity = selIndices.length === 1 ? (sceneData.entities || [])[selIndices[0]] : null;
+  const uiEl = selected?.type === 'ui' && selected.path ? getUiAtPath(sceneData.ui, selected.path) : null;
+  const layerNames = Array.isArray(physicsLayers) && physicsLayers.length > 0 ? physicsLayers : DEFAULT_PHYSICS_LAYERS;
 
-  // Load animation clips when animator objectId changes
+  const prefabRefName = !editingPrefab ? (entity?.prefabRef || '') : '';
+  useEffect(() => {
+    let active = true;
+    if (!projectId || !prefabRefName) {
+      setPrefabSource(null);
+      return;
+    }
+    editorApi.getAsset(projectId, 'prefabs', prefabRefName)
+      .then((data) => {
+        if (!active) return;
+        try {
+          const parsed = JSON.parse(data.content);
+          setPrefabSource({ name: prefabRefName, prefab: parsed.prefab || {} });
+        } catch {
+          setPrefabSource(null);
+        }
+      })
+      .catch(() => { if (active) setPrefabSource(null); });
+    return () => { active = false; };
+  }, [projectId, prefabRefName]);
+
   const animObjectId = entity?.components?.animator?.objectId || '';
   useEffect(() => {
     let active = true;
@@ -538,6 +1104,49 @@ export default function ComponentInspector({
     return () => { active = false; };
   }, [projectId, animObjectId, spriteCache]);
 
+  // --- Player Spawn Inspector ---
+  if (selected?.type === 'spawn' && !editingPrefab) {
+    const sp = sceneData.settings?.spawnPosition || [0, 0];
+    const sceneSettings = sceneData.settings || {};
+    return (
+      <aside className="ed-panel ed-inspector" aria-label="Player Spawn Inspector">
+        <div className="ed-panel-header">
+          <span className="ed-panel-title">Player Spawn</span>
+        </div>
+        <div className="ed-inspector-scroll">
+          <Section title="Spawn Point" icon={MapPin} onHelp={onOpenDocs ? () => onOpenDocs('comp-camera-spawn') : undefined}>
+            <Vec2Field
+              label="Position"
+              value={sp}
+              onChange={(spawnPosition) => onUpdateSceneMeta({ settings: { ...sceneSettings, spawnPosition } }, 'spawn_pos')}
+            />
+            <div className="ed-script-actions">
+              <button
+                type="button"
+                className="ed-btn ed-btn-secondary ed-btn-xs"
+                onClick={() => onUpdateSceneMeta({ settings: { ...sceneSettings, spawnPosition: [0, 0] } })}
+              >
+                <RotateCcw size={12} />
+                <span>Reset to (0, 0)</span>
+              </button>
+              <button
+                type="button"
+                className="ed-btn ed-btn-primary ed-btn-xs"
+                onClick={onOpenPlayerPrefab}
+              >
+                <Pencil size={12} />
+                <span>Edit Player Prefab</span>
+              </button>
+            </div>
+            <p className="ed-help-text">
+              Drag the blue Player Spawn marker in the viewport to choose where players appear when joining this scene.
+            </p>
+          </Section>
+        </div>
+      </aside>
+    );
+  }
+
   // --- Main Camera Inspector ---
   if (selected?.type === 'camera' && !editingPrefab) {
     const cam = sceneData.camera || { position: [0, 0], scale: 1, followPlayer: false, smoothness: 8 };
@@ -551,11 +1160,11 @@ export default function ComponentInspector({
           <span className="ed-panel-title">Main Camera</span>
         </div>
         <div className="ed-inspector-scroll">
-          <Section title="Camera" icon={Camera}>
+          <Section title="Camera" icon={Camera} onHelp={onOpenDocs ? () => onOpenDocs('comp-camera-spawn') : undefined}>
             <Vec2Field
               label="Position"
               value={cam.position || [0, 0]}
-              onChange={(position) => onUpdateSceneMeta({ camera: { ...cam, position } })}
+              onChange={(position) => onUpdateSceneMeta({ camera: { ...cam, position } }, 'cam_pos')}
             />
             <NumField
               label="Zoom Scale"
@@ -563,7 +1172,7 @@ export default function ComponentInspector({
               step={0.1}
               min={0.2}
               max={10}
-              onChange={(nextScale) => onUpdateSceneMeta({ camera: { ...cam, scale: Math.max(0.2, nextScale) } })}
+              onChange={(nextScale) => onUpdateSceneMeta({ camera: { ...cam, scale: Math.max(0.2, nextScale) } }, 'cam_scale')}
             />
             <CheckField
               label="Follow Player"
@@ -577,7 +1186,7 @@ export default function ComponentInspector({
                 step={1}
                 min={0}
                 max={30}
-                onChange={(smoothness) => onUpdateSceneMeta({ camera: { ...cam, smoothness: Math.max(0, smoothness) } })}
+                onChange={(smoothness) => onUpdateSceneMeta({ camera: { ...cam, smoothness: Math.max(0, smoothness) } }, 'cam_smooth')}
               />
             )}
             <p className="ed-help-text">
@@ -608,9 +1217,77 @@ export default function ComponentInspector({
     );
   }
 
+  // --- Multi-Select Inspector ---
+  if (selIndices.length > 1) {
+    const categoryList = Array.isArray(categories) && categories.length > 0 ? categories : DEFAULT_CATEGORIES;
+    return (
+      <aside className="ed-panel ed-inspector" aria-label="Multi-Entity Inspector">
+        <div className="ed-panel-header">
+          <span className="ed-panel-title">{selIndices.length} Entities Selected</span>
+        </div>
+        <div className="ed-inspector-scroll">
+          <Section title="Align & Distribute" icon={Move}>
+            <div className="ed-align-grid">
+              <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={() => onAlign?.('left')} title="Align Left Edges">
+                <AlignStartVertical size={13} /><span>Left</span>
+              </button>
+              <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={() => onAlign?.('centerX')} title="Align Horizontal Centers">
+                <AlignCenterVertical size={13} /><span>Center H</span>
+              </button>
+              <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={() => onAlign?.('right')} title="Align Right Edges">
+                <AlignEndVertical size={13} /><span>Right</span>
+              </button>
+              <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={() => onAlign?.('top')} title="Align Top Edges">
+                <AlignStartHorizontal size={13} /><span>Top</span>
+              </button>
+              <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={() => onAlign?.('centerY')} title="Align Vertical Centers">
+                <AlignCenterHorizontal size={13} /><span>Center V</span>
+              </button>
+              <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={() => onAlign?.('bottom')} title="Align Bottom Edges">
+                <AlignEndHorizontal size={13} /><span>Bottom</span>
+              </button>
+              {selIndices.length >= 3 && (
+                <>
+                  <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={() => onAlign?.('distributeX')} title="Distribute Evenly Horizontally">
+                    <AlignHorizontalSpaceAround size={13} /><span>Dist H</span>
+                  </button>
+                  <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={() => onAlign?.('distributeY')} title="Distribute Evenly Vertically">
+                    <AlignVerticalSpaceAround size={13} /><span>Dist V</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </Section>
+
+          <Section title="Bulk Edit" icon={Layers}>
+            <label className="ed-field">
+              <span className="ed-field-label">Set Category</span>
+              <select
+                className="ed-select"
+                defaultValue=""
+                onChange={(e) => { if (e.target.value) onBulkCategory?.(selIndices, e.target.value); e.target.value = ''; }}
+              >
+                <option value="" disabled>(Choose category...)</option>
+                {categoryList.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </label>
+            <div className="ed-script-actions">
+              <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={onDuplicateSelected}>
+                <Copy size={12} /><span>Duplicate All</span>
+              </button>
+              <button type="button" className="ed-btn ed-btn-danger ed-btn-xs" onClick={onDeleteSelected}>
+                <Trash2 size={12} /><span>Delete All</span>
+              </button>
+            </div>
+          </Section>
+        </div>
+      </aside>
+    );
+  }
+
   // --- UI Element Inspector ---
-  if (uiEl) {
-    const update = (patch) => onUpdateUi(selected.index, { ...uiEl, ...patch });
+  if (uiEl && selected?.path) {
+    const update = (patch, ck = null) => onUpdateUi(selected.path, { ...uiEl, ...patch }, ck);
     const bg = uiEl.backgroundColor || [0.18, 0.2, 0.32, 0.85];
     const tc = uiEl.textColor || [1, 1, 1];
     return (
@@ -622,7 +1299,7 @@ export default function ComponentInspector({
           <div className="ed-entity-head">
             <label className="ed-field">
               <span className="ed-field-label">Name</span>
-              <input className="ed-input" value={uiEl.name || ''} onChange={(e) => update({ name: e.target.value })} />
+              <input className="ed-input" value={uiEl.name || ''} onChange={(e) => update({ name: e.target.value }, 'ui_name')} />
             </label>
             <label className="ed-field">
               <span className="ed-field-label">Type</span>
@@ -633,8 +1310,8 @@ export default function ComponentInspector({
           </div>
 
           <Section title="Layout (1280x720)" icon={LayoutPanelTop}>
-            <Vec2Field label="Position" value={uiEl.position || [0, 0]} step={10} onChange={(position) => update({ position })} />
-            <Vec2Field label="Size" value={uiEl.size || [160, 48]} step={10} onChange={(size) => update({ size })} />
+            <Vec2Field label="Position" value={uiEl.position || [0, 0]} step={10} onChange={(position) => update({ position }, 'ui_pos')} />
+            <Vec2Field label="Size" value={uiEl.size || [160, 48]} step={10} onChange={(size) => update({ size }, 'ui_size')} />
             <CheckField label="Active" checked={uiEl.active !== false} onChange={(active) => update({ active })} />
           </Section>
 
@@ -645,7 +1322,7 @@ export default function ComponentInspector({
                 <input
                   type="color"
                   value={rgbaToHex(bg)}
-                  onChange={(e) => update({ backgroundColor: hexToRgba(e.target.value, bg[3] ?? 1) })}
+                  onChange={(e) => update({ backgroundColor: hexToRgba(e.target.value, bg[3] ?? 1) }, 'ui_bg')}
                 />
                 <input
                   type="number"
@@ -655,7 +1332,7 @@ export default function ComponentInspector({
                   max={1}
                   value={bg[3] ?? 1}
                   aria-label="Background opacity"
-                  onChange={(e) => update({ backgroundColor: [bg[0], bg[1], bg[2], Math.max(0, Math.min(1, parseFloat(e.target.value) || 0))] })}
+                  onChange={(e) => update({ backgroundColor: [bg[0], bg[1], bg[2], Math.max(0, Math.min(1, parseFloat(e.target.value) || 0))] }, 'ui_bga')}
                 />
               </div>
             </label>
@@ -664,15 +1341,35 @@ export default function ComponentInspector({
               <>
                 <label className="ed-field">
                   <span className="ed-field-label">Text</span>
-                  <input className="ed-input" value={uiEl.text || ''} onChange={(e) => update({ text: e.target.value })} />
+                  <input className="ed-input" value={uiEl.text || ''} onChange={(e) => update({ text: e.target.value }, 'ui_text')} />
                 </label>
                 <label className="ed-field">
                   <span className="ed-field-label">Text Color</span>
                   <input
                     type="color"
                     value={rgbaToHex([...tc, 1])}
-                    onChange={(e) => update({ textColor: hexToRgba(e.target.value, 1).slice(0, 3) })}
+                    onChange={(e) => update({ textColor: hexToRgba(e.target.value, 1).slice(0, 3) }, 'ui_tc')}
                   />
+                </label>
+                <NumField
+                  label="Text Scale"
+                  value={uiEl.scale ?? 1}
+                  step={0.1}
+                  min={0.25}
+                  max={6}
+                  onChange={(scale) => update({ scale }, 'ui_scale')}
+                />
+                <label className="ed-field">
+                  <span className="ed-field-label">H. Align</span>
+                  <select className="ed-select" value={uiEl.horizontalAlign || 'Center'} onChange={(e) => update({ horizontalAlign: e.target.value })}>
+                    {H_ALIGNS.map((a) => <option key={a} value={a}>{a}</option>)}
+                  </select>
+                </label>
+                <label className="ed-field">
+                  <span className="ed-field-label">V. Align</span>
+                  <select className="ed-select" value={uiEl.verticalAlign || 'Middle'} onChange={(e) => update({ verticalAlign: e.target.value })}>
+                    {V_ALIGNS.map((a) => <option key={a} value={a}>{a}</option>)}
+                  </select>
                 </label>
               </>
             )}
@@ -691,12 +1388,23 @@ export default function ComponentInspector({
                     className="ed-input"
                     placeholder="editorId (e.g. ip_input)"
                     value={uiEl.actionTarget || ''}
-                    onChange={(e) => update({ actionTarget: e.target.value })}
+                    onChange={(e) => update({ actionTarget: e.target.value }, 'ui_target')}
                   />
                 </label>
               </>
             )}
           </Section>
+
+          {uiEl.type === 'Panel' && onAddUiChild && (
+            <Section title="Nested Children" icon={Plus}>
+              <div className="ed-script-actions">
+                <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={() => onAddUiChild(selected.path, 'ui_text')}>+ Text</button>
+                <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={() => onAddUiChild(selected.path, 'ui_button')}>+ Button</button>
+                <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={() => onAddUiChild(selected.path, 'ui_input')}>+ Input</button>
+                <button type="button" className="ed-btn ed-btn-secondary ed-btn-xs" onClick={() => onAddUiChild(selected.path, 'ui_panel')}>+ Panel</button>
+              </div>
+            </Section>
+          )}
         </div>
       </aside>
     );
@@ -713,7 +1421,7 @@ export default function ComponentInspector({
           <p>Select an entity in the Viewport or Hierarchy to edit its components.</p>
           {!editingPrefab && (
             <p className="ed-help-text">
-              Tip: Click <strong>Main Camera</strong> to adjust camera position, zoom, or follow mode, or click <strong>Edit</strong> on Player Spawn.
+              Tip: Drag a box in empty space to multi-select, press <strong>W/E/R</strong> for transform tools, or <strong>B</strong> for Tile Paint mode.
             </p>
           )}
         </div>
@@ -721,41 +1429,93 @@ export default function ComponentInspector({
     );
   }
 
-  // --- Entity / Prefab Component Inspector ---
+  // --- Single Entity / Prefab Component Inspector ---
+  const entityIdx = selIndices[0];
   const comps = entity.components || {};
   const scriptList = getEntityScripts(comps);
+  const raycastList = getEntityRaycasts(comps);
 
-  const updateEntity = (patch) => onUpdateEntity(selected.index, { ...entity, ...patch });
-  const updateComp = (key, patch) =>
-    updateEntity({ components: { ...comps, [key]: { ...comps[key], ...patch } } });
+  const defaultObj = (assets.objects || [])[0] || '';
+  const compDefaults = {
+    transform: { position: [0, 0], size: [1, 1], rotation: 0 },
+    sprite: { objectId: defaultObj, frameIndex: 0, layer: entity.category === 'Player' ? 'Player' : 'Foreground' },
+    collider: { enabled: true, autoBounds: true, isTrigger: false, localOffset: [0, 0], localSize: [1, 1], layer: 0, layerMask: 0xFFFFFFFF },
+    rigidbody: { bodyType: 'Dynamic', mass: 1, drag: 1, gravityScale: 1, useGravity: true, elasticity: 0 },
+    controller: {
+      type: 'platformer', speed: 5, acceleration: 0, damping: 0, jump: 18,
+      fallGravity: 1, maxFallSpeed: 0, airControl: 1, coyoteTime: 0.07, groundCheckDist: 0.15,
+      turnSpeed: 3.2, grip: 6, brakeForce: 1.4, reverseFactor: 0.5, minSteerSpeed: 1.2, freeze: false,
+    },
+    animator: { objectId: comps.sprite?.objectId || defaultObj, defaultClip: 'idle', speed: 1.0, loop: true },
+  };
+
+  const updateEntity = (patch, ck = null) => onUpdateEntity(entityIdx, { ...entity, ...patch }, ck);
+  const updateComp = (key, patch, ck = null) =>
+    updateEntity({ components: { ...comps, [key]: { ...comps[key], ...patch } } }, ck);
+  const replaceComp = (key, value) =>
+    updateEntity({ components: { ...comps, [key]: value } });
   const removeComp = (key) => {
     const next = { ...comps };
     delete next[key];
     updateEntity({ components: next });
   };
-  const setScripts = (nextList) => {
+  const setScripts = (nextList, ck = null) => {
     const nextComps = { ...comps };
     delete nextComps.script;
     if (nextList.length > 0) nextComps.scripts = nextList;
     else delete nextComps.scripts;
-    updateEntity({ components: nextComps });
+    updateEntity({ components: nextComps }, ck);
+  };
+  const setRaycasts = (nextList, ck = null) => {
+    const nextComps = { ...comps };
+    delete nextComps.raycast;
+    if (nextList.length > 0) nextComps.raycasts = nextList;
+    else delete nextComps.raycasts;
+    updateEntity({ components: nextComps }, ck);
+  };
+  const addRaycastSensor = (preferredName = '') => {
+    const existing = new Set(raycastList.map((r) => r.name));
+    let base = (preferredName || '').trim() || `ray_${raycastList.length + 1}`;
+    let name = base;
+    let n = 2;
+    while (existing.has(name)) {
+      name = `${base}_${n++}`;
+    }
+    const nextRay = {
+      name,
+      enabled: true,
+      offset: [0, 0],
+      direction: [1, 0],
+      length: 3,
+      rotateWithEntity: true,
+      hitTriggers: false,
+      layerMask: 0xFFFFFFFF,
+    };
+    setRaycasts([...raycastList, nextRay]);
+    return name;
   };
 
   const addComp = (key) => {
     if (!key) return;
     if (key === 'script') {
-      setScripts([...scriptList, { path: '', class: '', properties: {} }]);
+      setScripts([...scriptList, { path: '', class: '', properties: {}, enabled: true }]);
       return;
     }
-    const defaultObj = (assets.objects || [])[0] || '';
-    const defaults = {
-      sprite: { objectId: defaultObj, frameIndex: 0, layer: entity.category === 'Player' ? 'Player' : 'Foreground' },
-      collider: { autoBounds: true, isTrigger: false, localOffset: [0, 0], localSize: [1, 1] },
-      rigidbody: { bodyType: 'Dynamic', mass: 1, drag: 1, gravityScale: 1, useGravity: true, elasticity: 0 },
-      controller: { type: 'platformer', speed: 5, jump: 18, acceleration: 14, turnSpeed: 3.2, grip: 6, freeze: false },
-      animator: { objectId: comps.sprite?.objectId || defaultObj, defaultClip: 'idle', speed: 1.0, loop: true },
-    };
-    updateEntity({ components: { ...comps, [key]: defaults[key] || {} } });
+    if (key === 'raycast') {
+      addRaycastSensor();
+      return;
+    }
+    updateEntity({ components: { ...comps, [key]: structuredClone(compDefaults[key] || {}) } });
+  };
+
+  const attachScriptByName = async (fileName) => {
+    try {
+      const m = await editorApi.getAsset(projectId, 'scripts', fileName);
+      const firstClass = m.classes?.[0]?.name || '';
+      setScripts([...scriptList, { path: `scripts/${fileName}`, class: firstClass, properties: {}, enabled: true }]);
+    } catch {
+      setScripts([...scriptList, { path: `scripts/${fileName}`, class: '', properties: {}, enabled: true }]);
+    }
   };
 
   const handleQuickSpriteUpload = async (e) => {
@@ -793,6 +1553,36 @@ export default function ComponentInspector({
     setAddingCategory(false);
   };
 
+  const makeCompMenuProps = (key) => ({
+    compKey: key,
+    onCopy: () => { componentClipboard = { type: key, data: structuredClone(comps[key]) }; },
+    onPaste: () => { if (componentClipboard?.type === key) replaceComp(key, structuredClone(componentClipboard.data)); },
+    canPaste: componentClipboard?.type === key,
+    onReset: () => replaceComp(key, structuredClone(compDefaults[key])),
+  });
+
+  const colMask = comps.collider?.layerMask !== undefined ? (comps.collider.layerMask >>> 0) : 0xFFFFFFFF;
+
+  // Detect component/category overrides against linked source prefab (ignoring instance world position)
+  const prefabOverrideCount = (() => {
+    if (!prefabRefName || !prefabSource || prefabSource.name !== prefabRefName) return 0;
+    const src = prefabSource.prefab || {};
+    let diffs = 0;
+    if ((entity.category || 'Environment') !== (src.category || 'Environment')) diffs++;
+    const normComp = (cMap) => {
+      const copy = structuredClone(cMap || {});
+      if (copy.transform) delete copy.transform.position;
+      return copy;
+    };
+    const a = normComp(entity.components);
+    const b = normComp(src.components);
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    for (const k of keys) {
+      if (JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null)) diffs++;
+    }
+    return diffs;
+  })();
+
   return (
     <aside className="ed-panel ed-inspector" aria-label="Inspector">
       <div className="ed-panel-header">
@@ -801,7 +1591,7 @@ export default function ComponentInspector({
           <button
             type="button"
             className="ed-btn ed-btn-ghost ed-btn-xs"
-            onClick={() => onSaveAsPrefab(selected.index)}
+            onClick={() => onSaveAsPrefab(entityIdx)}
             title="Save this entity as a reusable prefab"
           >
             <BookmarkPlus size={13} />
@@ -811,13 +1601,83 @@ export default function ComponentInspector({
       </div>
 
       <div className="ed-inspector-scroll">
+        {prefabRefName && (
+          <div className="ed-prefab-inst-bar">
+            <div className="ed-prefab-inst-top">
+              <div className="ed-prefab-inst-name">
+                <Box size={13} className="ed-icon-prefab-inst" />
+                <span>Prefab: <strong>{prefabRefName}</strong></span>
+              </div>
+              {prefabSource ? (
+                <span className={`ed-prefab-inst-badge ${prefabOverrideCount > 0 ? 'is-dirty' : ''}`}>
+                  {prefabOverrideCount > 0 ? `${prefabOverrideCount} ${prefabOverrideCount === 1 ? 'override' : 'overrides'}` : 'In sync'}
+                </span>
+              ) : (
+                <span className="ed-prefab-inst-badge is-missing">Missing</span>
+              )}
+            </div>
+            <div className="ed-prefab-inst-actions">
+              <button
+                type="button"
+                className="ed-btn ed-btn-secondary ed-btn-xs"
+                onClick={() => onOpenPrefab?.(prefabRefName)}
+                disabled={!prefabSource}
+                title="Open source prefab in Prefab Mode"
+              >
+                <Pencil size={11} />
+                <span>Open</span>
+              </button>
+              <button
+                type="button"
+                className="ed-btn ed-btn-secondary ed-btn-xs"
+                disabled={!prefabSource || prefabOverrideCount === 0 || prefabBusy}
+                onClick={async () => {
+                  setPrefabBusy(true);
+                  try { await onRevertPrefab?.(entityIdx); } finally { setPrefabBusy(false); }
+                }}
+                title="Reset components back to prefab defaults (keeps position)"
+              >
+                <RotateCcw size={11} />
+                <span>Revert</span>
+              </button>
+              <button
+                type="button"
+                className="ed-btn ed-btn-primary ed-btn-xs"
+                disabled={!prefabSource || prefabOverrideCount === 0 || prefabBusy}
+                onClick={async () => {
+                  setPrefabBusy(true);
+                  try {
+                    const updated = await onApplyPrefab?.(entityIdx);
+                    if (updated) setPrefabSource({ name: prefabRefName, prefab: updated });
+                  } finally {
+                    setPrefabBusy(false);
+                  }
+                }}
+                title="Write this instance's overrides to the prefab and sync all linked instances"
+              >
+                <Check size={11} />
+                <span>Apply</span>
+              </button>
+              <button
+                type="button"
+                className="ed-btn ed-btn-ghost ed-btn-xs"
+                onClick={() => onUnpackPrefab?.(entityIdx)}
+                title="Unlink from prefab so this entity is standalone"
+              >
+                <Unlink size={11} />
+                <span>Unpack</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="ed-entity-head">
           <label className="ed-field">
             <span className="ed-field-label">Name</span>
             <input
               className="ed-input"
               value={entity.name || ''}
-              onChange={(e) => updateEntity({ name: e.target.value })}
+              onChange={(e) => updateEntity({ name: e.target.value }, `ent_name_${entityIdx}`)}
             />
           </label>
           <div className="ed-field">
@@ -867,29 +1727,29 @@ export default function ComponentInspector({
 
         {/* Transform */}
         {comps.transform && (
-          <Section title="Transform" icon={Move}>
+          <Section title="Transform" icon={Move} onHelp={onOpenDocs ? () => onOpenDocs('comp-transform') : undefined} {...makeCompMenuProps('transform')}>
             <Vec2Field
               label="Position"
               value={comps.transform.position || [0, 0]}
-              onChange={(position) => updateComp('transform', { position })}
+              onChange={(position) => updateComp('transform', { position }, `tr_pos_${entityIdx}`)}
             />
             <Vec2Field
               label="Size"
               value={comps.transform.size || [1, 1]}
               step={0.25}
-              onChange={(size) => updateComp('transform', { size: [Math.max(0.1, size[0]), Math.max(0.1, size[1])] })}
+              onChange={(size) => updateComp('transform', { size: [Math.max(0.1, size[0]), Math.max(0.1, size[1])] }, `tr_size_${entityIdx}`)}
             />
             <NumField
-              label="Rotation (rad)"
-              value={comps.transform.rotation || 0}
-              step={0.1}
-              onChange={(rotation) => updateComp('transform', { rotation })}
+              label="Rotation (°)"
+              value={radToDeg(comps.transform.rotation || 0)}
+              step={5}
+              onChange={(deg) => updateComp('transform', { rotation: degToRad(deg) }, `tr_rot_${entityIdx}`)}
             />
             {comps.transform.localPosition && (
               <Vec2Field
                 label="Local Offset"
                 value={comps.transform.localPosition}
-                onChange={(localPosition) => updateComp('transform', { localPosition })}
+                onChange={(localPosition) => updateComp('transform', { localPosition }, `tr_lpos_${entityIdx}`)}
               />
             )}
           </Section>
@@ -897,7 +1757,7 @@ export default function ComponentInspector({
 
         {/* Sprite */}
         {comps.sprite && (
-          <Section title="Sprite" icon={ImageIcon} onRemove={() => removeComp('sprite')}>
+          <Section title="Sprite" icon={ImageIcon} onHelp={onOpenDocs ? () => onOpenDocs('comp-sprite') : undefined} {...makeCompMenuProps('sprite')} onRemove={() => removeComp('sprite')}>
             <div className="ed-sprite-row">
               <div className="ed-sprite-thumb">
                 {spritePreview?.url ? (
@@ -925,15 +1785,28 @@ export default function ComponentInspector({
                   style={{ display: 'none' }}
                   onChange={handleQuickSpriteUpload}
                 />
-                <button
-                  type="button"
-                  className="ed-btn ed-btn-secondary ed-btn-xs"
-                  disabled={uploadingSprite}
-                  onClick={() => spriteFileRef.current?.click()}
-                >
-                  <Upload size={12} />
-                  <span>{uploadingSprite ? 'Uploading...' : 'Upload Image'}</span>
-                </button>
+                <div className="ed-inline-field">
+                  <button
+                    type="button"
+                    className="ed-btn ed-btn-secondary ed-btn-xs"
+                    disabled={uploadingSprite}
+                    onClick={() => spriteFileRef.current?.click()}
+                  >
+                    <Upload size={12} />
+                    <span>{uploadingSprite ? 'Uploading...' : 'Upload'}</span>
+                  </button>
+                  {comps.sprite.objectId && onEditSprite && (
+                    <button
+                      type="button"
+                      className="ed-btn ed-btn-ghost ed-btn-xs"
+                      onClick={() => onEditSprite(comps.sprite.objectId, 'sheet')}
+                      title="Slice spritesheet frames or edit animation clips"
+                    >
+                      <Pencil size={12} />
+                      <span>Edit Sheet</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -943,7 +1816,7 @@ export default function ComponentInspector({
               step={1}
               min={0}
               max={Math.max(0, (spritePreview?.totalFrames || 1) - 1)}
-              onChange={(frameIndex) => updateComp('sprite', { frameIndex: Math.max(0, Math.round(frameIndex)) })}
+              onChange={(frameIndex) => updateComp('sprite', { frameIndex: Math.max(0, Math.round(frameIndex)) }, `sp_fr_${entityIdx}`)}
             />
 
             <label className="ed-field">
@@ -961,14 +1834,35 @@ export default function ComponentInspector({
 
         {/* Collider */}
         {comps.collider && (
-          <Section title="Collider" icon={Box} onRemove={() => removeComp('collider')}>
+          <Section
+            title="Collider"
+            icon={Box}
+            enabled={comps.collider.enabled !== false}
+            onToggleEnabled={(enabled) => updateComp('collider', { enabled })}
+            onHelp={onOpenDocs ? () => onOpenDocs('comp-collider') : undefined}
+            {...makeCompMenuProps('collider')}
+            onRemove={() => removeComp('collider')}
+          >
+            <div className="ed-script-actions">
+              <button
+                type="button"
+                className={`ed-btn ed-btn-xs ${editCollider ? 'ed-btn-primary' : 'ed-btn-secondary'}`}
+                onClick={onToggleEditCollider}
+                title="Drag collider bounds visually in the Viewport"
+              >
+                <Crop size={12} />
+                <span>{editCollider ? 'Done Editing Bounds' : 'Edit Collider Bounds'}</span>
+              </button>
+            </div>
             <CheckField
               label="Is Trigger"
+              tooltip={INSPECTOR_TOOLTIPS['collider.isTrigger']}
               checked={comps.collider.isTrigger}
               onChange={(isTrigger) => updateComp('collider', { isTrigger })}
             />
             <CheckField
               label="Match Size"
+              tooltip={INSPECTOR_TOOLTIPS['collider.autoBounds']}
               checked={comps.collider.autoBounds !== false}
               onChange={(autoBounds) => updateComp('collider', { autoBounds })}
             />
@@ -977,22 +1871,104 @@ export default function ComponentInspector({
                 <Vec2Field
                   label="Offset"
                   value={comps.collider.localOffset || [0, 0]}
-                  onChange={(localOffset) => updateComp('collider', { localOffset })}
+                  step={0.1}
+                  onChange={(localOffset) => updateComp('collider', { localOffset }, `col_off_${entityIdx}`)}
                 />
                 <Vec2Field
                   label="Bounds Size"
                   value={comps.collider.localSize || [1, 1]}
                   step={0.25}
-                  onChange={(localSize) => updateComp('collider', { localSize })}
+                  onChange={(localSize) => updateComp('collider', { localSize: [Math.max(0.05, localSize[0]), Math.max(0.05, localSize[1])] }, `col_sz_${entityIdx}`)}
                 />
               </>
             )}
+
+            {/* Physics Layer & Collision Mask */}
+            <div className="ed-field">
+              <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['collider.layer']}>Physics Layer</span>
+              <div className="ed-inline-field">
+                <select
+                  className="ed-select"
+                  aria-label="Collider physics layer"
+                  value={comps.collider.layer ?? 0}
+                  onChange={(e) => updateComp('collider', { layer: Number(e.target.value) })}
+                >
+                  {layerNames.map((lname, idx) => (
+                    <option key={`${idx}_${lname}`} value={idx}>{idx}: {lname}</option>
+                  ))}
+                </select>
+                {onOpenSettings && (
+                  <button
+                    type="button"
+                    className="ed-btn ed-btn-secondary ed-btn-icon"
+                    onClick={onOpenSettings}
+                    title="Edit Physics Layer names in Project Settings"
+                    aria-label="Edit Physics Layers in Project Settings"
+                  >
+                    <Settings2 size={13} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="ed-ground-section">
+              <div className="ed-ground-head">
+                <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['collider.layerMask']}>Collides With</span>
+                <div className="ed-head-links">
+                  {colMask !== 0xFFFFFFFF ? (
+                    <button
+                      type="button"
+                      className="ed-link-btn"
+                      onClick={() => updateComp('collider', { layerMask: 0xFFFFFFFF })}
+                    >
+                      Reset (All)
+                    </button>
+                  ) : (
+                    <span className="ed-ground-any">All layers</span>
+                  )}
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      className="ed-link-btn"
+                      onClick={onOpenSettings}
+                      title="Define physics layer names in Project Settings"
+                    >
+                      Edit Layers
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="ed-cat-chips" role="group" aria-label="Collides with layers">
+                {layerNames.map((lname, bit) => {
+                  const bitMask = (1 << bit) >>> 0;
+                  const isOn = (colMask & bitMask) !== 0;
+                  return (
+                    <button
+                      key={`${bit}_${lname}`}
+                      type="button"
+                      aria-pressed={isOn}
+                      className={`ed-cat-chip ${isOn ? 'is-on' : ''}`}
+                      onClick={() => {
+                        const base = colMask === 0xFFFFFFFF
+                          ? ((1 << layerNames.length) - 1) >>> 0
+                          : colMask;
+                        const next = (isOn ? (base & ~bitMask) : (base | bitMask)) >>> 0;
+                        updateComp('collider', { layerMask: next });
+                      }}
+                    >
+                      {isOn && <Check size={11} />}
+                      <span>{lname}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </Section>
         )}
 
         {/* RigidBody */}
         {comps.rigidbody && (
-          <Section title="RigidBody" icon={Gauge} onRemove={() => removeComp('rigidbody')}>
+          <Section title="RigidBody" icon={Gauge} onHelp={onOpenDocs ? () => onOpenDocs('comp-rigidbody') : undefined} {...makeCompMenuProps('rigidbody')} onRemove={() => removeComp('rigidbody')}>
             <label className="ed-field">
               <span className="ed-field-label">Body Type</span>
               <select
@@ -1014,21 +1990,21 @@ export default function ComponentInspector({
                   label="Gravity Scale"
                   value={comps.rigidbody.gravityScale ?? 1}
                   step={0.1}
-                  onChange={(gravityScale) => updateComp('rigidbody', { gravityScale })}
+                  onChange={(gravityScale) => updateComp('rigidbody', { gravityScale }, `rb_gs_${entityIdx}`)}
                 />
                 <NumField
                   label="Mass"
                   value={comps.rigidbody.mass ?? 1}
                   step={0.1}
                   min={0.01}
-                  onChange={(mass) => updateComp('rigidbody', { mass })}
+                  onChange={(mass) => updateComp('rigidbody', { mass }, `rb_m_${entityIdx}`)}
                 />
                 <NumField
-                  label="Drag"
+                  label="Linear Damping"
                   value={comps.rigidbody.drag ?? 0}
                   step={0.1}
                   min={0}
-                  onChange={(drag) => updateComp('rigidbody', { drag })}
+                  onChange={(drag) => updateComp('rigidbody', { drag }, `rb_d_${entityIdx}`)}
                 />
                 <NumField
                   label="Bounce"
@@ -1036,16 +2012,16 @@ export default function ComponentInspector({
                   step={0.1}
                   min={0}
                   max={1}
-                  onChange={(elasticity) => updateComp('rigidbody', { elasticity })}
+                  onChange={(elasticity) => updateComp('rigidbody', { elasticity }, `rb_e_${entityIdx}`)}
                 />
               </>
             )}
           </Section>
         )}
 
-        {/* Modular Controller (Platformer / Top-Down / Car / Spaceship / None) */}
+        {/* Modular Controller */}
         {comps.controller && (
-          <Section title="Controller" icon={Gamepad2} onRemove={() => removeComp('controller')}>
+          <Section title="Controller" icon={Gamepad2} onHelp={onOpenDocs ? () => onOpenDocs('comp-controller') : undefined} {...makeCompMenuProps('controller')} onRemove={() => removeComp('controller')}>
             <label className="ed-field">
               <span className="ed-field-label">Mode</span>
               <select
@@ -1054,15 +2030,20 @@ export default function ComponentInspector({
                 onChange={(e) => {
                   const nextType = e.target.value;
                   const patch = { type: nextType };
-                  if (nextType === 'car' && comps.controller.speed === 5) {
-                    patch.speed = 10;
-                    patch.acceleration = comps.controller.acceleration ?? 18;
+                  if (nextType === 'car') {
+                    if ((comps.controller.speed ?? 5) === 5) patch.speed = 12;
+                    if (!comps.controller.acceleration) patch.acceleration = 18;
+                    if (!comps.controller.damping) patch.damping = 5;
                     patch.turnSpeed = comps.controller.turnSpeed ?? 3.4;
                     patch.grip = comps.controller.grip ?? 5.5;
-                  } else if (nextType === 'spaceship' && comps.controller.speed === 5) {
-                    patch.speed = 12;
-                    patch.acceleration = comps.controller.acceleration ?? 14;
+                    patch.brakeForce = comps.controller.brakeForce ?? 1.4;
+                    patch.reverseFactor = comps.controller.reverseFactor ?? 0.5;
+                    patch.minSteerSpeed = comps.controller.minSteerSpeed ?? 1.2;
+                  } else if (nextType === 'spaceship') {
+                    if ((comps.controller.speed ?? 5) === 5) patch.speed = 12;
+                    if (!comps.controller.acceleration) patch.acceleration = 14;
                     patch.turnSpeed = comps.controller.turnSpeed ?? 3.8;
+                    patch.reverseFactor = comps.controller.reverseFactor ?? 0.5;
                   }
                   updateComp('controller', patch);
                 }}
@@ -1074,23 +2055,79 @@ export default function ComponentInspector({
             </label>
 
             {ctrlType !== 'none' && (
-              <NumField
-                label={ctrlType === 'car' || ctrlType === 'spaceship' ? 'Top Speed' : 'Move Speed'}
-                value={comps.controller.speed ?? 5}
-                step={0.5}
-                min={0}
-                onChange={(speed) => updateComp('controller', { speed })}
-              />
+              <>
+                <NumField
+                  label={ctrlType === 'car' || ctrlType === 'spaceship' ? 'Top Speed' : 'Move Speed'}
+                  value={comps.controller.speed ?? 5}
+                  step={0.5}
+                  min={0}
+                  onChange={(speed) => updateComp('controller', { speed }, `c_sp_${entityIdx}`)}
+                />
+                <NumField
+                  label={ctrlType === 'spaceship' ? 'Thrust' : 'Acceleration'}
+                  value={comps.controller.acceleration ?? (ctrlType === 'car' || ctrlType === 'spaceship' ? 14 : 0)}
+                  step={0.5}
+                  min={0}
+                  onChange={(acceleration) => updateComp('controller', { acceleration }, `c_ac_${entityIdx}`)}
+                />
+                <NumField
+                  label={ctrlType === 'car' ? 'Coast Damping' : ctrlType === 'spaceship' ? 'Space Damping' : 'Move Damping'}
+                  value={comps.controller.damping ?? (ctrlType === 'car' ? 5 : 0)}
+                  step={0.5}
+                  min={0}
+                  onChange={(damping) => updateComp('controller', { damping }, `c_dm_${entityIdx}`)}
+                />
+              </>
             )}
 
             {ctrlType === 'platformer' && (
               <>
+                <div className="ed-subhead">Jump &amp; Air</div>
                 <NumField
                   label="Jump Impulse"
                   value={comps.controller.jump ?? 18}
                   step={0.5}
                   min={0}
-                  onChange={(jump) => updateComp('controller', { jump })}
+                  onChange={(jump) => updateComp('controller', { jump }, `c_jp_${entityIdx}`)}
+                />
+                <NumField
+                  label="Fall Gravity ×"
+                  value={comps.controller.fallGravity ?? 1}
+                  step={0.1}
+                  min={0}
+                  onChange={(fallGravity) => updateComp('controller', { fallGravity }, `c_fg_${entityIdx}`)}
+                />
+                <NumField
+                  label="Max Fall Speed"
+                  value={comps.controller.maxFallSpeed ?? 0}
+                  step={1}
+                  min={0}
+                  onChange={(maxFallSpeed) => updateComp('controller', { maxFallSpeed }, `c_mf_${entityIdx}`)}
+                />
+                <NumField
+                  label="Air Control"
+                  value={comps.controller.airControl ?? 1}
+                  step={0.1}
+                  min={0}
+                  onChange={(airControl) => updateComp('controller', { airControl }, `c_air_${entityIdx}`)}
+                />
+                <NumField
+                  label="Coyote Time (s)"
+                  tooltip={INSPECTOR_TOOLTIPS['controller.coyoteTime']}
+                  value={comps.controller.coyoteTime ?? 0.07}
+                  step={0.01}
+                  min={0}
+                  max={1}
+                  onChange={(coyoteTime) => updateComp('controller', { coyoteTime }, `c_coy_${entityIdx}`)}
+                />
+                <NumField
+                  label="Ground Check"
+                  tooltip={INSPECTOR_TOOLTIPS['controller.groundCheckDist']}
+                  value={comps.controller.groundCheckDist ?? 0.15}
+                  step={0.02}
+                  min={0.02}
+                  max={2}
+                  onChange={(groundCheckDist) => updateComp('controller', { groundCheckDist }, `c_gc_${entityIdx}`)}
                 />
                 <div className="ed-ground-section">
                   <div className="ed-ground-head">
@@ -1137,32 +2174,84 @@ export default function ComponentInspector({
 
             {(ctrlType === 'car' || ctrlType === 'spaceship') && (
               <>
-                <NumField
-                  label="Acceleration"
-                  value={comps.controller.acceleration ?? 14}
-                  step={0.5}
-                  min={0}
-                  onChange={(acceleration) => updateComp('controller', { acceleration })}
-                />
+                <div className="ed-subhead">{ctrlType === 'car' ? 'Steering & Braking' : 'Rotation & Reverse'}</div>
                 <NumField
                   label="Turn Speed"
                   value={comps.controller.turnSpeed ?? 3.2}
                   step={0.2}
                   min={0}
-                  onChange={(turnSpeed) => updateComp('controller', { turnSpeed })}
+                  onChange={(turnSpeed) => updateComp('controller', { turnSpeed }, `c_ts_${entityIdx}`)}
+                />
+                <NumField
+                  label="Reverse Ratio"
+                  value={comps.controller.reverseFactor ?? 0.5}
+                  step={0.05}
+                  min={0}
+                  max={2}
+                  onChange={(reverseFactor) => updateComp('controller', { reverseFactor }, `c_rv_${entityIdx}`)}
                 />
               </>
             )}
 
             {ctrlType === 'car' && (
-              <NumField
-                label="Tire Grip"
-                value={comps.controller.grip ?? 6}
-                step={0.5}
-                min={0}
-                onChange={(grip) => updateComp('controller', { grip })}
-              />
+              <>
+                <NumField
+                  label="Tire Grip"
+                  tooltip={INSPECTOR_TOOLTIPS['controller.grip']}
+                  value={comps.controller.grip ?? 6}
+                  step={0.5}
+                  min={0}
+                  onChange={(grip) => updateComp('controller', { grip }, `c_gp_${entityIdx}`)}
+                />
+                <NumField
+                  label="Brake Force ×"
+                  value={comps.controller.brakeForce ?? 1.4}
+                  step={0.1}
+                  min={0}
+                  onChange={(brakeForce) => updateComp('controller', { brakeForce }, `c_bf_${entityIdx}`)}
+                />
+                <NumField
+                  label="Min Steer Speed"
+                  value={comps.controller.minSteerSpeed ?? 1.2}
+                  step={0.1}
+                  min={0}
+                  onChange={(minSteerSpeed) => updateComp('controller', { minSteerSpeed }, `c_ms_${entityIdx}`)}
+                />
+              </>
             )}
+
+            {comps.rigidbody && comps.rigidbody.bodyType !== 'Static' && (
+              <>
+                <div className="ed-subhead">Body Gravity &amp; Damping</div>
+                <CheckField
+                  label="Use Gravity"
+                  checked={!!comps.rigidbody.useGravity}
+                  onChange={(useGravity) => updateComp('rigidbody', { useGravity })}
+                />
+                {comps.rigidbody.useGravity && (
+                  <NumField
+                    label={`Gravity (${((comps.rigidbody.gravityScale ?? 1) * -9.81).toFixed(1)})`}
+                    value={comps.rigidbody.gravityScale ?? 1}
+                    step={0.1}
+                    onChange={(gravityScale) => updateComp('rigidbody', { gravityScale }, `c_gs_${entityIdx}`)}
+                  />
+                )}
+                <NumField
+                  label="Body Damping"
+                  value={comps.rigidbody.drag ?? 0}
+                  step={0.1}
+                  min={0}
+                  onChange={(drag) => updateComp('rigidbody', { drag }, `c_bd_${entityIdx}`)}
+                />
+              </>
+            )}
+
+            <div className="ed-subhead">Abilities</div>
+            <CheckField
+              label="Freeze Key (F)"
+              checked={!!comps.controller.freeze}
+              onChange={(freeze) => updateComp('controller', { freeze })}
+            />
 
             {isTopDownStyle && comps.rigidbody?.useGravity && (
               <button
@@ -1170,25 +2259,25 @@ export default function ComponentInspector({
                 className="ed-btn ed-btn-secondary ed-btn-xs"
                 onClick={() => updateComp('rigidbody', { useGravity: false })}
               >
-                Disable RigidBody gravity for {ctrlType}
+                Disable gravity for {ctrlType}
               </button>
             )}
 
             <p className="ed-help-text">
               {ctrlType === 'car'
-                ? 'W/S throttle & brake, A/D steer. Lower Tire Grip for drifting. Scripts can tweak speed, acceleration, and grip live (e.g. nitro or mud).'
+                ? 'W/S throttle & brake, A/D steer. Lower Tire Grip for drifting; set Min Steer Speed to 0 for tank turning.'
                 : ctrlType === 'spaceship'
-                  ? 'W/S thrust & brake, A/D rotate. Adjust RigidBody Drag for space inertia vs damped flight.'
+                  ? 'W/S thrust & reverse, A/D rotate. Set Space Damping to 0 for zero-G inertia or > 0 for stabilized flight.'
                   : ctrlType === 'none'
                     ? 'Client prediction is off. Drive movement in Python via entity.get_rigidbody().velocity.'
-                    : 'Client-predicted for zero-lag multiplayer controls. Scripts can modify controller settings at runtime.'}
+                    : 'Set Acceleration and Move Damping to 0 for instant arcade movement, or > 0 for smooth momentum.'}
             </p>
           </Section>
         )}
 
         {/* Animator */}
         {comps.animator && (
-          <Section title="Animator" icon={Film} onRemove={() => removeComp('animator')}>
+          <Section title="Animator" icon={Film} onHelp={onOpenDocs ? () => onOpenDocs('comp-animator') : undefined} {...makeCompMenuProps('animator')} onRemove={() => removeComp('animator')}>
             <label className="ed-field">
               <span className="ed-field-label">Sprite Object</span>
               <select
@@ -1216,7 +2305,7 @@ export default function ComponentInspector({
                   className="ed-input"
                   value={comps.animator.defaultClip || ''}
                   placeholder="idle"
-                  onChange={(e) => updateComp('animator', { defaultClip: e.target.value })}
+                  onChange={(e) => updateComp('animator', { defaultClip: e.target.value }, `an_cl_${entityIdx}`)}
                 />
               )}
             </label>
@@ -1225,17 +2314,48 @@ export default function ComponentInspector({
               value={comps.animator.speed ?? 1}
               step={0.1}
               min={0}
-              onChange={(speed) => updateComp('animator', { speed })}
+              onChange={(speed) => updateComp('animator', { speed }, `an_sp_${entityIdx}`)}
             />
             <CheckField
               label="Loop"
               checked={comps.animator.loop !== false}
               onChange={(loop) => updateComp('animator', { loop })}
             />
+            {comps.animator.objectId && onEditSprite && (
+              <button
+                type="button"
+                className="ed-btn ed-btn-secondary ed-btn-xs"
+                onClick={() => onEditSprite(comps.animator.objectId, 'anim')}
+              >
+                <Film size={12} />
+                <span>Edit Animation Clips</span>
+              </button>
+            )}
           </Section>
         )}
 
-        {/* Composable Python Scripts (supports 1 or many!) */}
+        {/* Composable Raycast Sensors */}
+        {raycastList.map((rc, i) => (
+          <RaycastCard
+            key={`ray_${i}`}
+            ray={rc}
+            index={i}
+            entityIdx={entityIdx}
+            layerNames={layerNames}
+            onChange={(updated, ck) => {
+              const next = raycastList.map((item, idx) => (idx === i ? updated : item));
+              setRaycasts(next, ck);
+            }}
+            onRemove={() => {
+              const next = raycastList.filter((_, idx) => idx !== i);
+              setRaycasts(next);
+            }}
+            onOpenSettings={onOpenSettings}
+            onOpenDocs={onOpenDocs}
+          />
+        ))}
+
+        {/* Composable Python Scripts */}
         {scriptList.map((sc, i) => (
           <ScriptCard
             key={`script_${i}_${sc.path || 'empty'}`}
@@ -1245,38 +2365,54 @@ export default function ComponentInspector({
             assets={assets}
             scenes={scenes}
             sceneEntities={sceneData.entities}
+            entityRaycasts={raycastList}
             spriteCache={spriteCache}
-            onChange={(updated) => {
+            onChange={(updated, ck) => {
               const next = scriptList.map((item, idx) => (idx === i ? updated : item));
-              setScripts(next);
+              setScripts(next, ck);
             }}
             onRemove={() => {
               const next = scriptList.filter((_, idx) => idx !== i);
               setScripts(next);
             }}
+            onAddRaycast={(preferredName, propKey) => {
+              const existing = new Set(raycastList.map((r) => r.name));
+              const base = (preferredName || '').trim() || `ray_${raycastList.length + 1}`;
+              let name = base;
+              let n = 2;
+              while (existing.has(name)) name = `${base}_${n++}`;
+              const nextRay = {
+                name,
+                enabled: true,
+                offset: [0, 0],
+                direction: [1, 0],
+                length: 3,
+                rotateWithEntity: true,
+                hitTriggers: false,
+                layerMask: 0xFFFFFFFF,
+              };
+              const nextScripts = scriptList.map((item, idx) => (
+                idx === i ? { ...item, properties: { ...(item.properties || {}), [propKey]: name } } : item
+              ));
+              const nextComps = { ...comps, raycasts: [...raycastList, nextRay], scripts: nextScripts };
+              delete nextComps.raycast;
+              delete nextComps.script;
+              updateEntity({ components: nextComps });
+            }}
             onOpenScript={onOpenScript}
             onCreateScript={onCreateScript}
             onEditPrefab={onOpenPrefab}
+            onOpenDocs={onOpenDocs}
           />
         ))}
 
-        {/* Add Component / Add Another Script */}
-        <div className="ed-add-comp-wrap">
-          <select
-            className="ed-select"
-            value=""
-            aria-label="Add component"
-            onChange={(e) => { addComp(e.target.value); e.target.value = ''; }}
-          >
-            <option value="" disabled>+ Add Component...</option>
-            <option value="script">Script (Python)</option>
-            {singularComponents.map((k) => (
-              <option key={k} value={k}>
-                {k === 'rigidbody' ? 'RigidBody' : k.charAt(0).toUpperCase() + k.slice(1)}
-              </option>
-            ))}
-          </select>
-        </div>
+        {/* Unity-style Searchable Add Component Popover */}
+        <AddComponentMenu
+          singularComponents={singularComponents}
+          scripts={assets.scripts || []}
+          onAddBuiltin={addComp}
+          onAttachScript={attachScriptByName}
+        />
       </div>
     </aside>
   );

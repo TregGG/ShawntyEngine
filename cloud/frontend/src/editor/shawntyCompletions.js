@@ -14,6 +14,10 @@ const SHAWNTY_MEMBERS = [
   { label: 'get_players', type: 'function', detail: '() -> list[Entity]' },
   { label: 'set_hud', type: 'function', detail: '(id, text, x=24, y=24, color=(1,1,1), scale=1.0, player=None)' },
   { label: 'clear_hud', type: 'function', detail: '(id, player=None)' },
+  { label: 'play_sound', type: 'function', detail: '(clip, volume=1.0, pitch=1.0, entity=None, player=None, max_distance=24.0)' },
+  { label: 'play_music', type: 'function', detail: '(clip, volume=0.65, loop=True, player=None)' },
+  { label: 'stop_music', type: 'function', detail: '(player=None)' },
+  { label: 'emit_particles', type: 'function', detail: '(position, count=16, color=None, color_end=None, speed=4.0, spread=360.0, angle=90.0, gravity=-6.0, size=0.22, size_end=0.03, lifetime=0.45, shape="circle", additive=True, player=None)' },
   { label: 'raycast', type: 'function', detail: '(origin, direction, length, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF)' },
   { label: 'box_cast', type: 'function', detail: '(start, end, size, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF)' },
   { label: 'circle_cast', type: 'function', detail: '(start, end, radius, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF)' },
@@ -62,6 +66,13 @@ const ENTITY_MEMBERS = [
   { label: 'get_mover', type: 'method', detail: '() -> Mover | None' },
   { label: 'add_mover', type: 'method', detail: '(mode="pingpong", offset=Vec2(4,0), speed=1.0, ...) -> Mover' },
   { label: 'remove_mover', type: 'method', detail: '() -> None' },
+  { label: 'get_audio_source', type: 'method', detail: '() -> AudioSource | None' },
+  { label: 'add_audio_source', type: 'method', detail: '(clip="", bus="sfx", volume=0.8, pitch=1.0, loop=False, play_on_start=True, spatial=False, max_distance=24.0) -> AudioSource' },
+  { label: 'remove_audio_source', type: 'method', detail: '() -> None' },
+  { label: 'get_particles', type: 'method', detail: '() -> ParticleEmitter | None' },
+  { label: 'add_particles', type: 'method', detail: '(emit_rate=22.0, burst_count=16, shape="circle", additive=True, emitting=True) -> ParticleEmitter' },
+  { label: 'remove_particles', type: 'method', detail: '() -> None' },
+  { label: 'burst_particles', type: 'method', detail: '(count=0, player=None) -> None' },
   { label: 'get_script', type: 'method', detail: '(class_name="") -> Any' },
   { label: 'get_scripts', type: 'method', detail: '() -> list[Any]' },
   { label: 'get_input', type: 'method', detail: '() -> Input' },
@@ -177,6 +188,30 @@ const TRANSFORM_MEMBERS = [
   { label: 'get_world_position', type: 'method', detail: '() -> Vec2' },
 ];
 
+const AUDIO_MEMBERS = [
+  { label: 'clip', type: 'property', detail: 'str (audio/ filename)' },
+  { label: 'bus', type: 'property', detail: '"sfx"|"music"' },
+  { label: 'volume', type: 'property', detail: 'float (0..2)' },
+  { label: 'pitch', type: 'property', detail: 'float (0.25..4)' },
+  { label: 'loop', type: 'property', detail: 'bool' },
+  { label: 'spatial', type: 'property', detail: 'bool' },
+  { label: 'max_distance', type: 'property', detail: 'float' },
+  { label: 'play', type: 'method', detail: '(player=None) -> None' },
+];
+
+const PARTICLE_MEMBERS = [
+  { label: 'enabled', type: 'property', detail: 'bool' },
+  { label: 'emitting', type: 'property', detail: 'bool' },
+  { label: 'emit_rate', type: 'property', detail: 'float (particles/sec)' },
+  { label: 'burst_count', type: 'property', detail: 'int' },
+  { label: 'gravity', type: 'property', detail: 'float' },
+  { label: 'angle', type: 'property', detail: 'float (degrees)' },
+  { label: 'spread', type: 'property', detail: 'float (degrees)' },
+  { label: 'shape', type: 'property', detail: '"circle"|"square"|"spark"' },
+  { label: 'additive', type: 'property', detail: 'bool' },
+  { label: 'burst', type: 'method', detail: '(count=0, player=None) -> None' },
+];
+
 const LIFECYCLE_AND_GLOBALS = [
   { label: 'shawnty', type: 'namespace', detail: 'engine module' },
   { label: 'Vec2', type: 'class', detail: '(x, y)' },
@@ -246,6 +281,8 @@ export function createShawntyCompletionSource({ prefabs = [], scenes = [], sprit
       if (low === 'eff' || low === 'effector') return { from, options: EFFECTOR_MEMBERS };
       if (low === 'mv' || low === 'mover') return { from, options: MOVER_MEMBERS };
       if (low === 'tr' || low === 'trans' || low === 'transform') return { from, options: TRANSFORM_MEMBERS };
+      if (low === 'audio' || low === 'sfx' || low === 'src' || low === 'audiosource') return { from, options: AUDIO_MEMBERS };
+      if (low === 'pt' || low === 'particles' || low === 'emitter' || low === 'vfx') return { from, options: PARTICLE_MEMBERS };
       return null;
     }
 

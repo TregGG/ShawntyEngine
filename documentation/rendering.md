@@ -36,7 +36,11 @@ Every frame, the `RenderManager` renders the scene using three clean phases:
    });
    ```
    *Background sprites are drawn first; UI sprites are drawn last on top of everything.*
-3. **Execution**: The sorted batch is passed to the shader program and drawn via OpenGL calls.
+3. **Execution**: The sorted sprite batch is passed to the sprite shader program and drawn via OpenGL calls.
+4. **2D Batched Particle Pass**: After scene sprites and before UI overlays, `RenderManager` queries the active `ParticleSystem` for its live vertex batches and calls `SpriteRendererClass::DrawParticles`. Particles are rendered in at most **2 GPU draw calls**:
+   - Standard alpha-blended particles (`GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA`) for smoke, dust, and snow.
+   - Additive glow particles (`GL_SRC_ALPHA, GL_ONE`) for sparks, fire, coin glints, and thrusters.
+   - Shapes (`Circle`, `Square`, `Spark`) are evaluated procedurally in the OpenGL 3.3 fragment shader with no texture binds required (see [`particles.md`](./particles.md)).
 
 ---
 

@@ -355,6 +355,63 @@ anim.set_speed(2.0)           # Playback speed multiplier
 
 ---
 
+### Audio (`shawnty.play_sound`, `shawnty.play_music`, `shawnty.stop_music`, `AudioSource`)
+
+Trigger networked SFX and looping background music clips stored in your project's `audio/` folder (`.wav`, `.ogg`, `.mp3`, `.flac`). See [`audio.md`](./audio.md) for full details.
+
+```python
+# Global or 2D spatial sound effect
+shawnty.play_sound("coin.wav", volume=0.9, pitch=1.1)
+shawnty.play_sound("boom.wav", volume=1.0, entity=entity, max_distance=28.0)
+shawnty.play_sound("pickup.wav", player=other)  # Private to one player
+
+# Background music
+shawnty.play_music("theme.ogg", volume=0.6, loop=True)
+shawnty.stop_music()
+
+# Entity-attached AudioSource component
+src = entity.get_audio_source() or entity.add_audio_source(
+    clip="thruster.wav", bus="sfx", volume=0.6, loop=True, spatial=True
+)
+src.pitch = 1.25
+src.play()
+```
+
+---
+
+### 2D Particles (`shawnty.emit_particles`, `ParticleEmitter`)
+
+Spawn networked GPU-batched 2D particle bursts or control continuous emitters attached to entities. See [`particles.md`](./particles.md) for full details.
+
+```python
+# One-shot world burst (colors are 0..1 RGB or RGBA tuples)
+shawnty.emit_particles(
+    entity.position,
+    count=18,
+    color=(1.0, 0.85, 0.25, 1.0),
+    color_end=(1.0, 0.3, 0.08, 0.0),
+    speed=4.5,
+    spread=360.0,
+    gravity=-6.0,
+    size=0.22,
+    size_end=0.03,
+    lifetime=0.45,
+    shape="spark",     # "circle", "square", or "spark"
+    additive=True,
+)
+
+# Entity-attached ParticleEmitter component
+pt = entity.get_particles() or entity.add_particles(
+    emit_rate=28.0, burst_count=16, shape="spark", additive=True
+)
+pt.emitting = True
+pt.angle = 270.0
+pt.spread = 35.0
+pt.burst(20)                # Or entity.burst_particles(20)
+```
+
+---
+
 ### `shawnty.Input`
 
 Read-only access to keyboard and mouse state. Passed as the `input` argument to script methods.

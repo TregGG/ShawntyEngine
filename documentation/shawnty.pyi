@@ -173,6 +173,37 @@ class Entity:
     """Attach or replace a 0ms client-predicted Path Mover (pingpong, linear, or orbit)"""
     def remove_mover(self) -> None: ...
     """Remove the Path Mover from this entity and replicate the removal to clients"""
+    def get_audio_source(self) -> Optional[AudioSource]: ...
+    """Get the AudioSource component attached to this entity, or None"""
+    def add_audio_source(
+        self,
+        clip: str = "",
+        bus: str = "sfx",
+        volume: float = 0.8,
+        pitch: float = 1.0,
+        loop: bool = False,
+        play_on_start: bool = True,
+        spatial: bool = False,
+        max_distance: float = 24.0,
+    ) -> AudioSource: ...
+    """Attach or replace an AudioSource component on this entity"""
+    def remove_audio_source(self) -> None: ...
+    """Remove the AudioSource component from this entity"""
+    def get_particles(self) -> Optional[ParticleEmitter]: ...
+    """Get the ParticleEmitter component attached to this entity, or None"""
+    def add_particles(
+        self,
+        emit_rate: float = 22.0,
+        burst_count: int = 16,
+        shape: str = "circle",
+        additive: bool = True,
+        emitting: bool = True,
+    ) -> ParticleEmitter: ...
+    """Attach or replace a 2D ParticleEmitter component on this entity"""
+    def remove_particles(self) -> None: ...
+    """Remove the ParticleEmitter component from this entity"""
+    def burst_particles(self, count: int = 0, player: Optional[Entity] = None) -> None: ...
+    """Emit a networked particle burst from this entity's position (count=0 uses component burst_count)"""
     def get_script(self, class_name: str = "") -> Any: ...
     """The Python object attached to this entity (or the one matching class_name), or None"""
     def get_scripts(self) -> list[Any]: ...
@@ -230,6 +261,32 @@ class Mover:
     spin_speed: float
     carry_bodies: bool
 
+class AudioSource:
+    """Entity-attached SFX or music source (replicated on play)."""
+    clip: str
+    bus: str
+    volume: float
+    pitch: float
+    loop: bool
+    spatial: bool
+    max_distance: float
+    def play(self, player: Optional[Entity] = None) -> None: ...
+    """Trigger this AudioSource clip on all clients (or one target player)"""
+
+class ParticleEmitter:
+    """Client-simulated 2D GPU-batched particle emitter."""
+    enabled: bool
+    emitting: bool
+    emit_rate: float
+    burst_count: int
+    gravity: float
+    angle: float
+    spread: float
+    shape: str
+    additive: bool
+    def burst(self, count: int = 0, player: Optional[Entity] = None) -> None: ...
+    """Fire a networked particle burst using this emitter's settings"""
+
 def spawn(prefab: str, position: Vec2 = ...) -> Entity: ...
 def create_entity(
     name: str, position: Vec2 = ..., size: Vec2 = ..., sprite: str = "", category: str = "Environment",
@@ -261,3 +318,38 @@ def set_hud(
 """Display or update HUD text on all clients (or one player) at screen coords (1280x720 canvas)"""
 def clear_hud(id: str, player: Optional[Entity] = None) -> None: ...
 """Hide a HUD text element by id"""
+def play_sound(
+    clip: str,
+    volume: float = 1.0,
+    pitch: float = 1.0,
+    entity: Optional[Entity] = None,
+    player: Optional[Entity] = None,
+    max_distance: float = 24.0,
+) -> None: ...
+"""Play a one-shot SFX clip from audio/ on all clients (pass entity for 2D spatial audio, or player for one recipient)"""
+def play_music(
+    clip: str,
+    volume: float = 0.65,
+    loop: bool = True,
+    player: Optional[Entity] = None,
+) -> None: ...
+"""Start a background music track from audio/ on all clients (or one player)"""
+def stop_music(player: Optional[Entity] = None) -> None: ...
+"""Stop background music on all clients (or one player)"""
+def emit_particles(
+    position: Vec2,
+    count: int = 16,
+    color: Optional[tuple[float, float, float] | tuple[float, float, float, float]] = None,
+    color_end: Optional[tuple[float, float, float] | tuple[float, float, float, float]] = None,
+    speed: float = 4.0,
+    spread: float = 360.0,
+    angle: float = 90.0,
+    gravity: float = -6.0,
+    size: float = 0.22,
+    size_end: float = 0.03,
+    lifetime: float = 0.45,
+    shape: str = "circle",
+    additive: bool = True,
+    player: Optional[Entity] = None,
+) -> None: ...
+"""Spawn a networked one-shot 2D particle burst at a world position (colors are 0..1 RGB or RGBA tuples)"""

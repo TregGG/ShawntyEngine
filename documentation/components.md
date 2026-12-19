@@ -26,9 +26,14 @@ Components in the engine are Plain Old Data (POD) structures. They do **not** in
 * **`TransformComponent`**: Position (`position`), scale/size (`size`), local position (`localPosition` for nested hierarchies), and rotation (`rotation`).
 * **`SpriteComponent2D`**: Sprite sheet asset pointer (`spriteSheet`), frame index (`frameIndex`), and rendering layer (`layer`).
 * **`AnimatorComponent`**: Manages play state and updates active sprite sheet animation frames.
-* **`ColliderComponent`**: Creates a bounding box (AABB) for spatial partitioning and collision tests.
+* **`ColliderComponent`**: Creates a bounding box (AABB) for spatial partitioning and collision tests (with 32-bit physics layer / mask filtering).
 * **`RigidBodyComponent`**: Mass, drag, velocity, elasticity, and gravity settings.
 * **`RelationshipComponent`**: Defines parent-child relationships for nested coordinate hierarchies (e.g. Weapon tracking a Player).
+* **`RaycastComponent`**: Configurable 2D raycast sensor attached to an entity (`entity.get_raycast(...)`).
+* **`PhysicsEffectorComponent`**: 0ms client-predicted physics zone or surface effector (`bounce`, `impulse`, `force`, `radial`, `surface`).
+* **`PathMoverComponent`**: 0ms tick-deterministic moving platform or orbiting obstacle (`pingpong`, `linear`, `orbit`) with resting-body carry.
+* **`AudioSourceComponent`**: Entity-attached SFX or music clip with optional 2D spatial attenuation (see [`audio.md`](./audio.md)).
+* **`ParticleComponent`**: Client-simulated 2D GPU-batched particle emitter with alpha/additive passes and `circle`/`square`/`spark` shapes (see [`particles.md`](./particles.md)).
 
 ---
 

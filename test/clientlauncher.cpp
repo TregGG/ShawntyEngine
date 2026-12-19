@@ -623,12 +623,12 @@ void ClientLauncher::DrawTopBar() {
         }
 
         // Right-aligned status & actions
-        const float rightArea = (m_Screen == Screen::Hub) ? 390.0f : 230.0f;
+        const float rightArea = (m_Screen == Screen::Hub) ? 406.0f : 230.0f;
         ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 16.0f, width - rightArea));
         ImGui::SetCursorPosY(13.0f);
 
         if (m_Screen == Screen::Hub) {
-            if (DrawSecondaryButton("+ 2nd Guest", ImVec2(112.0f, 34.0f))) {
+            if (DrawSecondaryButton("+ Guest Window", ImVec2(128.0f, 34.0f))) {
                 SpawnGuestInstance();
             }
             ImGui::SameLine(0, 8.0f);
@@ -1039,7 +1039,7 @@ void ClientLauncher::DrawJoinTab() {
             BeginJoin(m_JoinAddrBuf, "");
         }
         ImGui::SameLine(0, 10.0f);
-        if (DrawSecondaryButton("Join with 2nd Guest Window", ImVec2(220.0f, 38.0f))) {
+        if (DrawSecondaryButton("Join with Another Guest Window", ImVec2(246.0f, 38.0f))) {
             SpawnGuestInstance(m_JoinAddrBuf[0] ? std::string(m_JoinAddrBuf) : "");
         }
     }
@@ -1271,7 +1271,7 @@ void ClientLauncher::DrawPauseOverlay() {
         ImGui::Spacing();
 
         // Dev & session shortcuts
-        if (DrawSecondaryButton("Spawn 2nd Guest in This Room", ImVec2(innerW, 36.0f))) {
+        if (DrawSecondaryButton("Spawn Another Guest in This Room", ImVec2(innerW, 36.0f))) {
             SpawnGuestInstance(roomAddr);
         }
 

@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   Layers,
   FileArchive,
+  Volume2,
 } from 'lucide-react';
 import { editorApi } from './editorApi';
 
@@ -26,6 +27,7 @@ const GROUPS = [
   { key: 'prefabs', label: 'Prefabs', icon: Box },
   { key: 'scripts', label: 'Python Scripts', icon: Code2 },
   { key: 'objects', label: 'Sprites & Animations', icon: ImageIcon },
+  { key: 'audio', label: 'Audio Clips', icon: Volume2, hideWhenEmpty: true },
   { key: 'textures', label: 'Standalone Textures', icon: ImageIcon, hideWhenEmpty: true },
 ];
 
@@ -48,13 +50,13 @@ export function PackagePanel({
   const [pkgName, setPkgName] = useState('');
   const [includeDeps, setIncludeDeps] = useState(true);
   const [includeSettings, setIncludeSettings] = useState(true);
-  const [sel, setSel] = useState({ scenes: [], prefabs: [], scripts: [], objects: [], textures: [] });
+  const [sel, setSel] = useState({ scenes: [], prefabs: [], scripts: [], objects: [], audio: [], textures: [] });
 
   // Import state
   const [importFile, setImportFile] = useState(null);
   const [inspecting, setInspecting] = useState(false);
   const [preview, setPreview] = useState(null);
-  const [impSel, setImpSel] = useState({ scenes: [], prefabs: [], scripts: [], objects: [], textures: [] });
+  const [impSel, setImpSel] = useState({ scenes: [], prefabs: [], scripts: [], objects: [], audio: [], textures: [] });
   const [overwrite, setOverwrite] = useState(true);
   const [importSettings, setImportSettings] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -69,6 +71,7 @@ export function PackagePanel({
       prefabs: Array.isArray(assets.prefabs) ? assets.prefabs : [],
       scripts: Array.isArray(assets.scripts) ? assets.scripts : [],
       objects: Array.isArray(assets.objects) ? assets.objects : [],
+      audio: Array.isArray(assets.audio) ? assets.audio : [],
       textures: standaloneTextures,
     };
   }, [scenes, assets]);
@@ -83,13 +86,14 @@ export function PackagePanel({
       prefabs: [...exportLists.prefabs],
       scripts: [...exportLists.scripts],
       objects: [...exportLists.objects],
+      audio: [...exportLists.audio],
       textures: [...exportLists.textures],
     });
     setIncludeDeps(true);
     setIncludeSettings(true);
     setImportFile(null);
     setPreview(null);
-    setImpSel({ scenes: [], prefabs: [], scripts: [], objects: [], textures: [] });
+    setImpSel({ scenes: [], prefabs: [], scripts: [], objects: [], audio: [], textures: [] });
     setOverwrite(true);
     setImportSettings(false);
   }, [active, initialTab, projectName, exportLists]);
@@ -106,8 +110,8 @@ export function PackagePanel({
     setter((prev) => ({ ...prev, [group]: checked ? [...list] : [] }));
   };
 
-  const exportCount = sel.scenes.length + sel.prefabs.length + sel.scripts.length + sel.objects.length + sel.textures.length;
-  const totalAvailable = exportLists.scenes.length + exportLists.prefabs.length + exportLists.scripts.length + exportLists.objects.length + exportLists.textures.length;
+  const exportCount = sel.scenes.length + sel.prefabs.length + sel.scripts.length + sel.objects.length + sel.audio.length + sel.textures.length;
+  const totalAvailable = exportLists.scenes.length + exportLists.prefabs.length + exportLists.scripts.length + exportLists.objects.length + exportLists.audio.length + exportLists.textures.length;
   const isAllExportSelected = exportCount === totalAvailable && includeSettings && totalAvailable > 0;
 
   const handleExport = async () => {
@@ -127,6 +131,7 @@ export function PackagePanel({
           prefabs: sel.prefabs,
           scripts: sel.scripts,
           objects: sel.objects,
+          audio: sel.audio,
           textures: sel.textures,
           includeDependencies: includeDeps,
           includeSettings,
@@ -155,6 +160,7 @@ export function PackagePanel({
         prefabs: (summary.items?.prefabs || []).map((i) => i.name),
         scripts: (summary.items?.scripts || []).map((i) => i.name),
         objects: (summary.items?.objects || []).map((i) => i.name),
+        audio: (summary.items?.audio || []).map((i) => i.name),
         textures: (summary.items?.textures || []).map((i) => i.name),
       });
       setImportSettings(false);
@@ -166,7 +172,7 @@ export function PackagePanel({
     }
   };
 
-  const importCount = impSel.scenes.length + impSel.prefabs.length + impSel.scripts.length + impSel.objects.length + impSel.textures.length;
+  const importCount = impSel.scenes.length + impSel.prefabs.length + impSel.scripts.length + impSel.objects.length + impSel.audio.length + impSel.textures.length;
   const totalInPackage = preview
     ? GROUPS.reduce((sum, g) => sum + (preview.items?.[g.key]?.length || 0), 0)
     : 0;
@@ -192,6 +198,7 @@ export function PackagePanel({
         prefabs: impSel.prefabs,
         scripts: impSel.scripts,
         objects: impSel.objects,
+        audio: impSel.audio,
         textures: impSel.textures,
         importSettings,
         overwrite,
@@ -201,7 +208,8 @@ export function PackagePanel({
         (imp.scenes?.length || 0) +
         (imp.prefabs?.length || 0) +
         (imp.scripts?.length || 0) +
-        (imp.objects?.length || 0);
+        (imp.objects?.length || 0) +
+        (imp.audio?.length || 0);
       await onImported?.(res);
       setFeedback({
         kind: 'ok',
@@ -259,7 +267,7 @@ export function PackagePanel({
                     className="ed-link-btn"
                     onClick={() => {
                       if (exportCount > 0 || includeSettings) {
-                        setSel({ scenes: [], prefabs: [], scripts: [], objects: [], textures: [] });
+                        setSel({ scenes: [], prefabs: [], scripts: [], objects: [], audio: [], textures: [] });
                         setIncludeSettings(false);
                       } else {
                         setSel({
@@ -267,6 +275,7 @@ export function PackagePanel({
                           prefabs: [...exportLists.prefabs],
                           scripts: [...exportLists.scripts],
                           objects: [...exportLists.objects],
+                          audio: [...exportLists.audio],
                           textures: [...exportLists.textures],
                         });
                         setIncludeSettings(true);
@@ -396,7 +405,7 @@ export function PackagePanel({
                         className="ed-link-btn"
                         onClick={() => {
                           if (importCount > 0 || importSettings) {
-                            setImpSel({ scenes: [], prefabs: [], scripts: [], objects: [], textures: [] });
+                            setImpSel({ scenes: [], prefabs: [], scripts: [], objects: [], audio: [], textures: [] });
                             setImportSettings(false);
                           } else {
                             setImpSel({
@@ -404,6 +413,7 @@ export function PackagePanel({
                               prefabs: (preview.items?.prefabs || []).map((i) => i.name),
                               scripts: (preview.items?.scripts || []).map((i) => i.name),
                               objects: (preview.items?.objects || []).map((i) => i.name),
+                              audio: (preview.items?.audio || []).map((i) => i.name),
                               textures: (preview.items?.textures || []).map((i) => i.name),
                             });
                           }

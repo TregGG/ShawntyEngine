@@ -23,6 +23,13 @@ struct KeybindEntry {
     std::string action;
 };
 
+struct AudioSettings {
+    float master = 0.85f;
+    float sfx = 1.0f;
+    float music = 0.70f;
+    bool muted = false;
+};
+
 struct InGameTelemetry {
     float fps = 0.0f;
     float frameMs = 0.0f;
@@ -60,6 +67,7 @@ public:
     bool IsDebugHudOpen() const { return m_DebugHudOpen; }
     void SetTelemetry(const InGameTelemetry& t) { m_Telemetry = t; }
     void SetGameKeybinds(std::vector<KeybindEntry> keybinds) { m_GameKeybinds = std::move(keybinds); }
+    void SetAudioSettings(const AudioSettings& s) { m_Audio = s; }
 
     // Connection lifecycle notifications from TestGame
     void NotifyConnecting(const std::string& address, const std::string& label = "");
@@ -80,6 +88,7 @@ public:
     std::function<void()> OnDisconnectRequested;
     std::function<void()> OnReconnectRequested;
     std::function<void()> OnQuitRequested;
+    std::function<void(const AudioSettings&)> OnAudioSettingsChanged;
 
 private:
     enum class Screen {
@@ -127,6 +136,7 @@ private:
     int m_ReconnectMaxAttempts = 3;
     InGameTelemetry m_Telemetry;
     std::vector<KeybindEntry> m_GameKeybinds;
+    AudioSettings m_Audio;
     std::string m_ActiveRoomAddress;
     std::string m_ActiveRoomLabel;
 

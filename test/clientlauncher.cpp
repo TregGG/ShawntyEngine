@@ -1541,6 +1541,44 @@ void ClientLauncher::DrawPauseOverlay() {
             m_DebugHudOpen = !m_DebugHudOpen;
         }
 
+        // Audio mixer controls (Master / SFX / Music + Mute)
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, kSurfLowest);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
+        if (ImGui::BeginChild("##PauseAudioBox", ImVec2(innerW, 118.0f), true, ImGuiWindowFlags_NoScrollbar)) {
+            bool audioChanged = false;
+            ImGui::TextColored(kOnSurfaceVar, "Audio");
+            ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, ImGui::GetContentRegionAvail().x - 54.0f));
+            if (ImGui::Checkbox("Mute", &m_Audio.muted)) {
+                audioChanged = true;
+            }
+            ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x - 62.0f);
+            ImGui::BeginDisabled(m_Audio.muted);
+            int masterPct = static_cast<int>(std::round(m_Audio.master * 100.0f));
+            if (ImGui::SliderInt("Master", &masterPct, 0, 100, "%d%%")) {
+                m_Audio.master = masterPct / 100.0f;
+                audioChanged = true;
+            }
+            int sfxPct = static_cast<int>(std::round(m_Audio.sfx * 100.0f));
+            if (ImGui::SliderInt("SFX", &sfxPct, 0, 100, "%d%%")) {
+                m_Audio.sfx = sfxPct / 100.0f;
+                audioChanged = true;
+            }
+            int musicPct = static_cast<int>(std::round(m_Audio.music * 100.0f));
+            if (ImGui::SliderInt("Music", &musicPct, 0, 100, "%d%%")) {
+                m_Audio.music = musicPct / 100.0f;
+                audioChanged = true;
+            }
+            ImGui::EndDisabled();
+            ImGui::PopItemWidth();
+            if (audioChanged && OnAudioSettingsChanged) {
+                OnAudioSettingsChanged(m_Audio);
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();

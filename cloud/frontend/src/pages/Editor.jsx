@@ -1981,6 +1981,7 @@ export default function Editor() {
       />
 
       <AssetBrowser
+        projectId={projectId}
         assets={assets}
         scenes={scenes}
         currentScene={currentScene}
@@ -2013,7 +2014,42 @@ export default function Editor() {
         onPlaceSprite={(name) => placeSpriteInScene(name, [Math.round(camera.x), Math.round(camera.y)])}
         onEditSprite={(name) => setSpriteModal({ objectId: name, tab: 'sheet' })}
         onUploadImages={uploadBatchSprites}
+        onUploadAudio={async (files) => {
+          let okCount = 0;
+          for (const f of files) {
+            try {
+              const res = await editorApi.uploadAudio(projectId, f);
+              if (res?.name) placeAssetInCurrentFolder('audio', res.name);
+              okCount++;
+            } catch (err) {
+              addLog(`Audio upload failed (${f.name}): ${err.message}`, 'error');
+              showToast(`Failed to upload ${f.name}: ${err.message}`, 'error');
+            }
+          }
+          if (okCount > 0) {
+            await refreshWorkspace(false);
+            addLog(`Uploaded ${okCount} audio clip${okCount === 1 ? '' : 's'}`, 'info');
+            showToast(`Uploaded ${okCount} audio clip${okCount === 1 ? '' : 's'}`);
+          }
+        }}
         onCreateSpriteFromTexture={createSpriteFromTexture}
+        onDeleteAudio={(name) => {
+          setConfirmModal({
+            title: 'Delete Audio Clip',
+            message: `Permanently delete audio clip "${name}"?`,
+            confirmLabel: 'Delete',
+            confirmDanger: true,
+            onConfirm: async () => {
+              try {
+                await editorApi.deleteAudio(projectId, name);
+                await refreshWorkspace(false);
+                addLog(`Deleted audio '${name}'`, 'info');
+              } catch (err) {
+                addLog(`Delete failed: ${err.message}`, 'error');
+              }
+            },
+          });
+        }}
         onDeleteTexture={(name) => {
           setConfirmModal({
             title: 'Delete Texture',

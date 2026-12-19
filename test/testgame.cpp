@@ -250,6 +250,7 @@ void TestGame::DisconnectToLauncher(const std::string& banner)
         m_ReturnToMenu = true;
     }
     m_IntentionalDisconnect = false;
+    m_Audio.StopAll();
     m_Launcher.NotifyDisconnected(banner);
 }
 
@@ -320,11 +321,32 @@ void TestGame::SwitchProject(const std::string& root, const std::string& scenePa
     m_Scenes.clear();
 
     ProjectPaths::SetRoot(root);
+    m_Audio.SetProjectRoot(root);
     m_AssetManager.Reload(root);
     m_Launcher.SetGameKeybinds(LoadProjectKeybinds(root));
     DataDrivenScene* scene = GetOrCreateScene(scenePath);
     SetScene(scene);
+    StartSceneAudioSources(scene);
     if (m_NetControl) m_NetControl->BindScene(scene, nullptr);
+}
+
+void TestGame::StartSceneAudioSources(Scene* scene)
+{
+    if (!scene || !m_Audio.IsAvailable()) return;
+    scene->registry.ForEachAlive([&](EntityID eid) {
+        if (!scene->registry.HasComponent<AudioSourceComponent>(eid)) return;
+        const auto& src = scene->registry.GetComponent<AudioSourceComponent>(eid);
+        if (!src.playOnStart || src.clip.empty()) return;
+        if (src.bus == "music") {
+            m_Audio.PlayMusic(src.clip, src.volume, src.loop);
+        } else {
+            glm::vec2 pos(0.0f);
+            if (scene->registry.HasComponent<TransformComponent>(eid)) {
+                pos = scene->registry.GetComponent<TransformComponent>(eid).GetWorldPosition();
+            }
+            m_Audio.PlaySound(src.clip, src.volume, src.pitch, pos.x, pos.y, src.spatial, src.maxDistance);
+        }
+    });
 }
 
 DataDrivenScene* TestGame::GetOrCreateScene(const std::string& rawPath) {
@@ -387,6 +409,8 @@ DataDrivenScene* TestGame::GetOrCreateScene(const std::string& rawPath) {
 void TestGame::HandleSceneReloaded(const std::string& path, DataDrivenScene* scene) {
     ENGINE_LOG("Client: Scene '%s' reloaded locally!", path.c_str());
     m_Launcher.SetGameKeybinds(LoadProjectKeybinds(ProjectPaths::Root()));
+    m_Audio.StopAll();
+    StartSceneAudioSources(scene);
     if (m_NetControl && m_SceneManager.GetActiveScene() == scene) {
         m_NetControl->OnSceneChanged();
         if (m_NetService && m_NetService->GetMode() == NetworkMode::Offline) {
@@ -420,6 +444,9 @@ bool TestGame::OnInit()
     ENGINE_LOG("RenderManager initialized, creating FontEngine");
     m_FontEngine.Init();
     m_FontEngine.LoadFont(ResolveAssetPath("assets/comic.ttf"), 24);
+
+    m_Audio.Init(!GetWindow());
+    m_Audio.SetProjectRoot(compiledRoot);
 
 #ifndef SHAWNTY_CLIENT_ONLY
     // Register global change scene callback for Python scripts
@@ -547,6 +574,17 @@ bool TestGame::OnInit()
             hudText->TextColor = glm::vec3(r, g, b);
             hudText->Active = !text.empty();
         };
+        m_NetControl->OnAudioEventCallback = [this](AudioEventAction action, const std::string& clip,
+                                                    float volume, float pitch, float x, float y,
+                                                    bool loop, bool spatial, float maxDistance) {
+            if (action == AudioEventAction::PlaySfx) {
+                m_Audio.PlaySound(clip, volume, pitch, x, y, spatial, maxDistance);
+            } else if (action == AudioEventAction::PlayMusic) {
+                m_Audio.PlayMusic(clip, volume, loop);
+            } else if (action == AudioEventAction::StopMusic) {
+                m_Audio.StopMusic();
+            }
+        };
         if (std::getenv("ENGINE_BOT") && m_AutoConnect.empty()) {
             ENGINE_LOG("Bot mode: Auto-connecting to local server");
             Join("127.0.0.1:7777");
@@ -573,6 +611,18 @@ bool TestGame::OnInit()
             DisconnectToLauncher("");
             if (GetWindow()) glfwSetWindowShouldClose(GetWindow(), GLFW_TRUE);
         };
+        m_Launcher.OnAudioSettingsChanged = [this](const AudioSettings& s) {
+            m_Audio.SetMasterVolume(s.master);
+            m_Audio.SetSfxVolume(s.sfx);
+            m_Audio.SetMusicVolume(s.music);
+            m_Audio.SetMuted(s.muted);
+        };
+        m_Launcher.SetAudioSettings({
+            m_Audio.GetMasterVolume(),
+            m_Audio.GetSfxVolume(),
+            m_Audio.GetMusicVolume(),
+            m_Audio.IsMuted()
+        });
     }
 
     if (!m_AutoConnect.empty()) {
@@ -703,6 +753,14 @@ void TestGame::OnUpdate(float deltaTime)
 
     m_SceneManager.Update(deltaTime);
 
+    // Update audio listener & reap finished one-shot voices
+    if (Scene* activeScene = m_SceneManager.GetActiveScene()) {
+        const glm::vec2 cam = activeScene->GetCamera().GetCameraPosition();
+        m_Audio.Update(cam.x, cam.y);
+    } else {
+        m_Audio.Update(0.0f, 0.0f);
+    }
+
     // Smooth camera follow for local player when enabled on the scene
     if (m_NetService && m_NetService->GetMode() != NetworkMode::Offline && m_NetControl) {
         Scene* activeScene = m_SceneManager.GetActiveScene();
@@ -777,6 +835,7 @@ void TestGame::OnRender()
 // ============================================================
 void TestGame::OnShutdown()
 {
+    m_Audio.Shutdown();
     m_Launcher.Shutdown();
     m_RenderManager.Shutdown();
     m_SceneManager.Shutdown();

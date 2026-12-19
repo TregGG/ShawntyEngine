@@ -512,6 +512,39 @@ class BridgeSwitch:
     ],
   },
   {
+    id: 'comp-audio',
+    category: 'component',
+    title: 'Audio Source',
+    subtitle: 'Play sound effects (.wav, .mp3, .flac) and looping background music on clients',
+    summary: 'Attach an Audio Source to any entity for looping background music, ambient world audio, or entity-linked sound effects. Upload .wav, .mp3, or .flac clips into the Audio folder, preview them right in the browser, or trigger synced audio anytime from Python via shawnty.play_sound() and shawnty.play_music().',
+    seeAlso: ['api-module', 'api-entity'],
+    properties: [
+      { name: 'Clip', py: 'src.clip', type: 'str', desc: 'Audio filename or stem from the project Audio folder (e.g. "coin" or "bgm.mp3").' },
+      { name: 'Bus', py: 'src.bus', type: '"sfx" | "music"', desc: 'Routes volume through the client Pause Menu SFX or Music slider.' },
+      { name: 'Volume', py: 'src.volume', type: 'float (0..2)', desc: 'Relative gain for this clip.' },
+      { name: 'Pitch', py: 'src.pitch', type: 'float (0.25..4)', desc: 'Playback speed & pitch multiplier (great for slight random pitch variation on hits/coins).' },
+      { name: 'Play On Start', py: 'playOnStart', type: 'bool', desc: 'Starts automatically on clients when the scene loads.' },
+      { name: 'Loop', py: 'src.loop', type: 'bool', desc: 'Continuously repeats music or ambient audio.' },
+      { name: 'Spatial (Distance)', py: 'src.spatial', type: 'bool', desc: 'Attenuates SFX smoothly as the entity moves farther from the camera up to Max Distance.' },
+    ],
+    examples: [
+      {
+        title: 'Play sound effects and background music from Python',
+        code: `import shawnty
+
+class Coin:
+    def OnTriggerEnter(self, entity, other, input):
+        if other.get_category() == "Player":
+            # Play spatially at the coin's world position for all players
+            shawnty.play_sound("coin", volume=0.8, pitch=1.05, entity=entity)
+
+class MusicManager:
+    def OnStart(self, entity, input):
+        shawnty.play_music("theme", volume=0.55, loop=True)`,
+      },
+    ],
+  },
+  {
     id: 'comp-controller',
     category: 'component',
     title: 'Controller',
@@ -1084,6 +1117,23 @@ shawnty.set_hud("score", f"Score: {self.score}", x=24, y=24, color=(1.0, 0.85, 0
         name: 'clear_hud',
         sig: 'shawnty.clear_hud(id: str, player=None) -> None',
         desc: 'Remove a HUD text element by its id.',
+      },
+      {
+        name: 'play_sound',
+        sig: 'shawnty.play_sound(clip: str, volume=1.0, pitch=1.0, entity=None, player=None, max_distance=24.0) -> None',
+        desc: 'Play a .wav/.mp3/.flac sound effect on connected clients. Pass entity= to attenuate by distance, or player= to play only for one player.',
+        example: `shawnty.play_sound("coin", volume=0.8, pitch=1.0, entity=entity)`,
+      },
+      {
+        name: 'play_music',
+        sig: 'shawnty.play_music(clip: str, volume=0.65, loop=True, player=None) -> None',
+        desc: 'Stream a background music track on clients (also automatically synced to late-joining players).',
+        example: `shawnty.play_music("bgm_space", volume=0.5, loop=True)`,
+      },
+      {
+        name: 'stop_music',
+        sig: 'shawnty.stop_music(player=None) -> None',
+        desc: 'Stop the currently playing background music track.',
       },
       {
         name: 'is_server',
@@ -2323,4 +2373,12 @@ export const INSPECTOR_TOOLTIPS = {
   'mover.phase': 'Starting phase offset in radians (Python: mv.phase)',
   'mover.spinSpeed': 'Optional continuous rotation in radians/sec (Python: mv.spin_speed)',
   'mover.carryBodies': 'Carry Dynamic players/bodies resting on top of this solid platform (Python: mv.carry_bodies)',
+  'audioSource.clip': 'Audio asset from the Audio folder (.wav, .mp3, or .flac) (Python: src.clip)',
+  'audioSource.bus': 'Routes volume through the client Pause Menu SFX or Music slider (Python: src.bus)',
+  'audioSource.volume': 'Relative volume gain from 0.0 to 2.0 (Python: src.volume)',
+  'audioSource.pitch': 'Playback speed & pitch multiplier from 0.25 to 4.0 (Python: src.pitch)',
+  'audioSource.playOnStart': 'Automatically starts playing when the scene loads on clients',
+  'audioSource.loop': 'Continuously repeat this clip (recommended for background music) (Python: src.loop)',
+  'audioSource.spatial': 'Attenuate volume by distance from camera up to Max Distance (Python: src.spatial)',
+  'audioSource.maxDistance': 'World units where spatial audio fades to silence (Python: src.max_distance)',
 };

@@ -12,6 +12,7 @@
 #include "../objects/components/raycastcomponent.h"
 #include "../objects/components/effectorcomponent.h"
 #include "../objects/components/movercomponent.h"
+#include "../objects/components/audiosourcecomponent.h"
 #include "../objects/components/animator.h"
 #include "../core/input.h"
 #include "../services/networkservice.h"
@@ -954,6 +955,34 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             if (e.registry && e.registry->IsAlive(e.entityId) && e.registry->HasComponent<MoverComponent>(e.entityId))
                 e.registry->RemoveComponent<MoverComponent>(e.entityId);
         })
+        .def("get_audio_source", [](const EntityHandle& e) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId) || !e.registry->HasComponent<AudioSourceComponent>(e.entityId))
+                return py::none();
+            return py::cast(AudioSourceProxy{e.registry, e.entityId});
+        })
+        .def("add_audio_source", [](EntityHandle& e, const std::string& clip, const std::string& bus,
+                                    float volume, float pitch, bool loop, bool playOnStart,
+                                    bool spatial, float maxDistance) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId))
+                throw std::runtime_error("cannot add audio_source to an invalid entity");
+            AudioSourceComponent src;
+            src.clip = clip;
+            src.bus = (bus == "music") ? "music" : "sfx";
+            src.volume = std::clamp(Finite(volume), 0.0f, 2.0f);
+            src.pitch = std::clamp(Finite(pitch), 0.25f, 4.0f);
+            src.loop = loop;
+            src.playOnStart = playOnStart;
+            src.spatial = spatial;
+            src.maxDistance = std::clamp(Finite(maxDistance), 1.0f, 200.0f);
+            e.registry->AddComponent<AudioSourceComponent>(e.entityId, src);
+            return py::cast(AudioSourceProxy{e.registry, e.entityId});
+        }, py::arg("clip") = "", py::arg("bus") = "sfx", py::arg("volume") = 0.8f,
+           py::arg("pitch") = 1.0f, py::arg("loop") = false, py::arg("play_on_start") = true,
+           py::arg("spatial") = false, py::arg("max_distance") = 24.0f)
+        .def("remove_audio_source", [](EntityHandle& e) {
+            if (e.registry && e.registry->IsAlive(e.entityId) && e.registry->HasComponent<AudioSourceComponent>(e.entityId))
+                e.registry->RemoveComponent<AudioSourceComponent>(e.entityId);
+        })
         .def("get_raycast", [](const EntityHandle& e, const py::object& nameOrRef) -> py::object {
             if (py::isinstance<RaycastProxy>(nameOrRef)) return nameOrRef;
             if (!e.registry || !e.registry->IsAlive(e.entityId) || !e.registry->HasComponent<RaycastComponent>(e.entityId))
@@ -1259,4 +1288,125 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         EntityID target = IdOrZero(player);
         if (s_NetControl) s_NetControl->ClearHud(id, target);
     }, py::arg("id"), py::arg("player") = py::none());
+
+    // ========================================
+    // AudioSource component proxy & Audio playback API
+    // ========================================
+    py::class_<AudioSourceProxy>(m, "AudioSource")
+        .def_property("clip",
+            [](const AudioSourceProxy& p) -> std::string {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<AudioSourceComponent>(p.entityId))
+                    return "";
+                return p.registry->GetComponent<AudioSourceComponent>(p.entityId).clip;
+            },
+            [](AudioSourceProxy& p, const std::string& v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<AudioSourceComponent>(p.entityId))
+                    p.registry->GetComponent<AudioSourceComponent>(p.entityId).clip = v;
+            })
+        .def_property("bus",
+            [](const AudioSourceProxy& p) -> std::string {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<AudioSourceComponent>(p.entityId))
+                    return "sfx";
+                return p.registry->GetComponent<AudioSourceComponent>(p.entityId).bus;
+            },
+            [](AudioSourceProxy& p, const std::string& v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<AudioSourceComponent>(p.entityId))
+                    p.registry->GetComponent<AudioSourceComponent>(p.entityId).bus = (v == "music") ? "music" : "sfx";
+            })
+        .def_property("volume",
+            [](const AudioSourceProxy& p) -> float {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<AudioSourceComponent>(p.entityId))
+                    return 0.0f;
+                return p.registry->GetComponent<AudioSourceComponent>(p.entityId).volume;
+            },
+            [](AudioSourceProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<AudioSourceComponent>(p.entityId))
+                    p.registry->GetComponent<AudioSourceComponent>(p.entityId).volume = std::clamp(Finite(v), 0.0f, 2.0f);
+            })
+        .def_property("pitch",
+            [](const AudioSourceProxy& p) -> float {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<AudioSourceComponent>(p.entityId))
+                    return 1.0f;
+                return p.registry->GetComponent<AudioSourceComponent>(p.entityId).pitch;
+            },
+            [](AudioSourceProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<AudioSourceComponent>(p.entityId))
+                    p.registry->GetComponent<AudioSourceComponent>(p.entityId).pitch = std::clamp(Finite(v), 0.25f, 4.0f);
+            })
+        .def_property("loop",
+            [](const AudioSourceProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<AudioSourceComponent>(p.entityId)
+                    && p.registry->GetComponent<AudioSourceComponent>(p.entityId).loop;
+            },
+            [](AudioSourceProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<AudioSourceComponent>(p.entityId))
+                    p.registry->GetComponent<AudioSourceComponent>(p.entityId).loop = v;
+            })
+        .def_property("spatial",
+            [](const AudioSourceProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<AudioSourceComponent>(p.entityId)
+                    && p.registry->GetComponent<AudioSourceComponent>(p.entityId).spatial;
+            },
+            [](AudioSourceProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<AudioSourceComponent>(p.entityId))
+                    p.registry->GetComponent<AudioSourceComponent>(p.entityId).spatial = v;
+            })
+        .def_property("max_distance",
+            [](const AudioSourceProxy& p) -> float {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<AudioSourceComponent>(p.entityId))
+                    return 24.0f;
+                return p.registry->GetComponent<AudioSourceComponent>(p.entityId).maxDistance;
+            },
+            [](AudioSourceProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<AudioSourceComponent>(p.entityId))
+                    p.registry->GetComponent<AudioSourceComponent>(p.entityId).maxDistance = std::clamp(Finite(v), 1.0f, 200.0f);
+            })
+        .def("play", [](const AudioSourceProxy& p, const py::object& player) {
+            if (!s_NetControl || !p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<AudioSourceComponent>(p.entityId))
+                return;
+            const auto& src = p.registry->GetComponent<AudioSourceComponent>(p.entityId);
+            if (src.clip.empty()) return;
+            glm::vec2 pos(0.0f);
+            if (p.registry->HasComponent<TransformComponent>(p.entityId))
+                pos = p.registry->GetComponent<TransformComponent>(p.entityId).GetWorldPosition();
+            const AudioEventAction act = (src.bus == "music") ? AudioEventAction::PlayMusic : AudioEventAction::PlaySfx;
+            s_NetControl->PlayAudioEvent(act, src.clip, src.volume, src.pitch, pos.x, pos.y,
+                                         src.loop, src.spatial, src.maxDistance, IdOrZero(player));
+        }, py::arg("player") = py::none());
+
+    m.def("play_sound", [](const std::string& clip, float volume, float pitch,
+                           const py::object& entity, const py::object& player, float maxDistance) {
+        if (clip.empty()) throw py::value_error("audio clip name cannot be empty");
+        float x = 0.0f, y = 0.0f;
+        bool spatial = false;
+        if (!entity.is_none()) {
+            const EntityHandle h = entity.cast<EntityHandle>();
+            if (h.registry && h.registry->IsAlive(h.entityId) && h.registry->HasComponent<TransformComponent>(h.entityId)) {
+                const glm::vec2 pos = h.registry->GetComponent<TransformComponent>(h.entityId).GetWorldPosition();
+                x = pos.x;
+                y = pos.y;
+                spatial = true;
+            }
+        }
+        if (s_NetControl) {
+            s_NetControl->PlayAudioEvent(AudioEventAction::PlaySfx, clip, Finite(volume), Finite(pitch),
+                                         x, y, false, spatial, Finite(maxDistance), IdOrZero(player));
+        }
+    }, py::arg("clip"), py::arg("volume") = 1.0f, py::arg("pitch") = 1.0f,
+       py::arg("entity") = py::none(), py::arg("player") = py::none(), py::arg("max_distance") = 24.0f);
+
+    m.def("play_music", [](const std::string& clip, float volume, bool loop, const py::object& player) {
+        if (clip.empty()) throw py::value_error("music clip name cannot be empty");
+        if (s_NetControl) {
+            s_NetControl->PlayAudioEvent(AudioEventAction::PlayMusic, clip, Finite(volume), 1.0f,
+                                         0.0f, 0.0f, loop, false, 24.0f, IdOrZero(player));
+        }
+    }, py::arg("clip"), py::arg("volume") = 0.65f, py::arg("loop") = true, py::arg("player") = py::none());
+
+    m.def("stop_music", [](const py::object& player) {
+        if (s_NetControl) {
+            s_NetControl->PlayAudioEvent(AudioEventAction::StopMusic, "", 0.0f, 1.0f,
+                                         0.0f, 0.0f, false, false, 24.0f, IdOrZero(player));
+        }
+    }, py::arg("player") = py::none());
 }

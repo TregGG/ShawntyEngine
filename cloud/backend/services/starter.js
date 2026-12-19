@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const db = require('../db');
 const { uploadsDir } = require('../config');
+const { getRetroSfxBuffers } = require('../lib/audio');
 
 const LEGACY_DIR = path.join(__dirname, '..', 'templates', 'starter');
 const PACKS_DIR = path.join(__dirname, '..', 'templates', 'packs');
@@ -544,6 +545,7 @@ class Coin:
         p = other.get_script("Player")
         if p and hasattr(p, "add_score"):
             p.add_score(other, self.value)
+        shawnty.play_sound("coin", volume=0.75, entity=entity)
         entity.position = shawnty.Vec2(self.home.x, 9999.0)
         shawnty.after(self.respawn_time, lambda: self._respawn(entity))
 
@@ -568,6 +570,7 @@ class Hazard:
         rb = other.get_rigidbody()
         if rb:
             rb.velocity = shawnty.Vec2(0.0, 0.0)
+        shawnty.play_sound("hit", volume=0.8, player=other)
         shawnty.set_hud("alert", "Ouch! Respawned at start", x=24, y=56, color=(1.0, 0.42, 0.4), player=other)
         shawnty.after(1.6, lambda: shawnty.clear_hud("alert", player=other))
 `;
@@ -593,6 +596,7 @@ class GoalFlag:
         p = other.get_script("Player")
         if p and hasattr(p, "add_score"):
             p.add_score(other, self.bonus)
+        shawnty.play_sound("win", volume=0.85, player=other)
         shawnty.set_hud("alert", f"Summit Reached! +{self.bonus}", x=24, y=56, color=(0.45, 0.95, 0.72), player=other)
         shawnty.after(2.5, lambda: shawnty.clear_hud("alert", player=other))
 `;
@@ -607,6 +611,8 @@ class NitroBoost:
     boost_speed = 20.0
 
     def OnUpdate(self, entity, dt, input):
+        if input.is_key_pressed(shawnty.KEY_SPACE):
+            shawnty.play_sound("boost", volume=0.7, player=entity)
         ctrl = entity.get_controller()
         boosting = input.is_key_down(shawnty.KEY_SPACE)
         if ctrl:
@@ -645,6 +651,7 @@ class FinishLine:
         st["last"] = now
         if st["best"] is None or elapsed < st["best"]:
             st["best"] = elapsed
+        shawnty.play_sound("win", volume=0.8, player=other)
         shawnty.set_hud(
             "lap",
             f"Laps: {st['laps']}  |  Last: {elapsed:.2f}s  |  Best: {st['best']:.2f}s",
@@ -698,6 +705,7 @@ class Player:
             rb = orb.get_rigidbody()
             if rb:
                 rb.velocity = direction * self.bullet_speed
+            shawnty.play_sound("laser", volume=0.65, entity=entity)
             shawnty.after(self.bullet_lifetime, orb.destroy)
 `;
 
@@ -731,6 +739,7 @@ class TargetDrone:
             return
         other.destroy()
         self.current_hp -= 1
+        shawnty.play_sound("hit", volume=0.75, entity=entity)
         if self.current_hp <= 0:
             self.dead = True
             entity.position = shawnty.Vec2(self.center.x, 9999.0)
@@ -766,6 +775,7 @@ class Medkit:
         p = other.get_script("Player")
         if p and hasattr(p, "heal"):
             p.heal(other, self.heal)
+        shawnty.play_sound("pickup", volume=0.8, player=other)
         entity.position = shawnty.Vec2(self.home.x, 9999.0)
         shawnty.after(self.respawn_time, lambda: self._respawn(entity))
 
@@ -1029,6 +1039,17 @@ function insertSpritePack(insert, projectId, packName) {
   }
 }
 
+function seedStarterAudio(projectId, filenames) {
+  const sfx = getRetroSfxBuffers();
+  const dir = path.join(uploadsDir, projectId, 'audio');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const name of filenames) {
+    if (sfx[name]) {
+      fs.writeFileSync(path.join(dir, name), sfx[name]);
+    }
+  }
+}
+
 function addStarterAssets(projectId, template = 'platformer') {
   const key = normalizeTemplate(template);
   const insert = db.prepare(
@@ -1054,11 +1075,13 @@ function addStarterAssets(projectId, template = 'platformer') {
     insert.run(projectId, 'scripts', 'coin.py', PLATFORMER_COIN_SCRIPT);
     insert.run(projectId, 'scripts', 'hazard.py', PLATFORMER_HAZARD_SCRIPT);
     insert.run(projectId, 'scripts', 'goal.py', PLATFORMER_GOAL_SCRIPT);
+    seedStarterAudio(projectId, ['jump.wav', 'coin.wav', 'laser.wav', 'hit.wav', 'win.wav']);
   } else if (key === 'car') {
     insertSpritePack(insert, projectId, 'car');
     insert.run(projectId, 'prefabs', 'player', carPlayerPrefab());
     insert.run(projectId, 'scripts', 'nitro.py', NITRO_SCRIPT);
     insert.run(projectId, 'scripts', 'lap_counter.py', LAP_COUNTER_SCRIPT);
+    seedStarterAudio(projectId, ['boost.wav', 'win.wav']);
   } else if (key === 'topdown') {
     insertSpritePack(insert, projectId, 'topdown');
     insert.run(projectId, 'prefabs', 'player', topdownPlayerPrefab(true));
@@ -1066,6 +1089,7 @@ function addStarterAssets(projectId, template = 'platformer') {
     insert.run(projectId, 'scripts', 'player.py', TOPDOWN_PLAYER_SCRIPT);
     insert.run(projectId, 'scripts', 'drone_patrol.py', TOPDOWN_DRONE_SCRIPT);
     insert.run(projectId, 'scripts', 'pickup_medkit.py', TOPDOWN_MEDKIT_SCRIPT);
+    seedStarterAudio(projectId, ['laser.wav', 'hit.wav', 'pickup.wav']);
   } else if (key === 'space') {
     insertSpritePack(insert, projectId, 'space');
     insert.run(projectId, 'prefabs', 'player', spacePlayerPrefab());
@@ -1073,6 +1097,7 @@ function addStarterAssets(projectId, template = 'platformer') {
     insert.run(projectId, 'scripts', 'starfighter.py', SPACE_PLAYER_SCRIPT);
     insert.run(projectId, 'scripts', 'asteroid_drift.py', SPACE_ASTEROID_SCRIPT);
     insert.run(projectId, 'scripts', 'crystal.py', SPACE_CRYSTAL_SCRIPT);
+    seedStarterAudio(projectId, ['laser.wav', 'boost.wav', 'coin.wav', 'hit.wav']);
   } else {
     // blank
     insert.run(projectId, 'prefabs', 'player', topdownPlayerPrefab(false));

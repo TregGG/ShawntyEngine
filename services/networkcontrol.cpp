@@ -326,6 +326,54 @@ void NetworkControl::ClearHud(const std::string& id, EntityID targetPlayer) {
     SetHud(id, "", 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, targetPlayer);
 }
 
+void NetworkControl::PlayAudioEvent(AudioEventAction action, const std::string& clip,
+                                    float volume, float pitch, float x, float y,
+                                    bool loop, bool spatial, float maxDistance,
+                                    EntityID targetPlayer) {
+    const std::string safeClip = clip.substr(0, sizeof(AudioEventPacket::clip) - 1);
+    const float clampedVol = std::clamp(volume, 0.0f, 2.0f);
+    const float clampedPitch = std::clamp(pitch, 0.25f, 4.0f);
+    const float clampedDist = std::clamp(maxDistance, 1.0f, 200.0f);
+    const uint8_t flags = (loop ? AudioEventPacket::kFlagLoop : 0) |
+                          (spatial ? AudioEventPacket::kFlagSpatial : 0);
+
+    if (m_NetService && m_NetService->GetMode() == NetworkMode::Server) {
+        AudioEventPacket pkt;
+        std::memset(&pkt, 0, sizeof(pkt));
+        pkt.header.type = PacketType::AudioEvent;
+        pkt.header.tick = m_ServerTick;
+        pkt.action = static_cast<uint8_t>(action);
+        pkt.flags = flags;
+        std::strncpy(pkt.clip, safeClip.c_str(), sizeof(pkt.clip) - 1);
+        pkt.volume = clampedVol;
+        pkt.pitch = clampedPitch;
+        pkt.x = std::isfinite(x) ? x : 0.0f;
+        pkt.y = std::isfinite(y) ? y : 0.0f;
+        pkt.maxDistance = clampedDist;
+
+        if (targetPlayer == 0) {
+            if (action == AudioEventAction::PlayMusic) {
+                m_GlobalMusic = {true, safeClip, clampedVol, loop};
+            } else if (action == AudioEventAction::StopMusic) {
+                m_GlobalMusic.active = false;
+                m_GlobalMusic.clip.clear();
+            }
+            SendToPlayers(&pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+        } else {
+            for (const auto& [peer, entID] : m_PeerToEntity) {
+                if (entID == targetPlayer) {
+                    m_NetService->SendPacket(peer, 0, &pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+                    break;
+                }
+            }
+        }
+    } else if (!m_NetService || m_NetService->GetMode() == NetworkMode::Offline) {
+        if (OnAudioEventCallback) {
+            OnAudioEventCallback(action, safeClip, clampedVol, clampedPitch, x, y, loop, spatial, clampedDist);
+        }
+    }
+}
+
 void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
     if (!m_NetService || !data || size < sizeof(PacketHeader)) return;
     PacketHeader header;
@@ -384,6 +432,19 @@ void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
                     hudPkt.g = item.g;
                     hudPkt.b = item.b;
                     m_NetService->SendPacket(peer, 0, &hudPkt, sizeof(hudPkt), ENET_PACKET_FLAG_RELIABLE);
+                }
+                if (m_GlobalMusic.active && !m_GlobalMusic.clip.empty()) {
+                    AudioEventPacket musicPkt;
+                    std::memset(&musicPkt, 0, sizeof(musicPkt));
+                    musicPkt.header.type = PacketType::AudioEvent;
+                    musicPkt.header.tick = m_ServerTick;
+                    musicPkt.action = static_cast<uint8_t>(AudioEventAction::PlayMusic);
+                    musicPkt.flags = m_GlobalMusic.loop ? AudioEventPacket::kFlagLoop : 0;
+                    std::strncpy(musicPkt.clip, m_GlobalMusic.clip.c_str(), sizeof(musicPkt.clip) - 1);
+                    musicPkt.volume = m_GlobalMusic.volume;
+                    musicPkt.pitch = 1.0f;
+                    musicPkt.maxDistance = 24.0f;
+                    m_NetService->SendPacket(peer, 0, &musicPkt, sizeof(musicPkt), ENET_PACKET_FLAG_RELIABLE);
                 }
                 if (auto* scene = dynamic_cast<DataDrivenScene*>(m_Scene)) scene->NotifyPlayer(pID, true);
             }
@@ -455,6 +516,26 @@ void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
                 std::isfinite(hudPkt.r) && std::isfinite(hudPkt.g) && std::isfinite(hudPkt.b)) {
                 if (OnHudUpdateCallback) {
                     OnHudUpdateCallback(hudPkt.id, hudPkt.text, hudPkt.x, hudPkt.y, hudPkt.scale, hudPkt.r, hudPkt.g, hudPkt.b);
+                }
+            }
+        } else if (header.type == PacketType::AudioEvent && size >= sizeof(AudioEventPacket)) {
+            AudioEventPacket audioPkt;
+            std::memcpy(&audioPkt, data, sizeof(audioPkt));
+            audioPkt.clip[sizeof(audioPkt.clip) - 1] = '\0';
+            if (std::isfinite(audioPkt.volume) && std::isfinite(audioPkt.pitch) &&
+                std::isfinite(audioPkt.x) && std::isfinite(audioPkt.y) &&
+                std::isfinite(audioPkt.maxDistance) && audioPkt.action <= 2) {
+                if (OnAudioEventCallback) {
+                    OnAudioEventCallback(
+                        static_cast<AudioEventAction>(audioPkt.action),
+                        audioPkt.clip,
+                        audioPkt.volume,
+                        audioPkt.pitch,
+                        audioPkt.x,
+                        audioPkt.y,
+                        (audioPkt.flags & AudioEventPacket::kFlagLoop) != 0,
+                        (audioPkt.flags & AudioEventPacket::kFlagSpatial) != 0,
+                        audioPkt.maxDistance);
                 }
             }
         } else if (header.type == PacketType::TickSync) {
@@ -972,6 +1053,7 @@ void NetworkControl::OnSceneChanged() {
     m_LastSentOwnVel.clear();
     m_LastSentOwnPos.clear();
     m_GlobalHud.clear();
+    m_GlobalMusic = {};
     m_PlayerHud.clear();
     m_ReplicationStale = true;
     ENGINE_LOG("NetworkControl: Cleared connection entities and ticks for scene transition.");

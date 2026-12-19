@@ -946,7 +946,7 @@ router.get('/:id/workspace', (req, res) => {
         try { settings = JSON.parse(project.settings || '{}') || {}; } catch { settings = {}; }
         const extras = db.prepare('SELECT name FROM project_scenes WHERE project_id = ? ORDER BY name').all(project.id).map(r => r.name);
         const rows = db.prepare('SELECT type, name FROM assets_text WHERE project_id = ? ORDER BY name').all(project.id);
-        const assets = { spritesheets: [], animations: [], objects: [], scripts: [], prefabs: [], textures: [] };
+        const assets = { spritesheets: [], animations: [], objects: [], scripts: [], prefabs: [], textures: [], audio: [] };
         for (const r of rows) {
             if (assets[r.type]) assets[r.type].push(r.name);
         }
@@ -957,6 +957,12 @@ router.get('/:id/workspace', (req, res) => {
                 if (entry.toLowerCase().endsWith('.png')) seen.add(entry.slice(0, -4));
             }
             assets.textures = [...seen].sort();
+        }
+        const audioDir = path.join(uploadsDir, project.id, 'audio');
+        if (fs.existsSync(audioDir)) {
+            assets.audio = fs.readdirSync(audioDir)
+                .filter((entry) => /\.(wav|mp3|flac)$/i.test(entry) && isSafeName(entry))
+                .sort();
         }
         res.json({
             id: project.id,

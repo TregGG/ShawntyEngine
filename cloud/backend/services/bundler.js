@@ -79,6 +79,15 @@ function collectProjectFiles(projectId) {
       }
     }
   }
+
+  const audioDir = path.join(uploadsDir, projectId, 'audio');
+  if (fs.existsSync(audioDir)) {
+    for (const entry of fs.readdirSync(audioDir, { withFileTypes: true })) {
+      if (entry.isFile() && isSafeName(entry.name) && /\.(wav|mp3|flac)$/i.test(entry.name)) {
+        files.set(`audio/${entry.name}`, fs.readFileSync(path.join(audioDir, entry.name)));
+      }
+    }
+  }
   return files;
 }
 
@@ -95,7 +104,7 @@ function syncProjectToDisk(projectId, targetDir) {
   const files = collectProjectFiles(projectId);
   if (!files) return false;
 
-  for (const dir of ['scenes', 'textures', ...ASSET_TYPES]) {
+  for (const dir of ['scenes', 'textures', 'audio', ...ASSET_TYPES]) {
     const full = path.join(targetDir, dir);
     fs.mkdirSync(full, { recursive: true });
     for (const name of fs.readdirSync(full)) {

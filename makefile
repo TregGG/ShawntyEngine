@@ -7,14 +7,14 @@ CLIENT_ONLY ?= 0
 ifeq ($(OS),Windows_NT)
 EXE_EXT := .exe
 PLATFORM_CXXFLAGS := -DWIN32_LEAN_AND_MEAN -DNOMINMAX
-GL_LIBS := -lopengl32 -lws2_32 -lwinmm
+GL_LIBS := -lopengl32 -lws2_32 -lwinmm -lole32
 ifeq ($(WINDOWS_GUI),1)
 GL_LIBS += -mwindows
 endif
 else
 EXE_EXT :=
 PLATFORM_CXXFLAGS :=
-GL_LIBS := -lGL
+GL_LIBS := -lGL -lpthread -ldl -lm
 endif
 
 # Enable parallel execution by default based on number of system cores
@@ -88,7 +88,7 @@ OBJS := $(patsubst %,$(OBJ_DIR)/%,$(OBJS))
 # --------------------------------------------------
 
 COMMON_INCLUDES := -Icore -Ilevels -Iexternal/glad/include -Iexternal/glm -Iexternal/enet/include \
-                   -Iexternal/imgui -Iexternal/imgui/backends -Iexternal \
+                   -Iexternal/imgui -Iexternal/imgui/backends -Iexternal/miniaudio -Iexternal \
                    $(shell pkg-config --cflags freetype2) \
                    $(shell pkg-config --cflags libcurl)
 

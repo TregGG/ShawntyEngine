@@ -22,7 +22,8 @@ enum class PacketType : uint8_t {
     NetSnapshot,     // Server -> Client (unreliable)
     NetSpawn,        // Server -> Client (reliable)
     NetDestroy,      // Server -> Client (reliable)
-    HudUpdate        // Server -> Client (reliable scriptable HUD text)
+    HudUpdate,       // Server -> Client (reliable scriptable HUD text)
+    AudioEvent       // Server -> Client (reliable SFX / music playback event)
 };
 
 #pragma pack(push, 1)
@@ -82,6 +83,27 @@ struct HudUpdatePacket {
     float r;
     float g;
     float b;
+};
+
+// Server -> Client: Audio playback event (SFX, music, stop music)
+enum class AudioEventAction : uint8_t {
+    PlaySfx = 0,
+    PlayMusic = 1,
+    StopMusic = 2,
+};
+
+struct AudioEventPacket {
+    static constexpr uint8_t kFlagLoop = 1;
+    static constexpr uint8_t kFlagSpatial = 2;
+    PacketHeader header;
+    uint8_t action;
+    uint8_t flags;
+    char clip[64];
+    float volume;
+    float pitch;
+    float x;
+    float y;
+    float maxDistance;
 };
 
 #pragma pack(pop)

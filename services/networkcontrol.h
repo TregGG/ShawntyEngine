@@ -71,8 +71,10 @@ public:
     std::function<void(const std::string&)> OnServerCommandReceived;
     std::function<void(const std::string&)> OnClientConnectedCallback;
     std::function<void(const std::string& id, const std::string& text, float x, float y, float scale, float r, float g, float b)> OnHudUpdateCallback;
+    std::function<void(AudioEventAction action, const std::string& clip, float volume, float pitch, float x, float y, bool loop, bool spatial, float maxDistance)> OnAudioEventCallback;
     void SetHud(const std::string& id, const std::string& text, float x, float y, float scale, float r, float g, float b, EntityID targetPlayer = 0);
     void ClearHud(const std::string& id, EntityID targetPlayer = 0);
+    void PlayAudioEvent(AudioEventAction action, const std::string& clip, float volume, float pitch, float x, float y, bool loop, bool spatial, float maxDistance, EntityID targetPlayer = 0);
     std::vector<EntityID> GetActivePlayerEntities() const;
     EntityID GetEntityForPeer(ENetPeer* peer) const {
         auto it = m_PeerToEntity.find(peer);
@@ -123,6 +125,13 @@ protected:
         float g = 1.0f;
         float b = 1.0f;
     };
+    struct GlobalMusicState {
+        bool active = false;
+        std::string clip;
+        float volume = 0.65f;
+        bool loop = true;
+    };
+    GlobalMusicState m_GlobalMusic;
     std::map<std::string, HudItem> m_GlobalHud;
     std::map<EntityID, std::map<std::string, HudItem>> m_PlayerHud;
     

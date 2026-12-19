@@ -26,19 +26,25 @@ import {
   ExternalLink,
   Copy,
   Link2,
+  Volume2,
+  Play,
+  Square as StopIcon,
 } from 'lucide-react';
+import { editorApi } from './editorApi';
 
-const DEFAULT_FOLDERS = ['Prefabs', 'Scripts', 'Sprites', 'Textures', 'Scenes'];
+const DEFAULT_FOLDERS = ['Prefabs', 'Scripts', 'Sprites', 'Textures', 'Audio', 'Scenes'];
 
 const DEFAULT_FOLDER_FOR_KIND = {
   prefabs: 'Prefabs',
   scripts: 'Scripts',
   objects: 'Sprites',
   textures: 'Textures',
+  audio: 'Audio',
   scenes: 'Scenes',
 };
 
 const IMAGE_EXT_RE = /\.(png|jpg|jpeg|webp|gif|tga|bmp)$/i;
+const AUDIO_EXT_RE = /\.(wav|mp3|flac)$/i;
 
 function normalizeTree(raw) {
   const customFolders = Array.isArray(raw?.folders) ? raw.folders : [];
@@ -80,6 +86,7 @@ function extractScriptReference(message, knownScripts) {
 }
 
 export default function AssetBrowser({
+  projectId,
   assets,
   scenes,
   currentScene,
@@ -105,8 +112,10 @@ export default function AssetBrowser({
   onPlaceSprite,
   onEditSprite,
   onUploadImages,
+  onUploadAudio,
   onCreateSpriteFromTexture,
   onDeleteTexture,
+  onDeleteAudio,
   onSelectScene,
   onRenameScene,
   onDuplicateScene,
@@ -115,6 +124,9 @@ export default function AssetBrowser({
   const [tab, setTab] = useState('assets');
   const [query, setQuery] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [playingAudio, setPlayingAudio] = useState(null);
+  const audioElRef = useRef(null);
+  const audioUrlRef = useRef(null);
   const [osDropActive, setOsDropActive] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
@@ -166,6 +178,42 @@ export default function AssetBrowser({
       consoleRef.current.scrollTop = consoleRef.current.scrollHeight;
     }
   }, [tab, autoScroll, visibleLogs.length]);
+
+  useEffect(() => {
+    return () => {
+      if (audioElRef.current) { audioElRef.current.pause(); audioElRef.current = null; }
+      if (audioUrlRef.current) { URL.revokeObjectURL(audioUrlRef.current); audioUrlRef.current = null; }
+    };
+  }, []);
+
+  const togglePlayAudio = async (name) => {
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+      audioElRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    if (playingAudio === name) {
+      setPlayingAudio(null);
+      return;
+    }
+    if (!projectId) return;
+    setPlayingAudio(name);
+    try {
+      const url = await editorApi.fetchAudioBlobUrl(projectId, name);
+      if (!url) { setPlayingAudio(null); return; }
+      audioUrlRef.current = url;
+      const el = new Audio(url);
+      audioElRef.current = el;
+      el.onended = () => setPlayingAudio((cur) => (cur === name ? null : cur));
+      el.onerror = () => setPlayingAudio((cur) => (cur === name ? null : cur));
+      await el.play();
+    } catch {
+      setPlayingAudio(null);
+    }
+  };
 
   // Dismiss asset context menu on click outside or Escape
   useEffect(() => {
@@ -237,6 +285,7 @@ export default function AssetBrowser({
     addGroup('scripts', assets.scripts);
     addGroup('objects', assets.objects);
     addGroup('textures', assets.textures);
+    addGroup('audio', assets.audio);
     addGroup('scenes', scenes);
     return list;
   }, [assets, scenes, tree]);
@@ -285,11 +334,14 @@ export default function AssetBrowser({
   }, [allItems, currentFolder, trimmedQ]);
 
   const uploadFiles = async (fileList) => {
-    const valid = Array.from(fileList || []).filter((f) => IMAGE_EXT_RE.test(f.name));
-    if (valid.length === 0) return;
+    const all = Array.from(fileList || []);
+    const imgs = all.filter((f) => IMAGE_EXT_RE.test(f.name));
+    const auds = all.filter((f) => AUDIO_EXT_RE.test(f.name));
+    if (imgs.length === 0 && auds.length === 0) return;
     setUploading(true);
     try {
-      await onUploadImages?.(valid);
+      if (imgs.length > 0) await onUploadImages?.(imgs);
+      if (auds.length > 0) await onUploadAudio?.(auds);
     } finally {
       setUploading(false);
     }
@@ -539,7 +591,7 @@ export default function AssetBrowser({
               ref={fileRef}
               type="file"
               multiple
-              accept=".png,.jpg,.jpeg,.webp,.gif,.tga,.bmp"
+              accept=".png,.jpg,.jpeg,.webp,.gif,.tga,.bmp,.wav,.mp3,.flac"
               style={{ display: 'none' }}
               onChange={handleUpload}
             />
@@ -548,7 +600,7 @@ export default function AssetBrowser({
               className="ed-btn ed-btn-secondary ed-btn-xs"
               disabled={uploading}
               onClick={() => fileRef.current?.click()}
-              title="Upload one or more images (or drag files from desktop)"
+              title="Upload images or audio clips (.wav, .mp3, .flac) or drag files from desktop"
             >
               <Upload size={12} />
               <span>{uploading ? 'Uploading...' : 'Upload'}</span>
@@ -785,6 +837,7 @@ export default function AssetBrowser({
                       else if (item.kind === 'scripts') onOpenScript(item.name);
                       else if (item.kind === 'scenes') onSelectScene(item.name);
                       else if (item.kind === 'objects') onPlaceSprite(item.name);
+                      else if (item.kind === 'audio') togglePlayAudio(item.name);
                     }}
                   >
                     <div className="ed-asset-preview">
@@ -796,6 +849,8 @@ export default function AssetBrowser({
                         <Code2 size={22} className="ed-icon-script" />
                       ) : item.kind === 'scenes' ? (
                         <Layers size={22} className="ed-icon-scene" />
+                      ) : item.kind === 'audio' ? (
+                        <Volume2 size={22} className="ed-icon-audio" />
                       ) : (
                         <ImageIcon size={22} className="ed-muted-icon" />
                       )}
@@ -821,7 +876,7 @@ export default function AssetBrowser({
                       )}
                       <span className="ed-asset-type">
                         {trimmedQ && item.folder ? `${item.folder} · ` : ''}
-                        {item.kind === 'objects' ? 'Sprite' : item.kind.slice(0, -1)}
+                        {item.kind === 'objects' ? 'Sprite' : item.kind === 'audio' ? 'Audio' : item.kind.slice(0, -1)}
                       </span>
                     </div>
 
@@ -854,6 +909,17 @@ export default function AssetBrowser({
                       {item.kind === 'textures' && !hasSpriteObj && (
                         <button type="button" className="ed-mini-btn" onClick={() => onCreateSpriteFromTexture(item.name)} title="Create usable Sprite asset from this texture">
                           <Sparkles size={11} /><span>Use as Sprite</span>
+                        </button>
+                      )}
+                      {item.kind === 'audio' && (
+                        <button
+                          type="button"
+                          className={`ed-mini-btn ${playingAudio === item.name ? 'is-active' : ''}`}
+                          onClick={() => togglePlayAudio(item.name)}
+                          title={playingAudio === item.name ? `Stop ${item.name}` : `Preview ${item.name}`}
+                        >
+                          {playingAudio === item.name ? <StopIcon size={11} /> : <Play size={11} />}
+                          <span>{playingAudio === item.name ? 'Stop' : 'Play'}</span>
                         </button>
                       )}
                       {item.kind === 'scenes' && (
@@ -889,6 +955,7 @@ export default function AssetBrowser({
                           className="ed-mini-btn ed-mini-danger"
                           onClick={() => {
                             if (item.kind === 'textures') onDeleteTexture(item.name);
+                            else if (item.kind === 'audio') onDeleteAudio?.(item.name);
                             else onDeleteAsset(item.kind, item.name);
                           }}
                           title={`Delete ${item.name}`}
@@ -1038,6 +1105,7 @@ export default function AssetBrowser({
               role="menuitem"
               onClick={() => {
                 if (assetMenu.kind === 'textures') onDeleteTexture?.(assetMenu.name);
+                else if (assetMenu.kind === 'audio') onDeleteAudio?.(assetMenu.name);
                 else onDeleteAsset?.(assetMenu.kind, assetMenu.name);
                 setAssetMenu(null);
               }}

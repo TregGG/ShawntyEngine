@@ -5,6 +5,7 @@
 #include "../render/rendermanager.h"
 #include "../assets/assetmanager.h"
 #include "../services/contentsync.h"
+#include "../services/audioservice.h"
 #include "clientlauncher.h"
 
 #include <unordered_map>
@@ -65,6 +66,10 @@ private:
     void ReconnectNow();
     void SetStatus(const std::string& text);
     void SwitchProject(const std::string& root, const std::string& scenePath);
+    void StartSceneAudioSources(Scene* scene);
+
+    // Audio playback (client-only; no-op in headless mode)
+    AudioService m_Audio;
 
     // Networking UI state
     ClientLaunchOptions m_LaunchOptions;

@@ -1227,3 +1227,108 @@ test('Shareable .spack packages: selective export, inspect, cross-project import
   badPngZip.addFile('textures/fake.png', Buffer.from('not a real png binary header!!!'));
   assert.equal((await uploadPack(`/projects/${dstProj.id}/packages/inspect`, bob, badPngZip.toBuffer())).status, 400);
 });
+
+test('Phase 1 Audio System: starter SFX, upload validation, streaming, .spack sync, and Python play_sound API', async () => {
+  const { getRetroSfxBuffers } = require('../lib/audio');
+  const proj = (await api('POST', '/projects', { token: alice, body: { name: 'AudioGame', template: 'platformer' } })).json;
+
+  // 1. Starter template seeds retro WAV SFX and lists them in workspace.assets.audio
+  const ws = (await api('GET', `/projects/${proj.id}/workspace`, { token: alice })).json;
+  assert.ok(Array.isArray(ws.assets.audio));
+  assert.ok(ws.assets.audio.includes('coin.wav'));
+  assert.ok(ws.assets.audio.includes('win.wav'));
+
+  // 2. Streaming an audio clip returns audio/wav bytes
+  const streamRes = await fetch(`${url}/api/projects/${proj.id}/audio/coin.wav/file`, {
+    headers: { Authorization: `Bearer ${alice}` },
+  });
+  assert.equal(streamRes.status, 200);
+  assert.equal(streamRes.headers.get('content-type'), 'audio/wav');
+  const wavBuf = Buffer.from(await streamRes.arrayBuffer());
+  assert.equal(wavBuf.toString('ascii', 0, 4), 'RIFF');
+  assert.equal(wavBuf.toString('ascii', 8, 12), 'WAVE');
+
+  // 3. Upload valid custom WAV succeeds; spoofed WAV header is rejected with 400
+  const uploadAudio = async (filename, buf) => {
+    const fd = new FormData();
+    fd.append('file', new Blob([buf], { type: 'audio/wav' }), filename);
+    const res = await fetch(`${url}/api/projects/${proj.id}/audio/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${alice}` },
+      body: fd,
+    });
+    return { status: res.status, json: await res.json().catch(() => null) };
+  };
+  const customWav = getRetroSfxBuffers()['pickup.wav'];
+  const upOk = await uploadAudio('power_chime.wav', customWav);
+  assert.equal(upOk.status, 200);
+  assert.equal(upOk.json.name, 'power_chime.wav');
+
+  const upBad = await uploadAudio('fake_sound.wav', Buffer.from('not a real wav file at all, sorry!!'));
+  assert.equal(upBad.status, 400);
+
+  // 4. Selective .spack export & import carries audio clips cleanly
+  const pkgExp = await api('POST', `/projects/${proj.id}/packages/export`, {
+    token: alice,
+    body: { name: 'sfx_pack', audio: ['power_chime.wav'], includeDependencies: false, includeSettings: false },
+  });
+  assert.equal(pkgExp.status, 200);
+  const pkgEntries = new AdmZip(pkgExp.buf).getEntries().map((e) => e.entryName);
+  assert.deepEqual(pkgEntries.sort(), ['audio/power_chime.wav', 'package.json']);
+
+  const dst = (await api('POST', '/projects', { token: bob, body: { name: 'AudioTarget', template: 'blank' } })).json;
+  const impFd = new FormData();
+  impFd.append('package', new Blob([pkgExp.buf], { type: 'application/zip' }), 'sfx_pack.spack');
+  impFd.append('selection', JSON.stringify({ scenes: [], prefabs: [], scripts: [], objects: [], audio: ['power_chime.wav'], overwrite: true }));
+  const impRes = await fetch(`${url}/api/projects/${dst.id}/packages/import`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob}` },
+    body: impFd,
+  });
+  assert.equal(impRes.status, 200);
+  const impJson = await impRes.json();
+  assert.deepEqual(impJson.imported.audio, ['power_chime.wav']);
+
+  // 5. Real C++ server loads AudioSource component and executes shawnty.play_sound / play_music / stop_music
+  if (!canHost) return;
+  const audioScript = `import shawnty
+
+class AudioTester:
+    def OnStart(self, entity, input):
+        src = entity.get_audio_source()
+        assert src is not None and src.clip == "coin.wav", f"bad audioSource: {src}"
+        src.volume = 0.6
+        src.play()
+        shawnty.play_sound("power_chime", volume=0.75, pitch=1.1, entity=entity)
+        shawnty.play_music("coin", volume=0.5, loop=True)
+        shawnty.stop_music()
+        print("AUDIO_API ok", flush=True)
+`;
+  await api('POST', `/projects/${proj.id}/scripts`, { token: alice, body: { name: 'audio_test.py', content: audioScript } });
+  const sc = (await api('GET', `/projects/${proj.id}/scenes/main`, { token: alice })).json.scene;
+  sc.entities.push({
+    editorId: 'ent_audio_test',
+    name: 'AudioTester',
+    category: 'Environment',
+    components: {
+      transform: { position: [0, 0], size: [1, 1], rotation: 0 },
+      audioSource: { clip: 'coin.wav', bus: 'sfx', volume: 0.8, pitch: 1.0, loop: false, playOnStart: false, spatial: true, maxDistance: 20 },
+      script: { path: 'scripts/audio_test.py', class: 'AudioTester' },
+    },
+  });
+  const logs = [];
+  const sock = connect(url, { forceNew: true });
+  sockets.push(sock);
+  try {
+    await new Promise((resolve) => {
+      sock.once('joined', resolve);
+      sock.on('connect', () => sock.emit('join_project', proj.id, alice));
+    });
+    sock.on('console_output', (msg) => logs.push(msg.data || ''));
+    await api('PUT', `/projects/${proj.id}/scenes/main`, { token: alice, body: { scene: sc } });
+    await waitForLog(logs, 'AUDIO_API ok', 8000);
+  } finally {
+    sock.close();
+    await api('POST', `/projects/${proj.id}/server/stop`, { token: alice });
+  }
+});

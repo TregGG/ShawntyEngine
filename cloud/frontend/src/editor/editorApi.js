@@ -266,6 +266,30 @@ export const editorApi = {
     const blob = await res.blob();
     return URL.createObjectURL(blob);
   },
+
+  // Audio (.wav, .mp3, .flac)
+  uploadAudio: (projectId, file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request(`/api/projects/${projectId}/audio/upload`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  deleteAudio: (projectId, name) =>
+    request(`/api/projects/${projectId}/audio/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    }),
+  fetchAudioBlobUrl: async (projectId, audioName) => {
+    const token = getToken();
+    const res = await fetch(
+      `${API_URL}/api/projects/${projectId}/audio/${encodeURIComponent(audioName)}/file?t=${Date.now()}`,
+      { credentials: 'include', headers: token ? { Authorization: `Bearer ${token}` } : {} }
+    );
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
 };
 
 export function parseSpritesheet(content, fallbackTexture = '') {

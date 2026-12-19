@@ -41,6 +41,8 @@ import {
   HelpCircle,
   Zap,
   ArrowLeftRight,
+  Volume2,
+  Play,
 } from 'lucide-react';
 import { editorApi } from './editorApi';
 import { getSelectedIndices, getUiAtPath, radToDeg, degToRad } from './sceneUtils';
@@ -957,8 +959,8 @@ function AddComponentMenu({ singularComponents, scripts, onAddBuiltin, onAttachS
     { key: 'raycast', label: 'Raycast Sensor', icon: Crosshair },
     ...singularComponents.map((k) => ({
       key: k,
-      label: k === 'rigidbody' ? 'RigidBody' : k === 'effector' ? 'Physics Effector' : k === 'mover' ? 'Path Mover' : k.charAt(0).toUpperCase() + k.slice(1),
-      icon: k === 'sprite' ? ImageIcon : k === 'collider' ? Box : k === 'rigidbody' ? Gauge : k === 'controller' ? Gamepad2 : k === 'effector' ? Zap : k === 'mover' ? ArrowLeftRight : Film,
+      label: k === 'rigidbody' ? 'RigidBody' : k === 'effector' ? 'Physics Effector' : k === 'mover' ? 'Path Mover' : k === 'audioSource' ? 'Audio Source' : k.charAt(0).toUpperCase() + k.slice(1),
+      icon: k === 'sprite' ? ImageIcon : k === 'collider' ? Box : k === 'rigidbody' ? Gauge : k === 'controller' ? Gamepad2 : k === 'effector' ? Zap : k === 'mover' ? ArrowLeftRight : k === 'audioSource' ? Volume2 : Film,
     })),
   ].filter((b) => !lower || b.label.toLowerCase().includes(lower));
 
@@ -1463,6 +1465,7 @@ export default function ComponentInspector({
     animator: { objectId: comps.sprite?.objectId || defaultObj, defaultClip: 'idle', speed: 1.0, loop: true },
     effector: { enabled: true, mode: 'bounce', direction: [0, 1], strength: 21, preservePerpendicular: true, layerMask: 0xFFFFFFFF },
     mover: { enabled: true, mode: 'pingpong', offset: [4, 0], speed: 1, phase: 0, spinSpeed: 0, carryBodies: true },
+    audioSource: { clip: (assets.audio || [])[0] || '', bus: 'sfx', volume: 0.8, pitch: 1.0, loop: false, playOnStart: true, spatial: false, maxDistance: 24 },
   };
 
   const updateEntity = (patch, ck = null) => onUpdateEntity(entityIdx, { ...entity, ...patch }, ck);
@@ -1547,7 +1550,7 @@ export default function ComponentInspector({
     }
   };
 
-  const singularComponents = ['sprite', 'collider', 'rigidbody', 'controller', 'effector', 'mover', 'animator'].filter((k) => !comps[k]);
+  const singularComponents = ['sprite', 'collider', 'rigidbody', 'controller', 'effector', 'mover', 'audioSource', 'animator'].filter((k) => !comps[k]);
   const spritePreview = comps.sprite?.objectId
     ? spriteCache.resolveSprite(comps.sprite.objectId, comps.sprite.frameIndex || 0)
     : null;
@@ -2575,6 +2578,140 @@ export default function ComponentInspector({
 
               <p className="ed-help-text">
                 Moves deterministically from the server tick on both client and server with automatic player carrying — zero edge-fall desync or lag. Tune live in Python via <code>entity.get_mover()</code>.
+              </p>
+            </Section>
+          );
+        })()}
+
+        {/* Audio Source (BGM / Ambient / Entity SFX) */}
+        {comps.audioSource && (() => {
+          const src = comps.audioSource;
+          const audioList = assets.audio || [];
+          const previewClip = async () => {
+            if (!projectId || !src.clip) return;
+            try {
+              const url = await editorApi.fetchAudioBlobUrl(projectId, src.clip);
+              if (!url) return;
+              const el = new Audio(url);
+              el.volume = Math.max(0, Math.min(1, Number(src.volume ?? 0.8)));
+              el.playbackRate = Math.max(0.25, Math.min(4, Number(src.pitch ?? 1.0)));
+              el.onended = () => URL.revokeObjectURL(url);
+              el.onerror = () => URL.revokeObjectURL(url);
+              await el.play();
+            } catch { /* ignore */ }
+          };
+          return (
+            <Section
+              title="Audio Source"
+              icon={Volume2}
+              onHelp={onOpenDocs ? () => onOpenDocs('comp-audio') : undefined}
+              {...makeCompMenuProps('audioSource')}
+              onRemove={() => removeComp('audioSource')}
+            >
+              <label className="ed-field">
+                <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['audioSource.clip']}>Clip</span>
+                <div className="ed-inline-field">
+                  <select
+                    className="ed-select"
+                    value={src.clip || ''}
+                    onChange={(e) => updateComp('audioSource', { clip: e.target.value })}
+                  >
+                    <option value="">(None)</option>
+                    {audioList.map((a) => (
+                      <option key={a} value={a}>{a}</option>
+                    ))}
+                    {src.clip && !audioList.includes(src.clip) && (
+                      <option value={src.clip}>{src.clip}</option>
+                    )}
+                  </select>
+                  {src.clip && (
+                    <button
+                      type="button"
+                      className="ed-btn ed-btn-secondary ed-btn-xs"
+                      onClick={previewClip}
+                      title="Preview sound in browser"
+                    >
+                      <Play size={11} />
+                    </button>
+                  )}
+                </div>
+              </label>
+
+              <label className="ed-field">
+                <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['audioSource.bus']}>Bus</span>
+                <select
+                  className="ed-select"
+                  value={src.bus === 'music' ? 'music' : 'sfx'}
+                  onChange={(e) => {
+                    const nextBus = e.target.value;
+                    updateComp('audioSource', { bus: nextBus, loop: nextBus === 'music' ? true : Boolean(src.loop) });
+                  }}
+                >
+                  <option value="sfx">SFX (Sound Effects)</option>
+                  <option value="music">Music (BGM)</option>
+                </select>
+              </label>
+
+              <NumField
+                label="Volume"
+                tooltip={INSPECTOR_TOOLTIPS['audioSource.volume']}
+                value={src.volume ?? 0.8}
+                step={0.05}
+                min={0}
+                max={2}
+                onChange={(volume) => updateComp('audioSource', { volume: Math.max(0, Math.min(2, volume)) }, `aud_vol_${entityIdx}`)}
+              />
+
+              {src.bus !== 'music' && (
+                <NumField
+                  label="Pitch"
+                  tooltip={INSPECTOR_TOOLTIPS['audioSource.pitch']}
+                  value={src.pitch ?? 1.0}
+                  step={0.05}
+                  min={0.25}
+                  max={4}
+                  onChange={(pitch) => updateComp('audioSource', { pitch: Math.max(0.25, Math.min(4, pitch)) }, `aud_pitch_${entityIdx}`)}
+                />
+              )}
+
+              <CheckField
+                label="Play On Start"
+                tooltip={INSPECTOR_TOOLTIPS['audioSource.playOnStart']}
+                checked={src.playOnStart !== false}
+                onChange={(playOnStart) => updateComp('audioSource', { playOnStart })}
+              />
+
+              <CheckField
+                label="Loop"
+                tooltip={INSPECTOR_TOOLTIPS['audioSource.loop']}
+                checked={!!src.loop}
+                onChange={(loop) => updateComp('audioSource', { loop })}
+              />
+
+              {src.bus !== 'music' && (
+                <>
+                  <CheckField
+                    label="Spatial (Distance)"
+                    tooltip={INSPECTOR_TOOLTIPS['audioSource.spatial']}
+                    checked={!!src.spatial}
+                    onChange={(spatial) => updateComp('audioSource', { spatial })}
+                  />
+                  {src.spatial && (
+                    <NumField
+                      label="Max Distance"
+                      tooltip={INSPECTOR_TOOLTIPS['audioSource.maxDistance']}
+                      value={src.maxDistance ?? 24}
+                      step={1}
+                      min={1}
+                      max={200}
+                      onChange={(maxDistance) => updateComp('audioSource', { maxDistance: Math.max(1, maxDistance) }, `aud_dist_${entityIdx}`)}
+                    />
+                  )}
+                </>
+              )}
+
+              <p className="ed-help-text">
+                Call <code>shawnty.play_sound(&quot;coin&quot;)</code> or <code>src.play()</code> from Python.
               </p>
             </Section>
           );

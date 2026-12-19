@@ -155,6 +155,9 @@ namespace
 
     bool IsWantedExtension(const std::string& dir, const std::string& ext)
     {
+        if (dir == "audio") {
+            return ext == ".wav" || ext == ".mp3" || ext == ".flac";
+        }
         static const std::map<std::string, std::string> kDirs = {
             {"scenes", ".scene"}, {"textures", ".tga"}, {"spritesheets", ".ssheet"},
             {"animations", ".anim"}, {"objects", ".objasset"}, {"prefabs", ".prefab"}};
@@ -203,7 +206,7 @@ bool ContentServer::Load(const std::string& root, std::string& error)
     std::vector<std::string> paths;
 
     std::error_code ec;
-    for (const char* dir : {"scenes", "textures", "spritesheets", "animations", "objects", "prefabs"}) {
+    for (const char* dir : {"scenes", "textures", "spritesheets", "animations", "objects", "prefabs", "audio"}) {
         for (fs::directory_iterator it(fs::path(root) / dir, ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code entryError;
             if (it->is_regular_file(entryError) && !it->is_symlink(entryError))
@@ -676,7 +679,7 @@ void ContentClient::Finish()
         / (ToHex(m_Version).substr(0, 16) + "-" + std::to_string(CurrentPid()) + "-" + std::to_string(++m_Generation));
     std::error_code ec;
     fs::remove_all(dir, ec);
-    for (const char* sub : {"scenes", "textures", "spritesheets", "animations", "objects", "prefabs"})
+    for (const char* sub : {"scenes", "textures", "spritesheets", "animations", "objects", "prefabs", "audio"})
         fs::create_directories(dir / sub, ec);
     for (const ContentFile& f : m_Files) {
         const fs::path target = dir / f.path;

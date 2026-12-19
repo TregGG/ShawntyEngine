@@ -13,6 +13,7 @@
 #include "../objects/components/scriptcomponent.h"
 #include "../objects/components/effectorcomponent.h"
 #include "../objects/components/movercomponent.h"
+#include "../objects/components/audiosourcecomponent.h"
 #include "../objects/ui/uipanel.h"
 #include "../objects/ui/uitext.h"
 #include "../objects/ui/uibutton.h"
@@ -309,6 +310,22 @@ void LoadComponents(const json& compJson, EntityID entityId,
         mv.spinSpeed = mj.value("spinSpeed", 0.0f);
         mv.carryBodies = mj.value("carryBodies", true);
         registry.AddComponent<MoverComponent>(entityId, mv);
+    }
+
+    // Audio Source (BGM / ambient / entity-attached SFX)
+    if (compJson.contains("audioSource") && compJson["audioSource"].is_object()) {
+        const auto& aj = compJson["audioSource"];
+        AudioSourceComponent src;
+        src.clip = aj.value("clip", std::string(""));
+        src.bus = aj.value("bus", std::string("sfx"));
+        if (src.bus != "music") src.bus = "sfx";
+        src.volume = std::clamp(aj.value("volume", 0.8f), 0.0f, 2.0f);
+        src.pitch = std::clamp(aj.value("pitch", 1.0f), 0.25f, 4.0f);
+        src.loop = aj.value("loop", src.bus == "music");
+        src.playOnStart = aj.value("playOnStart", true);
+        src.spatial = aj.value("spatial", false);
+        src.maxDistance = std::clamp(aj.value("maxDistance", 24.0f), 1.0f, 200.0f);
+        registry.AddComponent<AudioSourceComponent>(entityId, src);
     }
 }
 
@@ -743,6 +760,21 @@ bool SceneSerializer::SaveScene(const std::string& filepath, const Scene* scene)
                 mj["spinSpeed"] = mv.spinSpeed;
                 mj["carryBodies"] = mv.carryBodies;
                 comps["mover"] = mj;
+            }
+
+            // Audio Source
+            if (scene->registry.HasComponent<AudioSourceComponent>(eid)) {
+                const auto& src = scene->registry.GetComponent<AudioSourceComponent>(eid);
+                json aj;
+                aj["clip"] = src.clip;
+                aj["bus"] = src.bus;
+                aj["volume"] = src.volume;
+                aj["pitch"] = src.pitch;
+                aj["loop"] = src.loop;
+                aj["playOnStart"] = src.playOnStart;
+                aj["spatial"] = src.spatial;
+                aj["maxDistance"] = src.maxDistance;
+                comps["audioSource"] = aj;
             }
 
             entityJson["components"] = comps;

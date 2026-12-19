@@ -5,13 +5,14 @@ const crypto = require('crypto');
 const db = require('../db');
 const { uploadsDir } = require('../config');
 const { isSafeName, unwrapScene } = require('../lib/validate');
+const { isValidAudioBuffer } = require('../lib/audio');
 const { collectProjectFiles, EXTENSIONS } = require('./bundler');
 
 const MAX_ZIP_ENTRIES = 500;
 const MAX_TOTAL_UNCOMPRESSED = 64 * 1024 * 1024; // 64 MB zip-bomb ceiling
 const MAX_SINGLE_FILE = 12 * 1024 * 1024;        // 12 MB per entry
 
-const ALLOWED_DIRS = new Set(['scenes', 'prefabs', 'scripts', 'objects', 'spritesheets', 'animations', 'textures']);
+const ALLOWED_DIRS = new Set(['scenes', 'prefabs', 'scripts', 'objects', 'spritesheets', 'animations', 'textures', 'audio']);
 const ALLOWED_ROOT_FILES = new Set(['manifest.json', 'project.json', 'package.json']);
 
 function stripExt(filename, ext) {
@@ -57,6 +58,7 @@ function extractEntityDeps(entity, deps) {
   const comps = entity.components || {};
   if (comps.sprite?.objectId) deps.objects.add(String(comps.sprite.objectId));
   if (comps.animator?.objectId) deps.objects.add(String(comps.animator.objectId));
+  if (comps.audioSource?.clip) deps.audio.add(String(comps.audioSource.clip));
   if (entity.prefabRef) deps.prefabs.add(String(entity.prefabRef));
 
   const scripts = [];
@@ -96,6 +98,7 @@ function buildSelectivePackage(projectId, options = {}) {
     scripts: new Set(Array.isArray(options.scripts) ? options.scripts.filter((s) => typeof s === 'string' && isSafeName(s)) : []),
     objects: new Set(Array.isArray(options.objects) ? options.objects.filter((s) => typeof s === 'string' && isSafeName(s)) : []),
     textures: new Set(Array.isArray(options.textures) ? options.textures.filter((s) => typeof s === 'string' && isSafeName(s)) : []),
+    audio: new Set(Array.isArray(options.audio) ? options.audio.filter((s) => typeof s === 'string' && isSafeName(s)) : []),
   };
 
   if (fullProject) {
@@ -104,6 +107,7 @@ function buildSelectivePackage(projectId, options = {}) {
       else if (rel.startsWith('prefabs/') && rel.endsWith('.prefab')) selected.prefabs.add(stripExt(rel.slice(8), '.prefab'));
       else if (rel.startsWith('scripts/') && rel.endsWith('.py')) selected.scripts.add(rel.slice(8));
       else if (rel.startsWith('objects/') && rel.endsWith('.objasset')) selected.objects.add(stripExt(rel.slice(8), '.objasset'));
+      else if (rel.startsWith('audio/')) selected.audio.add(rel.slice(6));
     }
   }
 
@@ -139,7 +143,7 @@ function buildSelectivePackage(projectId, options = {}) {
   }
 
   const outFiles = new Map();
-  const includedItems = { scenes: [], prefabs: [], scripts: [], objects: [], textures: [] };
+  const includedItems = { scenes: [], prefabs: [], scripts: [], objects: [], textures: [], audio: [] };
 
   for (const scName of selected.scenes) {
     const key = `scenes/${scName}.scene`;
@@ -216,6 +220,19 @@ function buildSelectivePackage(projectId, options = {}) {
     if (matched) includedItems.textures.push(stem);
   }
 
+  // Selected audio clips (filename or stem)
+  for (const audioRef of selected.audio) {
+    const base = path.basename(audioRef);
+    const stem = base.replace(/\.(wav|mp3|flac)$/i, '');
+    for (const candidate of new Set([base, `${stem}.wav`, `${stem}.mp3`, `${stem}.flac`])) {
+      const ak = `audio/${candidate}`;
+      if (allFiles.has(ak) && !outFiles.has(ak)) {
+        outFiles.set(ak, allFiles.get(ak));
+        includedItems.audio.push(candidate);
+      }
+    }
+  }
+
   // On full project export, include any remaining orphan textures/sheets/anims too
   if (fullProject) {
     for (const [k, v] of allFiles) {
@@ -289,6 +306,7 @@ function parsePackageBuffer(zipBuffer) {
     spritesheets: new Map(), // name -> content string
     animations: new Map(),   // name -> content string
     textures: new Map(),     // filename.(png|tga) -> Buffer
+    audio: new Map(),        // filename.(wav|mp3|flac) -> Buffer
     totalBytes: 0,
     totalFiles: 0,
   };
@@ -386,6 +404,12 @@ function parsePackageBuffer(zipBuffer) {
         throw Object.assign(new Error(`Invalid image file in package: ${rawName}`), { status: 400 });
       }
       parsed.textures.set(file, buf);
+    } else if (dir === 'audio') {
+      if (!/\.(wav|mp3|flac)$/i.test(file)) continue;
+      if (!isValidAudioBuffer(file, buf)) {
+        throw Object.assign(new Error(`Invalid audio file in package: ${rawName}`), { status: 400 });
+      }
+      parsed.audio.set(file, buf);
     }
   }
 
@@ -399,7 +423,7 @@ function inspectPackage(zipBuffer, targetProjectId = null) {
   const pkg = parsePackageBuffer(zipBuffer);
 
   const existingScenes = new Set();
-  const existingAssets = { prefabs: new Set(), scripts: new Set(), objects: new Set(), textures: new Set() };
+  const existingAssets = { prefabs: new Set(), scripts: new Set(), objects: new Set(), textures: new Set(), audio: new Set() };
   if (targetProjectId) {
     existingScenes.add('main');
     for (const r of db.prepare('SELECT name FROM project_scenes WHERE project_id = ?').all(targetProjectId)) {
@@ -414,6 +438,12 @@ function inspectPackage(zipBuffer, targetProjectId = null) {
         if (/\.(png|tga)$/i.test(entry)) {
           existingAssets.textures.add(entry.replace(/\.(png|tga)$/i, ''));
         }
+      }
+    }
+    const audioDir = path.join(uploadsDir, targetProjectId, 'audio');
+    if (fs.existsSync(audioDir)) {
+      for (const entry of fs.readdirSync(audioDir)) {
+        if (/\.(wav|mp3|flac)$/i.test(entry)) existingAssets.audio.add(entry);
       }
     }
   }
@@ -477,6 +507,13 @@ function inspectPackage(zipBuffer, targetProjectId = null) {
       })),
       objects: objectsList,
       textures: texturesList,
+      audio: [...pkg.audio.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([name, buf]) => ({
+          name,
+          exists: existingAssets.audio.has(name),
+          bytes: buf.length,
+        })),
     },
   };
 }
@@ -500,10 +537,11 @@ function importPackageIntoProject(projectId, zipBuffer, selection = null) {
   const wantTextures = Array.isArray(selection?.textures)
     ? new Set(selection.textures.filter((s) => typeof s === 'string' && isSafeName(s)))
     : null;
+  const wantAudio = pickSet(selection?.audio, pkg.audio);
   const wantSettings = selection ? Boolean(selection.importSettings) : Boolean(pkg.settings);
 
-  const imported = { scenes: [], prefabs: [], scripts: [], objects: [], textures: [], settings: false };
-  const skipped = { scenes: [], prefabs: [], scripts: [], objects: [] };
+  const imported = { scenes: [], prefabs: [], scripts: [], objects: [], textures: [], audio: [], settings: false };
+  const skipped = { scenes: [], prefabs: [], scripts: [], objects: [], audio: [] };
 
   const upsertAsset = db.prepare('INSERT OR REPLACE INTO assets_text (project_id, type, name, content) VALUES (?, ?, ?, ?)');
   const hasAsset = db.prepare('SELECT 1 FROM assets_text WHERE project_id = ? AND type = ? AND name = ?');
@@ -511,6 +549,7 @@ function importPackageIntoProject(projectId, zipBuffer, selection = null) {
   const hasScene = db.prepare('SELECT 1 FROM project_scenes WHERE project_id = ? AND name = ?');
 
   const texturesToWrite = new Map();
+  const audioToWrite = new Map();
 
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -664,6 +703,27 @@ function importPackageIntoProject(projectId, zipBuffer, selection = null) {
       fs.writeFileSync(tmp, buf);
       fs.renameSync(tmp, dest);
       imported.textures.push(file);
+    }
+  }
+
+  // Write validated audio files atomically to uploadsDir/<projectId>/audio/
+  if (wantAudio.size > 0) {
+    const audioDir = path.join(uploadsDir, projectId, 'audio');
+    fs.mkdirSync(audioDir, { recursive: true });
+    for (const file of wantAudio) {
+      const dest = path.join(audioDir, file);
+      if (!overwrite && fs.existsSync(dest)) {
+        skipped.audio.push(file);
+        continue;
+      }
+      audioToWrite.set(file, pkg.audio.get(file));
+    }
+    for (const [file, buf] of audioToWrite) {
+      const dest = path.join(audioDir, file);
+      const tmp = `${dest}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      fs.writeFileSync(tmp, buf);
+      fs.renameSync(tmp, dest);
+      imported.audio.push(file);
     }
   }
 

@@ -27,6 +27,7 @@ import {
   Code2,
   Image as ImageIcon,
   FileArchive,
+  Volume2,
 } from 'lucide-react';
 import BrandMark from '../components/BrandMark';
 import ShareModal from '../editor/ShareModal';
@@ -87,6 +88,7 @@ const PKG_GROUPS = [
   { key: 'prefabs', label: 'Prefabs', icon: Box },
   { key: 'scripts', label: 'Python Scripts', icon: Code2 },
   { key: 'objects', label: 'Sprites & Animations', icon: ImageIcon },
+  { key: 'audio', label: 'Audio Clips', icon: Volume2 },
   { key: 'textures', label: 'Standalone Textures', icon: ImageIcon },
 ];
 
@@ -143,7 +145,7 @@ const Dashboard = () => {
   const [importName, setImportName] = useState('');
   const [importInspecting, setImportInspecting] = useState(false);
   const [importPreview, setImportPreview] = useState(null);
-  const [importSel, setImportSel] = useState({ scenes: [], prefabs: [], scripts: [], objects: [], textures: [] });
+  const [importSel, setImportSel] = useState({ scenes: [], prefabs: [], scripts: [], objects: [], audio: [], textures: [] });
   const [importSettings, setImportSettings] = useState(true);
   const [importDragOver, setImportDragOver] = useState(false);
   const [importingPkg, setImportingPkg] = useState(false);
@@ -260,7 +262,7 @@ const Dashboard = () => {
     setImportFile(null);
     setImportName('');
     setImportPreview(null);
-    setImportSel({ scenes: [], prefabs: [], scripts: [], objects: [], textures: [] });
+    setImportSel({ scenes: [], prefabs: [], scripts: [], objects: [], audio: [], textures: [] });
     setImportSettings(true);
     setImportOpen(true);
   };
@@ -282,6 +284,7 @@ const Dashboard = () => {
         prefabs: (summary.items?.prefabs || []).map((i) => i.name),
         scripts: (summary.items?.scripts || []).map((i) => i.name),
         objects: (summary.items?.objects || []).map((i) => i.name),
+        audio: (summary.items?.audio || []).map((i) => i.name),
         textures: (summary.items?.textures || []).map((i) => i.name),
       });
       setImportSettings(Boolean(summary.hasSettings));
@@ -309,6 +312,7 @@ const Dashboard = () => {
     importSel.prefabs.length +
     importSel.scripts.length +
     importSel.objects.length +
+    importSel.audio.length +
     importSel.textures.length;
 
   const importTotalInPackage = importPreview
@@ -333,6 +337,7 @@ const Dashboard = () => {
         prefabs: importSel.prefabs,
         scripts: importSel.scripts,
         objects: importSel.objects,
+        audio: importSel.audio,
         textures: importSel.textures,
         importSettings,
       });
@@ -999,7 +1004,7 @@ const Dashboard = () => {
                       className="tf-pkg-link-btn"
                       onClick={() => {
                         if (importSelectedCount > 0 || importSettings) {
-                          setImportSel({ scenes: [], prefabs: [], scripts: [], objects: [], textures: [] });
+                          setImportSel({ scenes: [], prefabs: [], scripts: [], objects: [], audio: [], textures: [] });
                           setImportSettings(false);
                         } else {
                           setImportSel({
@@ -1007,6 +1012,7 @@ const Dashboard = () => {
                             prefabs: (importPreview.items?.prefabs || []).map((i) => i.name),
                             scripts: (importPreview.items?.scripts || []).map((i) => i.name),
                             objects: (importPreview.items?.objects || []).map((i) => i.name),
+                            audio: (importPreview.items?.audio || []).map((i) => i.name),
                             textures: (importPreview.items?.textures || []).map((i) => i.name),
                           });
                           setImportSettings(Boolean(importPreview.hasSettings));

@@ -12,6 +12,7 @@ const os = require('os');
 const { uploadsDir } = require('../config');
 const { ASSET_TYPES, isSafeName, isSafeLine } = require('../lib/validate');
 const { requireProjectRole } = require('../lib/access');
+const { AUDIO_EXTENSIONS, AUDIO_MIME, isValidAudioBuffer } = require('../lib/audio');
 const serverManager = require('../services/serverManager');
 
 function hashContent(text) {
@@ -53,6 +54,25 @@ async function writeImage(inputs, dest, extra = []) {
 }
 
 const texturesDirFor = (projectId) => path.join(uploadsDir, projectId, 'textures');
+const audioDirFor = (projectId) => path.join(uploadsDir, projectId, 'audio');
+
+const audioUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 8 * 1024 * 1024, files: 1 },
+    fileFilter: (req, file, cb) => {
+        const ext = path.extname(file.originalname || '').toLowerCase();
+        const ok = AUDIO_EXTENSIONS.has(ext);
+        cb(ok ? null : Object.assign(new Error('Unsupported audio type (use .wav, .mp3, or .flac)'), { status: 400 }), ok);
+    }
+});
+
+const handleAudioUpload = (req, res, next) => {
+    audioUpload.single('file')(req, res, (err) => {
+        if (err) return res.status(err.status || 400).json({ error: err.message || 'Audio upload failed' });
+        if (!req.file || !req.file.buffer) return res.status(400).json({ error: 'No audio file uploaded' });
+        next();
+    });
+};
 
 router.use(authenticateToken);
 
@@ -295,6 +315,71 @@ except SyntaxError as e:
         }
     });
     child.stdin.end(content);
+});
+
+// AUDIO (.wav, .mp3, .flac)
+router.get('/:projectId/audio', checkProjectOwnership, (req, res) => {
+    const dir = audioDirFor(req.params.projectId);
+    if (!fs.existsSync(dir)) return res.json([]);
+    const list = [];
+    for (const entry of fs.readdirSync(dir)) {
+        const ext = path.extname(entry).toLowerCase();
+        if (AUDIO_EXTENSIONS.has(ext) && isSafeName(entry)) list.push(entry);
+    }
+    res.json(list.sort());
+});
+
+router.post('/:projectId/audio/upload', checkProjectOwnership, handleAudioUpload, (req, res) => {
+    try {
+        const ext = path.extname(req.file.originalname || '').toLowerCase();
+        const stem = path.parse(req.file.originalname || 'sound').name
+            .replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^-+/, '').slice(0, 80) || 'sound';
+        const filename = `${stem}${ext}`;
+        if (!isSafeName(filename)) return res.status(400).json({ error: "Invalid audio filename" });
+        if (!isValidAudioBuffer(filename, req.file.buffer)) {
+            return res.status(400).json({ error: "Invalid or corrupted audio file header" });
+        }
+
+        const dir = audioDirFor(req.params.projectId);
+        fs.mkdirSync(dir, { recursive: true });
+        const dest = path.join(dir, filename);
+        const tmp = `${dest}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+        fs.writeFileSync(tmp, req.file.buffer);
+        fs.renameSync(tmp, dest);
+
+        serverManager.reloadServer(req.params.projectId);
+        res.json({ status: "ok", name: filename, clip: stem, size: req.file.buffer.length });
+    } catch (err) {
+        console.error('Audio upload failed:', err.message);
+        res.status(500).json({ error: "Failed to save audio file" });
+    }
+});
+
+router.get('/:projectId/audio/:name/file', checkProjectOwnership, (req, res) => {
+    const dir = audioDirFor(req.params.projectId);
+    const reqName = req.params.name;
+    let filePath = path.join(dir, reqName);
+    if (!fs.existsSync(filePath)) {
+        // Also allow resolving clip stem without extension
+        for (const ext of AUDIO_EXTENSIONS) {
+            const candidate = path.join(dir, `${reqName}${ext}`);
+            if (fs.existsSync(candidate)) { filePath = candidate; break; }
+        }
+    }
+    if (!fs.existsSync(filePath)) return res.status(404).json({ error: "Audio clip not found" });
+    const ext = path.extname(filePath).toLowerCase();
+    res.setHeader('Content-Type', AUDIO_MIME[ext] || 'application/octet-stream');
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(path.resolve(filePath));
+});
+
+router.delete('/:projectId/audio/:name', checkProjectOwnership, (req, res) => {
+    const dir = audioDirFor(req.params.projectId);
+    const target = path.join(dir, req.params.name);
+    if (!fs.existsSync(target)) return res.status(404).json({ error: "Audio clip not found" });
+    fs.rmSync(target, { force: true });
+    serverManager.reloadServer(req.params.projectId);
+    res.json({ status: "ok" });
 });
 
 // TEXTURES

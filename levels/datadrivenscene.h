@@ -46,6 +46,10 @@ public:
     // Access physics system for external configuration
     PhysicsSystem& GetPhysics() { return m_Physics; }
     const PhysicsSystem& GetPhysics() const { return m_Physics; }
+    // Lockstep physics stepping (driven 1-to-1 with NetworkControl ticks when online)
+    void SetExternalPhysicsStepping(bool external) { m_ExternalPhysics = external; }
+    bool IsExternalPhysicsStepping() const { return m_ExternalPhysics; }
+    void StepFixedTick(float dt);
 
 #ifndef SHAWNTY_CLIENT_ONLY
     // Access scripting system
@@ -94,6 +98,7 @@ private:
     // UDP Live Sync Socket
     inline static int s_UdpPort = 9090;
     bool m_ScriptsEnabled = true;
+    bool m_ExternalPhysics = false;
     int m_UdpSocket = -1;
     bool m_UdpListenerEnabled = false;
 };

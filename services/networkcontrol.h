@@ -64,6 +64,8 @@ public:
 
     uint32_t GetServerTick() const { return m_ServerTick; }
     uint32_t GetClientTick() const { return m_Clock.GetTick(); }
+    uint32_t GetClientLead() const { return m_Clock.GetLead(); }
+    uint32_t GetRollbackCount() const { return m_RollbackCount; }
     static void SetPrintStats(bool enabled) { s_PrintStats = enabled; }
 
     std::function<void(const std::string&)> OnServerCommandReceived;
@@ -155,7 +157,8 @@ protected:
     EntityID m_MyLocalPlayerID = 0;
     ClientClock m_Clock;
     uint32_t m_RecentInputs[ClientInputPacket::kInputs] = {};
-    void RunClientTick(uint32_t inputMask);
+    uint32_t m_RollbackCount = 0;
+    void RunClientTick(uint32_t inputMask, float tickInterval);
     void SyncClock(uint32_t serverTick);
     
     struct ClientState {

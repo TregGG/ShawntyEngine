@@ -57,21 +57,24 @@ private:
 
     static uint32_t LeadFor(const ENetPeer* peer)
     {
-        if (!peer) return 3;
+        if (!peer) return 4;
         // ENet initializes roundTripTime to 500ms (variance 0) before the first ping finishes;
-        // don't jump 33 ticks ahead just to snap back 500ms later.
+        // start 5 ticks ahead (~83ms) so localhost & regional WAN inputs arrive on time immediately
+        // without jumping 33 ticks ahead and snapping back 500ms later.
         if (peer->roundTripTime == ENET_PEER_DEFAULT_ROUND_TRIP_TIME && peer->roundTripTimeVariance == 0) {
-            return 4;
+            return 5;
         }
-        // Run ~3 frames ahead of half-RTT + jitter so inputs arrive cleanly before execution
-        // without over-predicting too far into the future.
-        const float oneWayMs = peer->roundTripTime * 0.5f + peer->roundTripTimeVariance;
-        const uint32_t ticks = static_cast<uint32_t>(std::ceil(oneWayMs / kTickMs)) + 3;
-        return std::clamp<uint32_t>(ticks, 3, 60);
+        // A received serverTick is already ~0.5*RTT old, and client inputs need another ~0.5*RTT
+        // to reach the server. Lead by full RTT + 2*variance + 3 ticks so inputs arrive ~3 frames
+        // ahead of server execution instead of being dropped as late.
+        const float neededMs = static_cast<float>(peer->roundTripTime)
+                             + 2.0f * static_cast<float>(peer->roundTripTimeVariance);
+        const uint32_t ticks = static_cast<uint32_t>(std::ceil(neededMs / kTickMs)) + 3;
+        return std::clamp<uint32_t>(ticks, 4, 60);
     }
 
     uint32_t m_Tick = 0;
-    uint32_t m_Lead = 3;
+    uint32_t m_Lead = 4;
     float m_Drift = 0.0f;
     int m_SinceAdjust = 0;
 };

@@ -92,6 +92,9 @@ bool ServerEngine::Initialize(ServerGame* game, int port, bool persistent)
 void ServerEngine::Run()
 {
     m_Running = true;
+    using Clock = std::chrono::steady_clock;
+    constexpr auto kTickDuration = std::chrono::microseconds(16667); // Exact 60.00 Hz pacing
+    auto nextWake = Clock::now();
 
     while (m_Running)
     {
@@ -111,8 +114,15 @@ void ServerEngine::Run()
         m_Game->OnUpdate(m_Timer->GetDeltaTime());
         m_NetworkService->Flush();
 
-        // Cap server tick rate to ~60 Hz to avoid CPU core pegging and network packet flooding
-        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        // Pace server loop at exact 60 Hz using sleep_until (avoids sleep_for drift & double-tick bursts)
+        nextWake += kTickDuration;
+        const auto now = Clock::now();
+        if (nextWake < now - std::chrono::milliseconds(100)) {
+            nextWake = now + kTickDuration;
+        }
+        if (nextWake > now) {
+            std::this_thread::sleep_until(nextWake);
+        }
     }
 }
 

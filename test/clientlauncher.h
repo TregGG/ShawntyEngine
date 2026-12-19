@@ -28,6 +28,8 @@ struct InGameTelemetry {
     float frameMs = 0.0f;
     int pingMs = -1;
     int packetsPerSec = 0;
+    uint32_t clientLeadTicks = 0;
+    uint32_t rollbackCount = 0;
     size_t entityCount = 0;
     std::string sceneName;
     std::string roomAddress;

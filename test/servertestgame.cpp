@@ -265,16 +265,19 @@ void ServerTestGame::ApplyPendingScene()
 void ServerTestGame::OnUpdate(float deltaTime)
 {
     ApplyPendingScene();
+    if (auto* activeDD = dynamic_cast<DataDrivenScene*>(m_SceneManager.GetActiveScene())) {
+        activeDD->SetExternalPhysicsStepping(m_NetControl != nullptr);
+    }
     if (m_NetControl) {
-        float netTickRate = 1.0f / 60.0f; // 60 ticks per second for lower input latency
-        m_NetworkTimeAccumulator += deltaTime;
+        float netTickRate = 1.0f / 60.0f; // 60 ticks per second in exact lockstep with physics
+        m_NetworkTimeAccumulator += std::min(deltaTime, 0.1f);
         while (m_NetworkTimeAccumulator >= netTickRate) {
             m_NetControl->Tick(netTickRate);
             m_NetworkTimeAccumulator -= netTickRate;
         }
     }
 
-    // Scene update (includes Physics ticking inside DataDrivenScene)
+    // Scene update (scripts, animators, timers; physics already stepped in lockstep above)
     m_SceneManager.Update(deltaTime);
     
     Scene* currentScene = m_SceneManager.GetActiveScene();

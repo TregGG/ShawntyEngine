@@ -326,6 +326,8 @@ static void TestFuzz(int port, int rounds)
     DataDrivenScene serverScene(&assets, root + "/scenes/main.scene"), clientScene(&assets, root + "/scenes/main.scene");
     clientScene.SetScriptsEnabled(false);
     serverScene.SetScriptsEnabled(false);
+    serverScene.SetExternalPhysicsStepping(true);
+    clientScene.SetExternalPhysicsStepping(true);
     serverScene.OnEnter();
     clientScene.OnEnter();
     serverControl.SetAssets(&assets);

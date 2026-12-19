@@ -108,6 +108,14 @@ void NetworkControl::Tick(float tickInterval) {
             m_InputsUsed = m_InputsMissing = 0;
         }
 
+        // 1b. Step authoritative physics in exact 1-to-1 lockstep with this server tick
+        // so NetOwnState and entity snapshots always reflect POST-PHYSICS state for m_ServerTick.
+        if (auto* ddScene = dynamic_cast<DataDrivenScene*>(m_Scene)) {
+            if (ddScene->IsExternalPhysicsStepping()) {
+                ddScene->StepFixedTick(tickInterval);
+            }
+        }
+
         // 2. Broadcast TickSync
         if (m_ServerTick % 60 == 0) {
             PacketHeader tickHeader;
@@ -147,11 +155,11 @@ void NetworkControl::Tick(float tickInterval) {
         if (m_ContentClient && !m_ContentClient->IsReady()) return; // still downloading
 
         const uint32_t inputMask = m_Input ? OnGenerateInputMask(m_Input) : 0;
-        for (int i = m_Clock.TicksToRun(); i > 0; --i) RunClientTick(inputMask);
+        for (int i = m_Clock.TicksToRun(); i > 0; --i) RunClientTick(inputMask, tickInterval);
     }
 }
 
-void NetworkControl::RunClientTick(uint32_t inputMask) {
+void NetworkControl::RunClientTick(uint32_t inputMask, float tickInterval) {
     m_Clock.Advance();
     const uint32_t tick = m_Clock.GetTick();
 
@@ -170,10 +178,16 @@ void NetworkControl::RunClientTick(uint32_t inputMask) {
         else ++it;
     }
 
-    // Apply input locally for prediction
+    // Apply input locally, then step physics in 1-to-1 lockstep, then record POST-PHYSICS state
     if (m_MyLocalPlayerID != 0) {
         OnApplyInput(m_MyLocalPlayerID, inputMask);
-
+    }
+    if (auto* ddScene = dynamic_cast<DataDrivenScene*>(m_Scene)) {
+        if (ddScene->IsExternalPhysicsStepping()) {
+            ddScene->StepFixedTick(tickInterval);
+        }
+    }
+    if (m_MyLocalPlayerID != 0) {
         if (m_Scene->registry.HasComponent<TransformComponent>(m_MyLocalPlayerID) && m_Scene->registry.HasComponent<RigidBodyComponent>(m_MyLocalPlayerID)) {
             auto& trans = m_Scene->registry.GetComponent<TransformComponent>(m_MyLocalPlayerID);
             auto& rb = m_Scene->registry.GetComponent<RigidBodyComponent>(m_MyLocalPlayerID);
@@ -767,8 +781,10 @@ void NetworkControl::OnNetOwnState(const NetOwnState& serverState, uint32_t serv
             return;
         }
 
-        // Real divergence (trampoline bounce, boost pad, warp dash, respawn teleport, or solid wall hit):
-        // Roll back to authoritative server state at the EXACT serverTick and replay buffered inputs + physics forward.
+        // Real divergence (server script impulse, respawn teleport, or solid wall/player hit):
+        // Roll back to authoritative post-physics server state at serverTick and replay
+        // buffered inputs + physics forward through currentTick in exact lockstep.
+        ++m_RollbackCount;
         trans.position = serverState.position;
         rb.SetVelocity(serverState.velocity);
         if (syncRotation) trans.rotation = serverState.rotation;
@@ -776,11 +792,11 @@ void NetworkControl::OnNetOwnState(const NetOwnState& serverState, uint32_t serv
 
         constexpr float dt = 1.0f / 60.0f;
         const uint32_t ticksAhead = (currentTick > serverTick)
-            ? std::min<uint32_t>(currentTick - serverTick, 30u)
+            ? std::min<uint32_t>(currentTick - serverTick, 45u)
             : 0u;
 
-        // Tick -> Physics runs in lockstep on both server and client: replay from serverTick..currentTick.
-        if (ddScene && ticksAhead > 0) {
+        const bool lockstep = ddScene && ddScene->IsExternalPhysicsStepping();
+        if (ddScene && !lockstep && ticksAhead > 0) {
             ddScene->GetPhysics().StepBody(m_MyLocalPlayerID, dt);
         }
 
@@ -789,10 +805,10 @@ void NetworkControl::OnNetOwnState(const NetOwnState& serverState, uint32_t serv
             const auto inIt = m_ClientInputHistory.find(t);
             const uint32_t mask = (inIt != m_ClientInputHistory.end()) ? inIt->second : m_RecentInputs[0];
             OnApplyInput(m_MyLocalPlayerID, mask);
-            m_ClientStateHistory[t] = { trans.position, rb.GetVelocity(), trans.rotation };
-            if (ddScene && step < ticksAhead) {
+            if (ddScene && (lockstep || step < ticksAhead)) {
                 ddScene->GetPhysics().StepBody(m_MyLocalPlayerID, dt);
             }
+            m_ClientStateHistory[t] = { trans.position, rb.GetVelocity(), trans.rotation };
         }
         return;
     }
@@ -893,6 +909,7 @@ void NetworkControl::OnSceneChanged() {
     m_ClientStateHistory.clear();
     m_ClientInputHistory.clear();
     m_VelocityCorrections.clear();
+    m_RollbackCount = 0;
     m_InGame = false;
     m_PlayerInputs.clear();
     m_LastSentOwnVel.clear();

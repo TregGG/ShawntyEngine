@@ -138,13 +138,14 @@ void DataDrivenScene::Update(float deltatime)
         if (m_Input->IsKeyDown(GLFW_KEY_RIGHT)) cameraDir.x += 1.0f;
     }
 
-    // Fixed 60Hz physics tick
-    float tickInterval = 1.0f / 60.0f;
-    m_TimeAccumulator += deltatime;
-    while (m_TimeAccumulator >= tickInterval) {
-        m_Physics.Update(tickInterval);
-        DispatchContacts();
-        m_TimeAccumulator -= tickInterval;
+    // Fixed 60Hz physics tick (skipped here when NetworkControl steps physics in exact lockstep)
+    if (!m_ExternalPhysics) {
+        float tickInterval = 1.0f / 60.0f;
+        m_TimeAccumulator += deltatime;
+        while (m_TimeAccumulator >= tickInterval) {
+            StepFixedTick(tickInterval);
+            m_TimeAccumulator -= tickInterval;
+        }
     }
 
     // --- Run Python scripts after physics ---
@@ -168,6 +169,12 @@ void DataDrivenScene::Update(float deltatime)
 #ifndef SHAWNTY_CLIENT_ONLY
     m_ScriptEngine.RemoveDead();
 #endif
+}
+
+void DataDrivenScene::StepFixedTick(float dt)
+{
+    m_Physics.Update(dt);
+    DispatchContacts();
 }
 
 // Scripts see contacts after each physics step, so they can't disturb it

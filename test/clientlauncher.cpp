@@ -1722,7 +1722,7 @@ void ClientLauncher::DrawReconnectingOverlay() {
 
 void ClientLauncher::DrawDebugHud() {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
-    const float w = 264.0f;
+    const float w = 286.0f;
     ImGui::SetNextWindowPos(ImVec2(display.x - w - 14.0f, 14.0f));
     ImGui::SetNextWindowSize(ImVec2(w, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.082f, 0.075f, 0.078f, 0.86f));
@@ -1748,6 +1748,7 @@ void ClientLauncher::DrawDebugHud() {
         } else {
             ImGui::TextColored(pingCol, "Ping: --  (%d pkt/s)", m_Telemetry.packetsPerSec);
         }
+        ImGui::TextColored(kSky, "Lead: +%u ticks  |  Rollbacks: %u", m_Telemetry.clientLeadTicks, m_Telemetry.rollbackCount);
 
         ImGui::TextColored(kOnSurfaceVar, "Ents: %zu", m_Telemetry.entityCount);
         if (!m_Telemetry.sceneName.empty()) {

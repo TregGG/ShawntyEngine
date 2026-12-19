@@ -646,6 +646,8 @@ void TestGame::OnUpdate(float deltaTime)
         t.frameMs = (m_SmoothedFps > 0.1f) ? (1000.0f / m_SmoothedFps) : 0.0f;
         t.pingMs = m_NetService ? m_NetService->GetPingMs() : -1;
         t.packetsPerSec = m_NetService ? m_NetService->GetPacketsPerSecond() : 0;
+        t.clientLeadTicks = m_NetControl ? m_NetControl->GetClientLead() : 0;
+        t.rollbackCount = m_NetControl ? m_NetControl->GetRollbackCount() : 0;
         Scene* activeScene = m_SceneManager.GetActiveScene();
         t.entityCount = activeScene ? activeScene->registry.CountAlive() : 0;
         t.sceneName = m_CurrentSceneName;
@@ -680,8 +682,12 @@ void TestGame::OnUpdate(float deltaTime)
         SwitchProject(m_MenuRoot, m_MenuRoot == ProjectPaths::kDefaultRoot ? "test_compiled/scenes/mainmenu.scene" : "scenes/main.scene");
     }
 
-    // --- Network ticks run before Scene physics (matching ServerTestGame::OnUpdate order) ---
-    if (m_NetService && m_NetService->GetMode() != NetworkMode::Offline && m_NetControl) {
+    // --- Network ticks + physics run in exact 1-to-1 lockstep when online ---
+    const bool online = m_NetService && m_NetService->GetMode() != NetworkMode::Offline && m_NetControl;
+    if (auto* activeDD = dynamic_cast<DataDrivenScene*>(m_SceneManager.GetActiveScene())) {
+        activeDD->SetExternalPhysicsStepping(online);
+    }
+    if (online) {
         Scene* activeScene = m_SceneManager.GetActiveScene();
         if (activeScene) {
             m_NetControl->BindScene(activeScene, const_cast<Input*>(activeScene->GetInput()));

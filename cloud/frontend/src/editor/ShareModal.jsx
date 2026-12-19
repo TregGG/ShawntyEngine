@@ -14,7 +14,7 @@ import {
 import { editorApi } from './editorApi';
 import './editor.css';
 
-export default function ShareModal({ open, onClose, projectId, projectName }) {
+export function SharePanel({ projectId, active = true }) {
   const [loading, setLoading] = useState(false);
   const [owner, setOwner] = useState(null);
   const [myRole, setMyRole] = useState('viewer');
@@ -52,14 +52,12 @@ export default function ShareModal({ open, onClose, projectId, projectName }) {
   }, [projectId]);
 
   useEffect(() => {
-    if (open) {
+    if (active) {
       setFeedback(null);
       setEmail('');
       loadData();
     }
-  }, [open, loadData]);
-
-  if (!open) return null;
+  }, [active, loadData]);
 
   const activeCollabs = collaborators.filter((c) => c.status === 'active');
   const pendingCollabs = collaborators.filter((c) => c.status === 'pending');
@@ -164,25 +162,13 @@ export default function ShareModal({ open, onClose, projectId, projectName }) {
   };
 
   return (
-    <div className="ed-modal-backdrop" onClick={onClose}>
-      <div className="ed-modal" role="dialog" aria-modal="true" aria-labelledby="ed-share-title" onClick={(e) => e.stopPropagation()}>
-        <div className="ed-modal-header">
-          <div className="ed-modal-title-row">
-            <UserPlus size={16} className="ed-accent-icon" />
-            <h2 id="ed-share-title">Share &ldquo;{projectName || 'Project'}&rdquo;</h2>
-          </div>
-          <button type="button" className="ed-btn ed-btn-ghost ed-btn-icon" onClick={onClose} aria-label="Close share dialog">
-            <X size={16} />
-          </button>
+    <div className="ed-share-panel">
+      {feedback && (
+        <div className={`ed-banner ${feedback.kind === 'error' ? 'is-error' : 'is-ok'}`} role={feedback.kind === 'error' ? 'alert' : 'status'}>
+          {feedback.kind === 'error' ? <AlertCircle size={14} /> : <Check size={14} />}
+          <span>{feedback.text}</span>
         </div>
-
-        <div className="ed-modal-body ed-modal-scroll">
-          {feedback && (
-            <div className={`ed-banner ${feedback.kind === 'error' ? 'is-error' : 'is-ok'}`} role={feedback.kind === 'error' ? 'alert' : 'status'}>
-              {feedback.kind === 'error' ? <AlertCircle size={14} /> : <Check size={14} />}
-              <span>{feedback.text}</span>
-            </div>
-          )}
+      )}
 
           {isOwner && (
             <div className="ed-modal-section">
@@ -211,9 +197,6 @@ export default function ShareModal({ open, onClose, projectId, projectName }) {
                   <span>Add</span>
                 </button>
               </form>
-              <p className="ed-help-text">
-                Approved collaborators see this project under Collaborations in both the web dashboard and desktop client.
-              </p>
             </div>
           )}
 
@@ -376,6 +359,26 @@ export default function ShareModal({ open, onClose, projectId, projectName }) {
             </div>
           )}
 
+    </div>
+  );
+}
+
+export default function ShareModal({ open, onClose, projectId, projectName }) {
+  if (!open) return null;
+  return (
+    <div className="ed-modal-backdrop" onClick={onClose}>
+      <div className="ed-modal" role="dialog" aria-modal="true" aria-labelledby="ed-share-title" onClick={(e) => e.stopPropagation()}>
+        <div className="ed-modal-header">
+          <div className="ed-modal-title-row">
+            <UserPlus size={16} className="ed-accent-icon" />
+            <h2 id="ed-share-title">Share &ldquo;{projectName || 'Project'}&rdquo;</h2>
+          </div>
+          <button type="button" className="ed-btn ed-btn-ghost ed-btn-icon" onClick={onClose} aria-label="Close share dialog">
+            <X size={16} />
+          </button>
+        </div>
+        <div className="ed-modal-body ed-modal-scroll">
+          <SharePanel projectId={projectId} active={open} />
           <div className="ed-modal-footer">
             <button type="button" className="ed-btn ed-btn-secondary ed-btn-sm" onClick={onClose}>Done</button>
           </div>

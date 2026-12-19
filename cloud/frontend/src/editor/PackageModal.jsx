@@ -29,15 +29,16 @@ const GROUPS = [
   { key: 'textures', label: 'Standalone Textures', icon: ImageIcon, hideWhenEmpty: true },
 ];
 
-export default function PackageModal({
-  open,
+export function PackagePanel({
+  active = true,
   initialTab = 'export',
-  onClose,
   projectId,
   projectName,
   scenes = [],
   assets = {},
   onImported,
+  onClose,
+  embedded = false,
 }) {
   const [tab, setTab] = useState(initialTab);
   const [busy, setBusy] = useState(false);
@@ -73,7 +74,7 @@ export default function PackageModal({
   }, [scenes, assets]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
     setTab(initialTab || 'export');
     setFeedback(null);
     setPkgName(`${(projectName || 'project').replace(/[^a-zA-Z0-9_-]/g, '_')}_pack`);
@@ -91,18 +92,7 @@ export default function PackageModal({
     setImpSel({ scenes: [], prefabs: [], scripts: [], objects: [], textures: [] });
     setOverwrite(true);
     setImportSettings(false);
-  }, [open, initialTab, projectName, exportLists]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
+  }, [active, initialTab, projectName, exportLists]);
 
   const toggleItem = (setter, group, name) => {
     setter((prev) => {
@@ -225,24 +215,8 @@ export default function PackageModal({
   };
 
   return (
-    <div className="ed-modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
-      <div
-        className="ed-modal ed-modal-lg ed-pkg-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ed-pkg-title"
-      >
-        <div className="ed-modal-head">
-          <div className="ed-modal-title-row">
-            <Package size={17} />
-            <h2 id="ed-pkg-title">Packages (.spack)</h2>
-          </div>
-          <button type="button" className="ed-btn ed-btn-ghost ed-btn-icon" onClick={onClose} aria-label="Close packages dialog">
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="ed-pkg-tabs" role="tablist" aria-label="Package mode">
+    <div className={embedded ? 'ed-pkg-embedded' : 'ed-pkg-standalone'}>
+      <div className="ed-pkg-tabs" role="tablist" aria-label="Package mode">
           <button
             type="button"
             role="tab"
@@ -511,10 +485,12 @@ export default function PackageModal({
           )}
         </div>
 
-        <div className="ed-modal-footer">
-          <button type="button" className="ed-btn ed-btn-ghost ed-btn-sm" onClick={onClose} disabled={busy}>
-            Close
-          </button>
+        <div className={embedded ? 'ed-pkg-embedded-footer' : 'ed-modal-footer'}>
+          {!embedded && onClose && (
+            <button type="button" className="ed-btn ed-btn-ghost ed-btn-sm" onClick={onClose} disabled={busy}>
+              Close
+            </button>
+          )}
           {tab === 'export' ? (
             <button
               type="button"
@@ -549,6 +525,40 @@ export default function PackageModal({
             </button>
           )}
         </div>
+    </div>
+  );
+}
+
+export default function PackageModal({ open, onClose, ...rest }) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div className="ed-modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div
+        className="ed-modal ed-modal-lg ed-pkg-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ed-pkg-title"
+      >
+        <div className="ed-modal-head">
+          <div className="ed-modal-title-row">
+            <Package size={17} />
+            <h2 id="ed-pkg-title">Packages (.spack)</h2>
+          </div>
+          <button type="button" className="ed-btn ed-btn-ghost ed-btn-icon" onClick={onClose} aria-label="Close packages dialog">
+            <X size={16} />
+          </button>
+        </div>
+        <PackagePanel active={open} onClose={onClose} {...rest} />
       </div>
     </div>
   );

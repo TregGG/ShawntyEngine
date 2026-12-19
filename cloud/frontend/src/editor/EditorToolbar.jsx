@@ -35,7 +35,6 @@ import {
   RotateCcw,
   Radio,
   Users,
-  UserPlus,
   UserX,
   Ban,
   ShieldOff,
@@ -44,7 +43,6 @@ import {
   Terminal,
   BookOpen,
   Download,
-  Package,
 } from 'lucide-react';
 
 const RELEASES_URL = 'https://github.com/TregGG/ShawntyEngine/releases';
@@ -115,8 +113,6 @@ export default function EditorToolbar({
   role = 'owner',
   collabPeers = [],
   selfSocketId = null,
-  onOpenShare,
-  onOpenPackages,
 }) {
   const isViewer = role === 'viewer';
   const remotePeers = collabPeers.filter((p) => p.socketId !== selfSocketId);
@@ -184,11 +180,22 @@ export default function EditorToolbar({
 
   return (
     <header className="ed-toolbar" role="banner">
-      {/* Left: Navigation, Project & Scene */}
+      {/* Left: Navigation, Settings, Project & Scene */}
       <div className="ed-toolbar-group">
         <button type="button" className="ed-btn ed-btn-ghost ed-btn-sm" onClick={onNavigateBack} title="Back to Dashboard">
           <ArrowLeft size={15} />
           <span>Projects</span>
+        </button>
+
+        <button
+          type="button"
+          className="ed-btn ed-btn-secondary ed-btn-sm"
+          onClick={onOpenSettings}
+          title="Project Settings, Join Link, Share & Packages"
+          aria-label="Project Settings"
+        >
+          <Settings size={14} />
+          <span>Settings</span>
         </button>
 
         <div className="ed-divider" />
@@ -528,16 +535,6 @@ export default function EditorToolbar({
           <Code2 size={14} />
           <span>Scripts</span>
         </button>
-
-        <button
-          type="button"
-          className="ed-btn ed-btn-ghost ed-btn-icon"
-          onClick={onOpenSettings}
-          title="Project Settings"
-          aria-label="Project Settings"
-        >
-          <Settings size={15} />
-        </button>
       </div>
 
       {/* Right: Command Palette, Live Watch, Save, Server Controls, Help */}
@@ -569,18 +566,6 @@ export default function EditorToolbar({
           </button>
         )}
 
-        {joinAddress && (
-          <button
-            type="button"
-            className="ed-join-chip"
-            onClick={handleCopyJoin}
-            title="Click to copy join address for the game client"
-          >
-            {copied ? <Check size={13} className="ed-text-success" /> : <Copy size={13} />}
-            <span className="ed-mono">{copied ? 'Copied!' : joinAddress}</span>
-          </button>
-        )}
-
         {remotePeers.length > 0 && (
           <div className="ed-collab-avatars" title={`${remotePeers.length + 1} collaborators online`}>
             {remotePeers.slice(0, 4).map((peer) => {
@@ -605,30 +590,6 @@ export default function EditorToolbar({
               <span className="ed-collab-avatar is-more">+{remotePeers.length - 4}</span>
             )}
           </div>
-        )}
-
-        {!isViewer && onOpenPackages && (
-          <button
-            type="button"
-            className="ed-btn ed-btn-ghost ed-btn-sm"
-            onClick={() => onOpenPackages('export')}
-            title="Export or import shareable .spack packages"
-          >
-            <Package size={14} />
-            <span>Packages</span>
-          </button>
-        )}
-
-        {onOpenShare && (
-          <button
-            type="button"
-            className="ed-btn ed-btn-ghost ed-btn-sm"
-            onClick={onOpenShare}
-            title="Share project & manage collaborators"
-          >
-            <UserPlus size={14} />
-            <span>Share</span>
-          </button>
         )}
 
         {!isViewer && (

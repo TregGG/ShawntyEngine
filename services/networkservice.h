@@ -29,6 +29,8 @@ public:
     NetworkMode GetMode() const { return m_Mode; }
     bool IsConnected() const { return m_IsConnected; }
     ENetPeer* GetServerPeer() const { return m_ServerPeer; }
+    int GetPingMs() const { return (m_IsConnected && m_ServerPeer) ? static_cast<int>(m_ServerPeer->roundTripTime) : -1; }
+    int GetPacketsPerSecond() const { return m_LastPacketsPerSecond; }
     
     bool IsPlayerPushingPrevented() const { return m_PreventPlayerPushing; }
     void SetPreventPlayerPushing(bool prevent) { m_PreventPlayerPushing = prevent; }
@@ -72,6 +74,7 @@ private:
     bool m_Persistent = false;
     float m_PacketLogTimer = 0.0f;
     int m_PacketsReceivedInLastSecond = 0;
+    int m_LastPacketsPerSecond = 0;
     
     PacketCallback m_PacketCallback;
     bool m_IsConnected = false;

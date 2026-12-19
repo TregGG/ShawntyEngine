@@ -5,6 +5,7 @@
 
 class Input;
 class Scene;
+struct GLFWwindow;
 
 #include "../levels/scenemanager.h"
 #include "../render/rendermanager.h"
@@ -35,6 +36,8 @@ public:
     void OnResize(int width, int height) {m_RenderManager.OnScreenChange(width, height);}
     void SetScene(Scene* scene) {m_SceneManager.SetActiveScene(scene);m_RenderManager.BindScene(scene);}
     void SetEventService(EventService* es) { m_EventService = es; }
+    void SetWindow(GLFWwindow* win) { m_Window = win; }
+    GLFWwindow* GetWindow() const { return m_Window; }
 
     void SetNetworkServices(NetworkService* ns, NetworkControl* nc) { 
         m_NetService = ns; 
@@ -50,6 +53,7 @@ protected:
     EventService* m_EventService = nullptr;
     NetworkService* m_NetService = nullptr;
     NetworkControl* m_NetControl = nullptr;
+    GLFWwindow* m_Window = nullptr;
 };
 
 

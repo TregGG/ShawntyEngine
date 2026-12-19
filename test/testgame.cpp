@@ -194,8 +194,56 @@ bool TestGame::Join(const std::string& address)
         ENGINE_WARN("Invalid server address '%s'. Use IP:port or IP:port/CODE", address.c_str());
         return false;
     }
+    m_IntentionalDisconnect = false;
+    m_CurrentAddress = host + ":" + std::to_string(port) + (code.empty() ? "" : "/" + code);
     m_Content.SetJoinCode(code);
     return m_NetService->Connect(host, port);
+}
+
+void TestGame::DisconnectToLauncher(const std::string& banner)
+{
+    m_AutoReconnectAttempts = 0;
+    m_AutoReconnectTimer = -1.0f;
+    m_WasConnected = false;
+    m_IntentionalDisconnect = true;
+
+    if (m_NetService && m_NetService->GetMode() != NetworkMode::Offline) {
+        m_NetService->Disconnect();
+    }
+    m_Content.OnDisconnected();
+    if (m_NetControl) {
+        m_NetControl->OnSceneChanged();
+        m_NetControl->BindScene(nullptr, nullptr);
+    }
+    if (m_Remote) {
+        m_ReturnToMenu = true;
+    }
+    m_IntentionalDisconnect = false;
+    m_Launcher.NotifyDisconnected(banner);
+}
+
+void TestGame::ReconnectNow()
+{
+    const std::string addr = m_CurrentAddress;
+    const std::string label = m_CurrentRoomLabel;
+    if (addr.empty()) {
+        DisconnectToLauncher();
+        return;
+    }
+    m_AutoReconnectAttempts = 0;
+    m_AutoReconnectTimer = -1.0f;
+    m_WasConnected = false;
+    m_IntentionalDisconnect = true;
+    if (m_NetService && m_NetService->GetMode() != NetworkMode::Offline) {
+        m_NetService->Disconnect();
+    }
+    m_Content.OnDisconnected();
+    m_IntentionalDisconnect = false;
+
+    m_Launcher.NotifyConnecting(addr, label);
+    if (!Join(addr)) {
+        DisconnectToLauncher("Could not reconnect to " + addr + ".");
+    }
 }
 
 void TestGame::SetStatus(const std::string& text)
@@ -346,7 +394,12 @@ bool TestGame::OnInit()
                 }
                 m_NetControl->BindScene(targetScene, nullptr);
                 m_NetControl->SpawnLocalPlayer();
+                m_CurrentSceneName = sceneName;
+                m_WasConnected = true;
+                m_AutoReconnectAttempts = 0;
+                m_AutoReconnectTimer = -1.0f;
                 m_UIHidden = true;
+                m_Launcher.NotifyConnected();
             } else {
                 ENGINE_ERROR("Unknown scene requested by server: %s", sceneName.c_str());
             }
@@ -359,22 +412,48 @@ bool TestGame::OnInit()
         m_NetControl->SetAssets(&m_AssetManager);
         m_NetService->OnConnected = [this]() {
             SetStatus("Joining...");
+            m_Launcher.NotifyProgress("Connected — syncing project assets...", 0.0f);
             m_Content.OnConnected(*m_NetService);
         };
         m_NetService->OnDisconnected = [this](uint32_t reason) {
             m_Content.OnDisconnected();
-            ENGINE_WARN("%s", DescribeDisconnect(reason));
+            if (m_IntentionalDisconnect) {
+                m_IntentionalDisconnect = false;
+                return;
+            }
+            // Auto-reconnect on unexpected mid-game drops (e.g. Web Editor "Restart Server")
+            if (reason == 0 && m_WasConnected && !m_CurrentAddress.empty() && m_AutoReconnectAttempts < kMaxAutoReconnects) {
+                m_AutoReconnectAttempts++;
+                m_AutoReconnectTimer = 1.2f;
+                ENGINE_WARN("Connection dropped — auto-reconnecting (%d/%d)...", m_AutoReconnectAttempts, kMaxAutoReconnects);
+                m_Launcher.NotifyReconnecting(m_CurrentAddress, m_CurrentRoomLabel, m_AutoReconnectAttempts, kMaxAutoReconnects);
+                return;
+            }
+            const bool exhausted = (reason == 0 && m_AutoReconnectAttempts >= kMaxAutoReconnects);
+            m_AutoReconnectAttempts = 0;
+            m_AutoReconnectTimer = -1.0f;
+            m_WasConnected = false;
+            const std::string desc = exhausted
+                ? "Server went offline (could not reconnect)."
+                : std::string(DescribeDisconnect(reason));
+            ENGINE_WARN("%s", desc.c_str());
             m_ReturnToMenu = m_Remote;
+            m_Launcher.NotifyDisconnected(desc);
         };
         m_Content.OnProgress = [this](size_t done, size_t total) {
-            if (total > 0) SetStatus("Downloading " + std::to_string(done) + "/" + std::to_string(total));
+            if (total > 0) {
+                const std::string msg = "Downloading assets " + std::to_string(done) + "/" + std::to_string(total) + "...";
+                SetStatus(msg);
+                m_Launcher.NotifyProgress(msg, static_cast<float>(done) / static_cast<float>(total));
+            }
         };
-        m_Content.OnError = [](const std::string& error) {
-            (void)error;
+        m_Content.OnError = [this](const std::string& error) {
             ENGINE_ERROR("%s", error.c_str());
+            m_Launcher.NotifyDisconnected(error);
         };
         m_Content.OnContent = [this](const std::string& root) {
             m_Remote = true;
+            m_Launcher.NotifyProgress("Loading scene...", 1.0f);
             SwitchProject(root, "scenes/main.scene");
             m_Content.SendReady(*m_NetService);
         };
@@ -415,7 +494,35 @@ bool TestGame::OnInit()
         }
     }
 
-    if (!m_AutoConnect.empty()) Join(m_AutoConnect);
+    // ---- Native Charcoal & Vermilion Client Launcher ----
+    if (GetWindow()) {
+        m_Launcher.Init(GetWindow(), m_LaunchOptions);
+        m_Launcher.OnJoinRequested = [this](const std::string& address, const std::string& label) {
+            m_CurrentRoomLabel = label.empty() ? address : label;
+            return Join(address);
+        };
+        m_Launcher.OnCancelConnect = [this]() {
+            DisconnectToLauncher("");
+        };
+        m_Launcher.OnDisconnectRequested = [this]() {
+            DisconnectToLauncher("");
+        };
+        m_Launcher.OnReconnectRequested = [this]() {
+            ReconnectNow();
+        };
+        m_Launcher.OnQuitRequested = [this]() {
+            DisconnectToLauncher("");
+            if (GetWindow()) glfwSetWindowShouldClose(GetWindow(), GLFW_TRUE);
+        };
+    }
+
+    if (!m_AutoConnect.empty()) {
+        m_CurrentRoomLabel = m_AutoConnect;
+        m_Launcher.NotifyConnecting(m_AutoConnect);
+        if (!Join(m_AutoConnect)) {
+            m_Launcher.NotifyDisconnected("Invalid server address: " + m_AutoConnect);
+        }
+    }
 
     ENGINE_LOG("OnInit completed");
     return true;
@@ -426,27 +533,29 @@ bool TestGame::OnInit()
 // ============================================================
 void TestGame::OnInput(const Input& input)
 {
+    // In-game shortcuts: F3 Debug HUD & ESC Pause Menu
+    if (!m_Launcher.IsOpen() && !m_Launcher.IsReconnecting()) {
+        if (input.IsKeyPressed(GLFW_KEY_F3)) {
+            m_Launcher.ToggleDebugHud();
+        }
+        if (input.IsKeyPressed(GLFW_KEY_ESCAPE)) {
+            m_Launcher.TogglePauseMenu();
+        }
+    }
+
+    // While Launcher, Pause Menu, or Reconnecting overlay is active, feed neutral input so no keys stick
+    if (m_Launcher.IsBlockingInput()) {
+        static const Input kEmptyInput;
+        if (m_SceneManager.GetActiveScene()) {
+            m_SceneManager.GetActiveScene()->SetInput(kEmptyInput);
+        }
+        return;
+    }
+
     // Pass input reference to active scene dynamically
     if (m_SceneManager.GetActiveScene())
     {
         m_SceneManager.GetActiveScene()->SetInput(input);
-    }
-
-    // Networking tests
-    if (m_NetService && m_NetControl) {
-        if (input.IsKeyPressed(GLFW_KEY_C)) {
-            if (m_NetService->GetMode() == NetworkMode::Offline) {
-                Join("127.0.0.1:7777");
-            }
-        }
-        if (input.IsKeyPressed(GLFW_KEY_H)) {
-            if (m_NetService->GetMode() == NetworkMode::Offline) {
-                m_NetService->Host(7777);
-            }
-        }
-        if (input.IsKeyPressed(GLFW_KEY_M)) {
-            m_NetControl->ProcessCommandString("/kick player");
-        }
     }
 }
 
@@ -455,6 +564,37 @@ void TestGame::OnInput(const Input& input)
 // ============================================================
 void TestGame::OnUpdate(float deltaTime)
 {
+    m_Launcher.Update(deltaTime);
+
+    // Handle scheduled auto-reconnect after an unexpected server restart
+    if (m_AutoReconnectTimer >= 0.0f) {
+        m_AutoReconnectTimer -= deltaTime;
+        if (m_AutoReconnectTimer < 0.0f) {
+            if (!Join(m_CurrentAddress)) {
+                DisconnectToLauncher("Server went offline (could not reconnect).");
+            }
+        }
+    }
+
+    // Update live in-game telemetry (Pause Menu ping + F3 Debug HUD)
+    if (deltaTime > 0.0001f) {
+        const float instFps = 1.0f / deltaTime;
+        m_SmoothedFps = m_SmoothedFps * 0.9f + instFps * 0.1f;
+    }
+    {
+        InGameTelemetry t;
+        t.fps = m_SmoothedFps;
+        t.frameMs = (m_SmoothedFps > 0.1f) ? (1000.0f / m_SmoothedFps) : 0.0f;
+        t.pingMs = m_NetService ? m_NetService->GetPingMs() : -1;
+        t.packetsPerSec = m_NetService ? m_NetService->GetPacketsPerSecond() : 0;
+        Scene* activeScene = m_SceneManager.GetActiveScene();
+        t.entityCount = activeScene ? activeScene->registry.CountAlive() : 0;
+        t.sceneName = m_CurrentSceneName;
+        t.roomAddress = m_CurrentAddress;
+        t.roomLabel = m_CurrentRoomLabel;
+        m_Launcher.SetTelemetry(t);
+    }
+
     // Scene update (physics, animators, etc.)
     if (!m_PendingScene.empty()) {
         const std::string scenePath = std::exchange(m_PendingScene, {});
@@ -558,8 +698,11 @@ void TestGame::OnUpdate(float deltaTime)
 void TestGame::OnRender()
 {
     m_RenderManager.BeginFrame();
-    m_RenderManager.Render();
+    if (!m_Launcher.IsOpen()) {
+        m_RenderManager.Render();
+    }
     m_RenderManager.EndFrame();
+    m_Launcher.Render();
 }
 
 // ============================================================
@@ -567,6 +710,7 @@ void TestGame::OnRender()
 // ============================================================
 void TestGame::OnShutdown()
 {
+    m_Launcher.Shutdown();
     m_RenderManager.Shutdown();
     m_SceneManager.Shutdown();
 

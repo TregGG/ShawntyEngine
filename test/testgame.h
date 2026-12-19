@@ -5,6 +5,7 @@
 #include "../render/rendermanager.h"
 #include "../assets/assetmanager.h"
 #include "../services/contentsync.h"
+#include "clientlauncher.h"
 
 #include <unordered_map>
 #include <string>
@@ -24,7 +25,14 @@ public:
     NetworkControl* CreateNetworkControl() override;
 
     // Join this address right after starting
-    void SetAutoConnect(const std::string& address) { m_AutoConnect = address; }
+    void SetAutoConnect(const std::string& address) {
+        m_AutoConnect = address;
+        m_LaunchOptions.autoConnect = address;
+    }
+    void SetLaunchOptions(const ClientLaunchOptions& options) {
+        m_LaunchOptions = options;
+        if (!options.autoConnect.empty()) m_AutoConnect = options.autoConnect;
+    }
 
 private:
     // Helper: Create UI for host/join (called after scene enters)
@@ -38,15 +46,29 @@ private:
     // Playing on a server, using content downloaded from it
     ContentClient m_Content;
     std::string m_AutoConnect;
+    std::string m_CurrentAddress;
+    std::string m_CurrentRoomLabel;
+    std::string m_CurrentSceneName;
     std::string m_PendingScene;
     std::string m_MenuRoot;
     bool m_Remote = false;
     bool m_ReturnToMenu = false;
+    bool m_WasConnected = false;
+    bool m_IntentionalDisconnect = false;
+    int m_AutoReconnectAttempts = 0;
+    float m_AutoReconnectTimer = -1.0f;
+    static constexpr int kMaxAutoReconnects = 3;
+    float m_SmoothedFps = 60.0f;
+
     bool Join(const std::string& address);
+    void DisconnectToLauncher(const std::string& banner = "");
+    void ReconnectNow();
     void SetStatus(const std::string& text);
     void SwitchProject(const std::string& root, const std::string& scenePath);
 
     // Networking UI state
+    ClientLaunchOptions m_LaunchOptions;
+    ClientLauncher m_Launcher;
     class UIText* m_StatusText = nullptr;
     bool m_UIHidden = false;
     

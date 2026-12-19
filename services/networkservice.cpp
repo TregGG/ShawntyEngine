@@ -101,6 +101,7 @@ void NetworkService::Update(float dt) {
         
         m_PacketLogTimer += dt;
         if (m_PacketLogTimer >= 1.0f) {
+            m_LastPacketsPerSecond = m_PacketsReceivedInLastSecond;
             if (m_Mode == NetworkMode::Server) {
                 ENGINE_LOG("[Server] Packets received in last second: %d", m_PacketsReceivedInLastSecond);
             } else if (m_Mode == NetworkMode::Client) {

@@ -64,13 +64,13 @@ bool Engine::Initialize(Game* game)
     }
     m_OpenGL=new OpenGLClass();
 
-    if (!m_System->Initialize(800,600,"Engine", false))
+    if (!m_System->Initialize(1280, 720, "ShawntyEngine", false))
     {
            ENGINE_ERROR("Initialize failed: System::Initialize failed");
         return false;
     }
     
-    if (!m_OpenGL->Initialize(m_System, 800, 600))
+    if (!m_OpenGL->Initialize(m_System, 1280, 720))
     {
             ENGINE_ERROR("Initialize failed: OpenGLClass::Initialize failed");
          return false;
@@ -86,6 +86,7 @@ bool Engine::Initialize(Game* game)
         this->Quit();
     };
     
+    m_Game->SetWindow(m_System->GetWindow());
     m_Game->SetEventService(m_EventService);
     m_Game->SetNetworkServices(m_NetworkService, m_NetworkControl);
     m_Timer->Start();

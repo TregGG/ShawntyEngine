@@ -4,6 +4,7 @@
 #include "core/devevents.h"
 #include "core/probe.h"
 #include "services/networkcontrol.h"
+#include "services/cloudclient.h"
 #include "levels/datadrivenscene.h"
 #include "test/testgame.h"
 #include "test/servertestgame.h"
@@ -25,6 +26,8 @@ int main(int argc, char** argv)
 {
     bool isServer = false;
     bool isTest = false;
+    ClientLaunchOptions launchOpts;
+    launchOpts.executablePath = (argc > 0 && argv[0]) ? argv[0] : "./bin/framework";
     std::string connectTo;
     std::string probe;
     int probeSeconds = 5;
@@ -38,16 +41,32 @@ int main(int argc, char** argv)
         if (strcmp(argv[i], "--test") == 0) {
             isTest = true;
         }
+        if (strcmp(argv[i], "--guest") == 0) {
+            launchOpts.startAsGuest = true;
+        }
+        if (strcmp(argv[i], "--api-deployed") == 0) {
+            launchOpts.apiUrl = CloudClient::kDeployedApiUrl;
+        }
+        if (strncmp(argv[i], "--api=", 6) == 0) {
+            launchOpts.apiUrl = argv[i] + 6;
+            continue;
+        }
+        if (strncmp(argv[i], "--api", 5) == 0 && argv[i][5] != '\0' && strcmp(argv[i], "--api-deployed") != 0) {
+            launchOpts.apiUrl = argv[i] + 5;
+            continue;
+        }
         if (strcmp(argv[i], "--net-stats") == 0) NetworkControl::SetPrintStats(true);
         if (strcmp(argv[i], "--dev-events") == 0) DevEvents::Enabled() = true;
         const bool isConnect = strcmp(argv[i], "--connect") == 0;
+        const bool isApi = strcmp(argv[i], "--api") == 0;
+        const bool isName = strcmp(argv[i], "--name") == 0;
         const bool isProbe = strcmp(argv[i], "--probe") == 0;
         const bool isKeys = strcmp(argv[i], "--keys") == 0;
         const bool isSeconds = strcmp(argv[i], "--seconds") == 0;
         const bool isProjectDir = strcmp(argv[i], "--project-dir") == 0;
         const bool isPort = strcmp(argv[i], "--port") == 0;
         const bool isReloadPort = strcmp(argv[i], "--reload-port") == 0;
-        if (isProjectDir || isPort || isReloadPort || isConnect || isProbe || isSeconds || isKeys) {
+        if (isProjectDir || isPort || isReloadPort || isConnect || isApi || isName || isProbe || isSeconds || isKeys) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "Missing value for %s\n", argv[i]);
                 return 2;
@@ -57,6 +76,11 @@ int main(int argc, char** argv)
                 ProjectPaths::SetRoot(value);
             } else if (isConnect) {
                 connectTo = value;
+                launchOpts.autoConnect = value;
+            } else if (isApi) {
+                launchOpts.apiUrl = value;
+            } else if (isName) {
+                launchOpts.displayName = value;
             } else if (isProbe) {
                 probe = value;
             } else if (isKeys) {
@@ -91,7 +115,7 @@ int main(int argc, char** argv)
     } else {
         Engine engine;
         TestGame game;
-        game.SetAutoConnect(connectTo);
+        game.SetLaunchOptions(launchOpts);
 
         if (!engine.Initialize(&game))
             return -1;

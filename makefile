@@ -15,7 +15,10 @@ BUILD ?= debug
 # Directories
 # --------------------------------------------------
 
-ifeq ($(BUILD),release)
+ifeq ($(BUILD),production)
+OBJ_DIR := production/obj
+BIN_DIR := production
+else ifeq ($(BUILD),release)
 OBJ_DIR := release/obj
 BIN_DIR := release
 else ifeq ($(BUILD),asan)
@@ -38,6 +41,9 @@ rwildcard=$(foreach d,$(wildcard $(1:=/*)),$(call rwildcard,$d,$2) $(filter $(su
 SRCS := main.cpp \
         external/glad/src/glad.c \
         $(wildcard external/enet/*.c) \
+        $(wildcard external/imgui/*.cpp) \
+        external/imgui/backends/imgui_impl_glfw.cpp \
+        external/imgui/backends/imgui_impl_opengl3.cpp \
         $(call rwildcard,core levels render assets objects test services serialization scripting,*.cpp)
 
 # --------------------------------------------------
@@ -54,8 +60,9 @@ OBJS := $(patsubst %,$(OBJ_DIR)/%,$(OBJS))
 
 BASE_FLAGS := -std=c++17 -Wall -Wextra -g \
               -Icore -Ilevels -Iexternal/glad/include -Iexternal/glm -Iexternal/enet/include \
-              -Iexternal \
+              -Iexternal/imgui -Iexternal/imgui/backends -Iexternal \
               $(shell pkg-config --cflags freetype2) \
+              $(shell pkg-config --cflags libcurl) \
               $(shell pkg-config --cflags python3-embed) \
               $(shell python3 -m pybind11 --includes)
 
@@ -63,6 +70,8 @@ ifeq ($(BUILD),console)
 CXXFLAGS := $(BASE_FLAGS) -DENGINE_DEBUG -DENGINE_LOG_CONSOLE
 else ifeq ($(BUILD),file)
 CXXFLAGS := $(BASE_FLAGS) -DENGINE_DEBUG -DENGINE_LOG_FILE
+else ifeq ($(BUILD),production)
+CXXFLAGS := $(BASE_FLAGS) -O2 -DENGINE_RELEASE -DSHAWNTY_PRODUCTION
 else ifeq ($(BUILD),release)
 CXXFLAGS := $(BASE_FLAGS) -O2 -DENGINE_RELEASE
 else ifeq ($(BUILD),asan)
@@ -71,7 +80,11 @@ else
 CXXFLAGS := $(BASE_FLAGS) -DENGINE_DEBUG -DENGINE_LOG_BOTH
 endif
 
-LDFLAGS := $(shell pkg-config --cflags --libs glfw3 freetype2) -lGL \
+ifeq ($(PRODUCTION),1)
+CXXFLAGS += -DSHAWNTY_PRODUCTION
+endif
+
+LDFLAGS := $(shell pkg-config --cflags --libs glfw3 freetype2 libcurl) -lGL \
            $(shell pkg-config --libs python3-embed)
 
 ifeq ($(BUILD),asan)
@@ -132,7 +145,7 @@ $(BIN_DIR):
 # --------------------------------------------------
 
 clean:
-	rm -rf obj bin release asan
+	rm -rf obj bin release production asan
 
 # --------------------------------------------------
 # Dependency files

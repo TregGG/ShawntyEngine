@@ -35,7 +35,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy \
-            build-essential pkg-config libglfw3-dev libgl1-mesa-dev libfreetype6-dev \
+            build-essential pkg-config libglfw3-dev libgl1-mesa-dev libfreetype6-dev libcurl4-openssl-dev \
             python3-dev pybind11-dev python3-pybind11 imagemagick bubblewrap sqlite3
           # Ubuntu 24.04 restricts unprivileged userns by default; allow bwrap for sandboxed game-server tests
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
@@ -137,7 +137,7 @@ jobs:
           $SSH_CMD "$USER@$DEPLOY_HOST" 'command -v rsync >/dev/null || (sudo apt-get update -q && sudo apt-get install -qy rsync); mkdir -p ~/shawnty-src'
           rsync -az --delete -e "$SSH_CMD" \
             --exclude .git --exclude node_modules --exclude dist --exclude venv \
-            --exclude /obj --exclude /bin --exclude /release --exclude /asan \
+            --exclude /obj --exclude /bin --exclude /release --exclude /production --exclude /asan \
             --exclude '*.log' --exclude logs.txt --exclude .env --exclude 'database.sqlite*' \
             --exclude /cloud/backend/uploads --exclude /cloud/backend/runtime \
             ./ "$USER@$DEPLOY_HOST:shawnty-src/"

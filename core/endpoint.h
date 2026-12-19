@@ -6,12 +6,19 @@
 #include <cstdlib>
 #include <string>
 
-// Parses "host", "host:port" or "host:port/CODE".
+// Parses "host", "host:port", "host:port/CODE", or "shawnty://host:port/CODE".
 inline bool ParseEndpoint(const std::string& text, std::string& host, int& port, std::string& code, int defaultPort = 7777)
 {
-    const auto first = text.find_first_not_of(" \t");
+    const auto first = text.find_first_not_of(" \t\r\n");
     if (first == std::string::npos) return false;
-    std::string s = text.substr(first, text.find_last_not_of(" \t") - first + 1);
+    std::string s = text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
+
+    // Strip optional URI scheme (shawnty://, http://, https://)
+    if (const auto scheme = s.find("://"); scheme != std::string::npos) {
+        s = s.substr(scheme + 3);
+    }
+    while (!s.empty() && s.back() == '/') s.pop_back();
+    if (s.empty()) return false;
 
     code.clear();
     if (const auto slash = s.find('/'); slash != std::string::npos) {

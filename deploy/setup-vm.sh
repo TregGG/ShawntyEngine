@@ -53,7 +53,7 @@ MAX_GAME_SERVERS=${MAX_GAME_SERVERS:-$(( games_mem_mb / GAME_MEMORY_MB ))}
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -qy build-essential pkg-config libglfw3-dev libgl1-mesa-dev libfreetype6-dev \
+apt-get install -qy build-essential pkg-config libglfw3-dev libgl1-mesa-dev libfreetype6-dev libcurl4-openssl-dev \
     python3-dev pybind11-dev python3-pybind11 imagemagick caddy nftables rsync curl xz-utils sudo openssl sqlite3
 
 case $(uname -m) in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) echo "Unsupported CPU" >&2; exit 1 ;; esac

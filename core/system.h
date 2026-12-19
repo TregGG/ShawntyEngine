@@ -40,6 +40,7 @@ public:
 
     int GetWindowWidth() const { return m_Width; }
     int GetWindowHeight() const { return m_Height; }
+    GLFWwindow* GetWindow() const { return m_Window; }
 
     //Input Management
     const std::vector<RawInputEvent>& GetInputEvents() const;

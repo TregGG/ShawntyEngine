@@ -265,6 +265,75 @@ void PhysicsSystem::Update(float dt) {
     }
 }
 
+void PhysicsSystem::StepBody(EntityID entity, float dt) {
+    if (!m_Registry || !m_Registry->IsAlive(entity)) return;
+    if (!m_Registry->HasComponent<RigidBodyComponent>(entity) || !m_Registry->HasComponent<TransformComponent>(entity)) return;
+
+    auto& rb = m_Registry->GetComponent<RigidBodyComponent>(entity);
+    auto& transform = m_Registry->GetComponent<TransformComponent>(entity);
+    if (rb.GetType() == BodyType::Static) return;
+
+    const glm::vec2 GRAVITY(0.0f, -9.81f);
+    if (rb.GetUseGravity()) {
+        rb.AddForce(GRAVITY * rb.GetGravityScale() * rb.GetMass());
+    }
+    glm::vec2 vel = rb.GetVelocity();
+    vel += rb.GetAcceleration() * dt;
+    vel *= (1.0f - rb.GetDrag() * dt);
+    rb.SetVelocity(vel);
+    transform.position += vel * dt;
+    rb.ClearForces();
+
+    if (!m_Registry->HasComponent<ColliderComponent>(entity)) return;
+    const auto& colA = m_Registry->GetComponent<ColliderComponent>(entity);
+    if (colA.IsTrigger()) return;
+
+    Layer layerA = Layer::Foreground;
+    if (m_Registry->HasComponent<SpriteComponent2D>(entity)) {
+        layerA = m_Registry->GetComponent<SpriteComponent2D>(entity).layer;
+    }
+
+    for (EntityID other : m_Registry->ViewPhysicsObjects()) {
+        if (other == entity || !m_Registry->IsAlive(other)) continue;
+        if (!m_Registry->HasComponent<ColliderComponent>(other) || !m_Registry->HasComponent<TransformComponent>(other)) continue;
+
+        const auto& colB = m_Registry->GetComponent<ColliderComponent>(other);
+        if (colB.IsTrigger()) continue;
+        if ((colA.GetLayerMask() & (1u << colB.GetLayer())) == 0 ||
+            (colB.GetLayerMask() & (1u << colA.GetLayer())) == 0) continue;
+
+        if (m_PlayersTransparent && layerA == Layer::Player) {
+            Layer layerB = Layer::Foreground;
+            if (m_Registry->HasComponent<SpriteComponent2D>(other)) {
+                layerB = m_Registry->GetComponent<SpriteComponent2D>(other).layer;
+            }
+            if (layerB == Layer::Player) continue;
+        }
+
+        glm::vec2 normal(0.0f);
+        float depth = 0.0f;
+        if (!CalculateManifold(entity, other, normal, depth)) continue;
+
+        transform.position += normal * depth;
+
+        if (rb.GetType() == BodyType::Dynamic) {
+            glm::vec2 vA = rb.GetVelocity();
+            glm::vec2 vB(0.0f);
+            float eB = 0.0f;
+            if (m_Registry->HasComponent<RigidBodyComponent>(other)) {
+                const auto& rbB = m_Registry->GetComponent<RigidBodyComponent>(other);
+                if (rbB.GetType() != BodyType::Static) vB = rbB.GetVelocity();
+                eB = rbB.GetElasticity();
+            }
+            const float vDot = glm::dot(vA - vB, normal);
+            if (vDot < 0.0f) {
+                const float e = std::max(rb.GetElasticity(), eB);
+                rb.SetVelocity(vA - (1.0f + e) * vDot * normal);
+            }
+        }
+    }
+}
+
 void PhysicsSystem::Shutdown() {
     if (m_Quadtree) m_Quadtree->Clear();
     m_Collisions.clear();

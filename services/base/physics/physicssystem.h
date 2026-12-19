@@ -40,6 +40,10 @@ public:
     void Update(float dt) override;
     void Shutdown() override;
 
+    // Step a single dynamic body forward against solid colliders without disturbing other entities
+    // or global contact queues (used for client-side prediction replay on reconciliation).
+    void StepBody(EntityID entity, float dt);
+
     void BindRegistry(EntityRegistryService* registry) { m_Registry = registry; }
 
     // ========================

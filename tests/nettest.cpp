@@ -433,6 +433,37 @@ static void TestFuzz(int port, int rounds)
             run(5);
             if (find("Made") != 0) { CHECK(false, "destroyed entity came back after %.2f s", waited()); break; }
         }
+
+        // Trampoline / server-script impulse reconciliation:
+        // Simulate bounce_pad.py setting vy = +21 on the server player and verify the client
+        // immediately adopts upward velocity and tracks the parabolic bounce arc without rubberbanding.
+        const auto serverPlayers = serverControl.GetActivePlayerEntities();
+        const EntityID localPlayer = clientControl.GetLocalPlayerID();
+        if (!serverPlayers.empty() && localPlayer != 0) {
+            const EntityID sp = serverPlayers[0];
+            auto& srb = sr.GetComponent<RigidBodyComponent>(sp);
+            auto& str = sr.GetComponent<TransformComponent>(sp);
+            auto& crb = cr.GetComponent<RigidBodyComponent>(localPlayer);
+            auto& ctr = cr.GetComponent<TransformComponent>(localPlayer);
+            str.position = {0.0f, 0.0f};
+            ctr.position = {0.0f, 0.0f};
+            srb.SetVelocity({0.0f, 21.0f});
+            crb.SetVelocity({0.0f, 0.0f});
+
+            float peakClientVy = 0.0f;
+            float worstBounceErr = 0.0f;
+            for (int i = 0; i < 20; ++i) {
+                run(1);
+                peakClientVy = std::max(peakClientVy, crb.GetVelocity().y);
+                if (i >= 4) {
+                    worstBounceErr = std::max(worstBounceErr, std::abs(ctr.position.y - str.position.y));
+                }
+            }
+            std::printf("trampoline bounce reconciliation: peak client vy=%.1f, worst y err=%.2f\n",
+                        peakClientVy, worstBounceErr);
+            CHECK(peakClientVy > 10.0f, "client never adopted trampoline velocity (peak vy=%.2f)", peakClientVy);
+            CHECK(worstBounceErr < 1.2f, "client rubberbanded during bounce (worst y err=%.2f)", worstBounceErr);
+        }
     }
     run(60);
     record = false;

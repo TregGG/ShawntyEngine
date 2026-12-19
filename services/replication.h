@@ -95,6 +95,15 @@ struct NetSpawn
     uint32_t layerMask = 0xFFFFFFFF;
 };
 
+struct NetOwnState
+{
+    glm::vec2 position{0.0f};
+    glm::vec2 velocity{0.0f};
+    float rotation = 0.0f;
+    bool hasVelocity = false;
+    bool urgent = false;
+};
+
 // localSpace: children use their local position, as in the scene file
 NetState CaptureNetState(const EntityRegistryService& registry, EntityID entity, bool localSpace);
 
@@ -111,12 +120,12 @@ public:
     void AddPeer(NetworkService& net, ENetPeer* peer, EntityID own, uint32_t tick);
     void RemovePeer(ENetPeer* peer) { m_Peers.erase(peer); }
     void OnAck(ENetPeer* peer, uint16_t epoch, uint16_t seq, uint64_t bits);
-    // ownPosition: what the peer should compare its own prediction with
-    void Tick(NetworkService& net, uint32_t tick, const std::map<ENetPeer*, glm::vec2>& ownPositions);
+    // ownStates: what each peer should compare its own prediction with
+    void Tick(NetworkService& net, uint32_t tick, const std::map<ENetPeer*, NetOwnState>& ownStates);
 
 private:
     static constexpr uint32_t kSendInterval = 2;     // ticks, so 30 times a second
-    static constexpr uint32_t kOwnInterval = 15;
+    static constexpr uint32_t kOwnInterval = 3;      // ticks, so 20 times a second (plus instant on impulses)
     static constexpr size_t kMaxPacket = 1150;       // stays below the MTU: ENet would send larger ones reliably
     static constexpr int kMaxPacketsPerSend = 4;
     static constexpr size_t kSentHistory = 256;
@@ -157,7 +166,7 @@ private:
     void UpdateEntities(NetworkService& net, uint32_t tick);
     void Sample(Entry& entry, uint32_t tick);
     NetSpawn DescribeSpawn(const Entry& entry, uint32_t tick) const;
-    void SendSnapshots(NetworkService& net, ENetPeer* peer, Peer& state, uint32_t tick, const glm::vec2* own, bool entities);
+    void SendSnapshots(NetworkService& net, ENetPeer* peer, Peer& state, uint32_t tick, const NetOwnState* own, bool entities);
 
     EntityRegistryService* m_Registry = nullptr;
     uint16_t m_Epoch = 0;
@@ -183,6 +192,9 @@ public:
         virtual void OnNetMotion(uint32_t netId, const NetMotion& motion, uint32_t tick) = 0;
         virtual void OnNetLook(uint32_t netId, const NetLook& look) = 0;
         virtual void OnNetOwnPosition(const glm::vec2& position, uint32_t tick) = 0;
+        virtual void OnNetOwnState(const NetOwnState& state, uint32_t tick) {
+            OnNetOwnPosition(state.position, tick);
+        }
     };
 
     void Reset(uint16_t epoch);

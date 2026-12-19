@@ -168,13 +168,21 @@ void TestNetworkControl::OnApplyInput(EntityID entity, uint32_t inputMask) {
             const glm::vec2 forward(-std::sin(trans.rotation), std::cos(trans.rotation));
             const float revRatio = std::max(0.0f, controller.reverseFactor);
             const float thrustScale = throttle >= 0.0f ? 1.0f : revRatio;
-            vel += forward * (throttle * thrustScale * controller.acceleration * dt);
+            const float curSpeed = glm::length(vel);
+            if (throttle != 0.0f) {
+                const glm::vec2 nextVel = vel + forward * (throttle * thrustScale * controller.acceleration * dt);
+                const float nextSpeed = glm::length(nextVel);
+                // Allow warp dashes / external impulses to smoothly decay instead of hard-chopping them
+                if (curSpeed <= controller.speed) {
+                    vel = (nextSpeed > controller.speed && nextSpeed > 0.0001f)
+                        ? (nextVel / nextSpeed) * controller.speed
+                        : nextVel;
+                } else if (nextSpeed < curSpeed) {
+                    vel = nextVel;
+                }
+            }
             if (controller.damping > 0.0f) {
                 vel *= std::exp(-controller.damping * dt);
-            }
-            const float curSpeed = glm::length(vel);
-            if (curSpeed > controller.speed && curSpeed > 0.0001f) {
-                vel = (vel / curSpeed) * controller.speed;
             }
             rb.SetVelocity(vel);
             return;
@@ -197,17 +205,22 @@ void TestNetworkControl::OnApplyInput(EntityID entity, uint32_t inputMask) {
 
         const float revRatio = std::max(0.0f, controller.reverseFactor);
         const float brakeMult = std::max(0.0f, controller.brakeForce);
+        const float maxRev = -controller.speed * revRatio;
         if (throttle > 0.0f) {
-            fwdSpeed += controller.acceleration * dt;
+            if (fwdSpeed < controller.speed) {
+                fwdSpeed = std::min(controller.speed, fwdSpeed + controller.acceleration * dt);
+            } else {
+                // Smoothly bleed boost-pad overspeed instead of hard-clamping it on the next tick
+                fwdSpeed = std::max(controller.speed, fwdSpeed - std::max(2.0f, controller.damping) * dt);
+            }
         } else if (throttle < 0.0f) {
-            fwdSpeed -= controller.acceleration * (fwdSpeed > 0.1f ? brakeMult : std::max(0.1f, revRatio)) * dt;
+            fwdSpeed = std::max(maxRev, fwdSpeed - controller.acceleration * (fwdSpeed > 0.1f ? brakeMult : std::max(0.1f, revRatio)) * dt);
         } else if (controller.damping > 0.0f) {
             const float decel = controller.damping * dt;
             if (std::abs(fwdSpeed) <= decel) fwdSpeed = 0.0f;
             else fwdSpeed -= (fwdSpeed > 0.0f ? decel : -decel);
         }
 
-        fwdSpeed = std::clamp(fwdSpeed, -controller.speed * revRatio, controller.speed);
         sideSpeed *= std::exp(-std::max(0.0f, controller.grip) * dt);
 
         rb.SetVelocity(forward * fwdSpeed + right * sideSpeed);

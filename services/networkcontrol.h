@@ -106,6 +106,8 @@ protected:
     inline static bool s_PrintStats = false;
     std::map<EntityID, PlayerInput> m_PlayerInputs;
     std::map<ENetPeer*, glm::vec2> m_Aims;
+    std::map<EntityID, glm::vec2> m_LastSentOwnVel;
+    std::map<EntityID, glm::vec2> m_LastSentOwnPos;
     uint32_t m_InputsUsed = 0;
     uint32_t m_InputsMissing = 0;
     ContentServer* m_ContentServer = nullptr;
@@ -148,6 +150,7 @@ protected:
     void OnNetMotion(uint32_t netId, const NetMotion& motion, uint32_t tick) override;
     void OnNetLook(uint32_t netId, const NetLook& look) override;
     void OnNetOwnPosition(const glm::vec2& position, uint32_t tick) override;
+    void OnNetOwnState(const NetOwnState& state, uint32_t tick) override;
     uint32_t m_MyServerPlayerID = 0;
     EntityID m_MyLocalPlayerID = 0;
     ClientClock m_Clock;
@@ -158,6 +161,7 @@ protected:
     struct ClientState {
         glm::vec2 position;
         glm::vec2 velocity;
+        float rotation = 0.0f;
     };
     std::map<uint32_t, ClientState> m_ClientStateHistory;
     std::map<uint32_t, uint32_t> m_ClientInputHistory;

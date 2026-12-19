@@ -116,10 +116,31 @@ void NetworkControl::Tick(float tickInterval) {
             SendToPlayers(&tickHeader, sizeof(PacketHeader), ENET_PACKET_FLAG_RELIABLE);
         }
 
-        // 3. Entity state
+        // 3. Entity state & authoritative local-player state (position + velocity + rotation)
         EnsureReplicationScene();
-        std::map<ENetPeer*, glm::vec2> own;
-        for (auto const& [peer, entID] : m_PeerToEntity) own[peer] = ProjectPlayerState(entID, peer, m_ServerTick, 3);
+        std::map<ENetPeer*, NetOwnState> own;
+        for (auto const& [peer, entID] : m_PeerToEntity) {
+            if (!m_Scene->registry.HasComponent<TransformComponent>(entID)) continue;
+            NetOwnState st;
+            const auto& tr = m_Scene->registry.GetComponent<TransformComponent>(entID);
+            st.position = tr.position;
+            st.rotation = tr.rotation;
+            if (m_Scene->registry.HasComponent<RigidBodyComponent>(entID)) {
+                st.velocity = m_Scene->registry.GetComponent<RigidBodyComponent>(entID).GetVelocity();
+                st.hasVelocity = true;
+            }
+            const auto prevVelIt = m_LastSentOwnVel.find(entID);
+            const auto prevPosIt = m_LastSentOwnPos.find(entID);
+            if (prevVelIt != m_LastSentOwnVel.end() && glm::length(st.velocity - prevVelIt->second) > 4.0f) {
+                st.urgent = true;
+            }
+            if (prevPosIt != m_LastSentOwnPos.end() && glm::distance(st.position, prevPosIt->second) > 1.5f) {
+                st.urgent = true;
+            }
+            m_LastSentOwnVel[entID] = st.velocity;
+            m_LastSentOwnPos[entID] = st.position;
+            own[peer] = st;
+        }
         m_ReplicationServer.Tick(*m_NetService, m_ServerTick, own);
 
     } else if (m_NetService->GetMode() == NetworkMode::Client) {
@@ -156,7 +177,7 @@ void NetworkControl::RunClientTick(uint32_t inputMask) {
         if (m_Scene->registry.HasComponent<TransformComponent>(m_MyLocalPlayerID) && m_Scene->registry.HasComponent<RigidBodyComponent>(m_MyLocalPlayerID)) {
             auto& trans = m_Scene->registry.GetComponent<TransformComponent>(m_MyLocalPlayerID);
             auto& rb = m_Scene->registry.GetComponent<RigidBodyComponent>(m_MyLocalPlayerID);
-            m_ClientStateHistory[tick] = { trans.position, rb.GetVelocity() };
+            m_ClientStateHistory[tick] = { trans.position, rb.GetVelocity(), trans.rotation };
         }
     }
 }
@@ -664,6 +685,97 @@ void NetworkControl::OnNetMotion(uint32_t netId, const NetMotion& motion, uint32
     }
 }
 
+void NetworkControl::OnNetOwnState(const NetOwnState& serverState, uint32_t serverTick) {
+    if (!serverState.hasVelocity) {
+        OnNetOwnPosition(serverState.position, serverTick);
+        return;
+    }
+    if (m_MyLocalPlayerID == 0 || !m_Scene || !OwnIsPredicted()) return;
+    auto& registry = m_Scene->registry;
+    if (!registry.HasComponent<TransformComponent>(m_MyLocalPlayerID) ||
+        !registry.HasComponent<RigidBodyComponent>(m_MyLocalPlayerID)) return;
+
+    auto& trans = registry.GetComponent<TransformComponent>(m_MyLocalPlayerID);
+    auto& rb = registry.GetComponent<RigidBodyComponent>(m_MyLocalPlayerID);
+
+    bool syncRotation = false;
+    if (registry.HasComponent<ControllerComponent>(m_MyLocalPlayerID)) {
+        const auto ctrlType = registry.GetComponent<ControllerComponent>(m_MyLocalPlayerID).type;
+        syncRotation = (ctrlType == ControllerComponent::Type::Car ||
+                        ctrlType == ControllerComponent::Type::Spaceship);
+    }
+
+    const uint32_t currentTick = m_Clock.GetTick();
+    auto* ddScene = dynamic_cast<DataDrivenScene*>(m_Scene);
+
+    const auto historyIt = m_ClientStateHistory.find(serverTick);
+    if (historyIt != m_ClientStateHistory.end()) {
+        const glm::vec2 posError = serverState.position - historyIt->second.position;
+        const glm::vec2 velError = serverState.velocity - historyIt->second.velocity;
+        const float posErrLen = glm::length(posError);
+        const float velErrLen = glm::length(velError);
+        float rotErr = 0.0f;
+        if (syncRotation) {
+            constexpr float kTwoPi = 6.2831853f;
+            rotErr = std::abs(std::remainder(serverState.rotation - historyIt->second.rotation, kTwoPi));
+        }
+
+        // Small normal drift: blend smoothly without replaying physics
+        if (posErrLen < 0.22f && velErrLen < 1.25f && rotErr < 0.15f) {
+            if (posErrLen > 0.002f) {
+                const glm::vec2 correction = posError * 0.25f;
+                trans.position += correction;
+                for (auto& [tick, state] : m_ClientStateHistory) {
+                    if (tick >= serverTick) state.position += correction;
+                }
+            }
+            return;
+        }
+
+        // Significant mismatch (trampoline bounce, boost pad, warp dash, respawn teleport, or wall hit):
+        // Roll back to authoritative server state at serverTick and replay buffered inputs + physics forward.
+        trans.position = serverState.position;
+        rb.SetVelocity(serverState.velocity);
+        if (syncRotation) trans.rotation = serverState.rotation;
+        historyIt->second = { trans.position, rb.GetVelocity(), trans.rotation };
+
+        constexpr float dt = 1.0f / 60.0f;
+        const uint32_t ticksAhead = (currentTick > serverTick)
+            ? std::min<uint32_t>(currentTick - serverTick, 30u)
+            : 0u;
+
+        if (ticksAhead > 0 && ddScene) {
+            // Tick serverTick's physics step runs after server snapshot capture
+            ddScene->GetPhysics().StepBody(m_MyLocalPlayerID, dt);
+        }
+
+        for (uint32_t step = 1; step <= ticksAhead; ++step) {
+            const uint32_t t = serverTick + step;
+            const auto inIt = m_ClientInputHistory.find(t);
+            const uint32_t mask = (inIt != m_ClientInputHistory.end()) ? inIt->second : m_RecentInputs[0];
+            OnApplyInput(m_MyLocalPlayerID, mask);
+            m_ClientStateHistory[t] = { trans.position, rb.GetVelocity(), trans.rotation };
+            if (step < ticksAhead && ddScene) {
+                ddScene->GetPhysics().StepBody(m_MyLocalPlayerID, dt);
+            }
+        }
+        return;
+    }
+
+    // No history entry for serverTick (just joined or clock resynced): adopt state and project forward
+    trans.position = serverState.position;
+    rb.SetVelocity(serverState.velocity);
+    if (syncRotation) trans.rotation = serverState.rotation;
+
+    const int32_t delta = static_cast<int32_t>(currentTick - serverTick);
+    const int ticksAhead = std::clamp(delta, 0, 15);
+    if (ddScene) {
+        for (int i = 0; i < ticksAhead; ++i) {
+            ddScene->GetPhysics().StepBody(m_MyLocalPlayerID, 1.0f / 60.0f);
+        }
+    }
+}
+
 void NetworkControl::OnNetOwnPosition(const glm::vec2& serverPos, uint32_t serverUpdateTick) {
     if (m_MyLocalPlayerID == 0 || !m_Scene->registry.HasComponent<TransformComponent>(m_MyLocalPlayerID) || !OwnIsPredicted()) return;
     auto& trans = m_Scene->registry.GetComponent<TransformComponent>(m_MyLocalPlayerID);
@@ -720,6 +832,8 @@ void NetworkControl::OnClientDisconnected(ENetPeer* peer) {
         EntityID entID = m_PeerToEntity[peer];
         m_PlayerInputs.erase(entID);
         m_PlayerHud.erase(entID);
+        m_LastSentOwnVel.erase(entID);
+        m_LastSentOwnPos.erase(entID);
         if (auto* scene = dynamic_cast<DataDrivenScene*>(m_Scene)) scene->NotifyPlayer(entID, false);
         OnDestroyPlayer(entID);
         m_PeerToEntity.erase(peer);
@@ -746,6 +860,8 @@ void NetworkControl::OnSceneChanged() {
     m_VelocityCorrections.clear();
     m_InGame = false;
     m_PlayerInputs.clear();
+    m_LastSentOwnVel.clear();
+    m_LastSentOwnPos.clear();
     m_GlobalHud.clear();
     m_PlayerHud.clear();
     m_ReplicationStale = true;

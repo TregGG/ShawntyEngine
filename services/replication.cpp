@@ -629,22 +629,28 @@ void ReplicationServer::UpdateEntities(NetworkService& net, uint32_t tick)
     if (spawned.Size() > empty) sendAll(spawned);
 }
 
-void ReplicationServer::Tick(NetworkService& net, uint32_t tick, const std::map<ENetPeer*, glm::vec2>& ownPositions)
+void ReplicationServer::Tick(NetworkService& net, uint32_t tick, const std::map<ENetPeer*, NetOwnState>& ownStates)
 {
     if (!m_Registry || m_Peers.empty()) return;
     const bool entities = tick % kSendInterval == 0;
-    const bool own = tick % kOwnInterval == 0;
+    const bool periodicOwn = tick % kOwnInterval == 0;
+    bool anyUrgent = false;
+    for (const auto& [peer, st] : ownStates) {
+        if (st.urgent) { anyUrgent = true; break; }
+    }
     if (entities) UpdateEntities(net, tick);
-    if (!entities && !own) return;
+    if (!entities && !periodicOwn && !anyUrgent) return;
 
     for (auto& [peer, p] : m_Peers) {
-        const auto position = ownPositions.find(peer);
-        SendSnapshots(net, peer, p, tick, own && position != ownPositions.end() ? &position->second : nullptr, entities);
+        const auto it = ownStates.find(peer);
+        const bool sendOwn = it != ownStates.end() && (periodicOwn || it->second.urgent);
+        if (!entities && !sendOwn) continue;
+        SendSnapshots(net, peer, p, tick, sendOwn ? &it->second : nullptr, entities);
     }
 }
 
 void ReplicationServer::SendSnapshots(NetworkService& net, ENetPeer* peer, Peer& p, uint32_t tick,
-                                      const glm::vec2* own, bool entities)
+                                      const NetOwnState* own, bool entities)
 {
     if (p.entities.size() < m_Entries.size()) p.entities.resize(m_Entries.size());
     // Wait for an acknowledgement about as long as one normally takes
@@ -665,10 +671,16 @@ void ReplicationServer::SendSnapshots(NetworkService& net, ENetPeer* peer, Peer&
         packet.Header(PacketType::NetSnapshot, tick);
         packet.Value(m_Epoch);
         packet.Value(seq);
-        packet.Value(static_cast<uint8_t>(own ? 1 : 0));
+        const uint8_t ownFlags = own ? (own->hasVelocity ? 3 : 1) : 0;
+        packet.Value(ownFlags);
         if (own) {
-            packet.Value(own->x);
-            packet.Value(own->y);
+            packet.Value(own->position.x);
+            packet.Value(own->position.y);
+            if (own->hasVelocity) {
+                packet.Value(own->velocity.x);
+                packet.Value(own->velocity.y);
+                packet.Value(own->rotation);
+            }
             own = nullptr;
         }
     };
@@ -777,9 +789,18 @@ bool ReplicationClient::OnPacket(const void* data, size_t size, Sink& sink)
         std::vector<Record> records;
         const auto seq = in.Value<uint16_t>();
         const auto flags = in.Value<uint8_t>();
-        glm::vec2 own(0.0f);
-        if (flags > 1) in.Fail();
-        if (flags & 1) { own.x = in.Float(); own.y = in.Float(); }
+        NetOwnState own;
+        if (flags > 3 || (flags == 2)) in.Fail();
+        if (flags & 1) {
+            own.position.x = in.Float();
+            own.position.y = in.Float();
+        }
+        if (flags & 2) {
+            own.hasVelocity = true;
+            own.velocity.x = in.Float();
+            own.velocity.y = in.Float();
+            own.rotation = in.Float();
+        }
         while (in.Ok() && !in.Empty()) {
             Record r;
             r.id = in.Unsigned();
@@ -797,7 +818,7 @@ bool ReplicationClient::OnPacket(const void* data, size_t size, Sink& sink)
             if (r.mask & 2) sink.OnNetLook(r.id, r.look);
             if (r.mask & 1) sink.OnNetMotion(r.id, r.motion, header.tick);
         }
-        if (flags & 1) sink.OnNetOwnPosition(own, header.tick);
+        if (flags & 1) sink.OnNetOwnState(own, header.tick);
         if (complete) Acknowledge(seq); // otherwise the server sends it again
     }
     return true;

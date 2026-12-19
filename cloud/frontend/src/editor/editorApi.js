@@ -10,12 +10,14 @@ async function request(path, options = {}) {
   const res = await fetch(`${API_URL}${path}`, { credentials: 'include', ...options, headers });
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
+    let data = null;
     try {
-      const data = await res.json();
+      data = await res.json();
       if (data?.error) message = data.error;
     } catch { /* ignore */ }
     const err = new Error(message);
     err.status = res.status;
+    err.data = data;
     throw err;
   }
   const ct = res.headers.get('content-type') || '';
@@ -74,6 +76,34 @@ export const editorApi = {
     request(`/api/projects/${projectId}/server/bans/${encodeURIComponent(banId)}`, {
       method: 'DELETE',
     }),
+
+  // Collaborators & Invite Links
+  getCollaborators: (projectId) => request(`/api/projects/${projectId}/collaborators`),
+  inviteCollaborator: (projectId, { email, role = 'editor' }) =>
+    request(`/api/projects/${projectId}/collaborators`, {
+      method: 'POST',
+      body: JSON.stringify({ email, role }),
+    }),
+  updateCollaborator: (projectId, collabId, patch) =>
+    request(`/api/projects/${projectId}/collaborators/${encodeURIComponent(collabId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  removeCollaborator: (projectId, collabId) =>
+    request(`/api/projects/${projectId}/collaborators/${encodeURIComponent(collabId)}`, {
+      method: 'DELETE',
+    }),
+  createInviteLink: (projectId, { role = 'editor', requireApproval = true }) =>
+    request(`/api/projects/${projectId}/invites`, {
+      method: 'POST',
+      body: JSON.stringify({ role, requireApproval }),
+    }),
+  revokeInviteLink: (projectId, inviteId) =>
+    request(`/api/projects/${projectId}/invites/${encodeURIComponent(inviteId)}`, {
+      method: 'DELETE',
+    }),
+  inspectInvite: (token) => request(`/api/projects/invites/${encodeURIComponent(token)}`),
+  acceptInvite: (token) => request(`/api/projects/invites/${encodeURIComponent(token)}/accept`, { method: 'POST' }),
   downloadBackup: async (projectId, fallbackName = 'project') => {
     const token = getToken();
     const res = await fetch(`${API_URL}/api/projects/${projectId}/backup`, {

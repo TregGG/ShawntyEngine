@@ -2031,3 +2031,23 @@
     font-size: 16px;
   }
 }
+
+/* Dashboard My Projects vs Collaborations sections */
+.tf-proj-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tf-proj-section + .tf-proj-section {
+  margin-top: 28px;
+}
+
+.tf-group-heading {
+  font-family: var(--tf-display);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--tf-on-surface-var);
+  margin: 0;
+}

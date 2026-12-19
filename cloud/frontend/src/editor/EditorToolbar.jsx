@@ -35,6 +35,7 @@ import {
   RotateCcw,
   Radio,
   Users,
+  UserPlus,
   UserX,
   Ban,
   ShieldOff,
@@ -107,7 +108,13 @@ export default function EditorToolbar({
   onKickClient,
   onBanClient,
   onUnbanClient,
+  role = 'owner',
+  collabPeers = [],
+  selfSocketId = null,
+  onOpenShare,
 }) {
+  const isViewer = role === 'viewer';
+  const remotePeers = collabPeers.filter((p) => p.socketId !== selfSocketId);
   const [showNewScene, setShowNewScene] = useState(false);
   const [newSceneName, setNewSceneName] = useState('');
   const [addMenuOpen, setAddMenuOpen] = useState(false);
@@ -185,6 +192,12 @@ export default function EditorToolbar({
           {projectName || 'Untitled Project'}
         </span>
 
+        {isViewer && (
+          <span className="ed-readonly-pill" title="You have Viewer access (read-only)">
+            View Only
+          </span>
+        )}
+
         {editingPrefab ? (
           <div className="ed-prefab-pill">
             <Box size={14} />
@@ -235,16 +248,18 @@ export default function EditorToolbar({
               </form>
             ) : (
               <>
-                <button
-                  type="button"
-                  className="ed-btn ed-btn-ghost ed-btn-icon"
-                  onClick={() => setShowNewScene(true)}
-                  title="Create new scene"
-                  aria-label="Create new scene"
-                >
-                  <FilePlus2 size={15} />
-                </button>
-                {currentScene !== 'main' && (
+                {!isViewer && (
+                  <button
+                    type="button"
+                    className="ed-btn ed-btn-ghost ed-btn-icon"
+                    onClick={() => setShowNewScene(true)}
+                    title="Create new scene"
+                    aria-label="Create new scene"
+                  >
+                    <FilePlus2 size={15} />
+                  </button>
+                )}
+                {!isViewer && currentScene !== 'main' && (
                   <button
                     type="button"
                     className="ed-btn ed-btn-ghost ed-btn-icon ed-btn-danger-hover"
@@ -561,26 +576,66 @@ export default function EditorToolbar({
           </button>
         )}
 
-        <button
-          type="button"
-          className={`ed-btn ed-btn-sm ${saveStatus === 'error' ? 'ed-btn-danger' : 'ed-btn-primary'}`}
-          onClick={onSave}
-          disabled={saveStatus === 'saving'}
-          title="Save & hot-reload game server (Ctrl+S)"
-        >
-          <Save size={14} />
-          <span>
-            {saveStatus === 'saving'
-              ? 'Saving...'
-              : saveStatus === 'saved'
-                ? 'Saved'
-                : saveStatus === 'error'
-                  ? 'Save Failed'
-                  : dirty
-                    ? 'Save *'
-                    : 'Save'}
-          </span>
-        </button>
+        {remotePeers.length > 0 && (
+          <div className="ed-collab-avatars" title={`${remotePeers.length + 1} collaborators online`}>
+            {remotePeers.slice(0, 4).map((peer) => {
+              const initials = (peer.name || peer.email || '?').slice(0, 2).toUpperCase();
+              const where = peer.activeScript
+                ? `editing ${peer.activeScript}`
+                : peer.sceneName
+                  ? `in ${peer.sceneName}.scene`
+                  : 'online';
+              return (
+                <span
+                  key={peer.socketId}
+                  className="ed-collab-avatar"
+                  style={{ '--peer-color': peer.color || '#FF5757' }}
+                  title={`${peer.name || peer.email} (${peer.role}) — ${where}`}
+                >
+                  {initials}
+                </span>
+              );
+            })}
+            {remotePeers.length > 4 && (
+              <span className="ed-collab-avatar is-more">+{remotePeers.length - 4}</span>
+            )}
+          </div>
+        )}
+
+        {onOpenShare && (
+          <button
+            type="button"
+            className="ed-btn ed-btn-ghost ed-btn-sm"
+            onClick={onOpenShare}
+            title="Share project & manage collaborators"
+          >
+            <UserPlus size={14} />
+            <span>Share</span>
+          </button>
+        )}
+
+        {!isViewer && (
+          <button
+            type="button"
+            className={`ed-btn ed-btn-sm ${saveStatus === 'error' ? 'ed-btn-danger' : 'ed-btn-primary'}`}
+            onClick={onSave}
+            disabled={saveStatus === 'saving'}
+            title="Save & hot-reload game server (Ctrl+S)"
+          >
+            <Save size={14} />
+            <span>
+              {saveStatus === 'saving'
+                ? 'Saving...'
+                : saveStatus === 'saved'
+                  ? 'Saved'
+                  : saveStatus === 'error'
+                    ? 'Save Failed'
+                    : dirty
+                      ? 'Save *'
+                      : 'Save'}
+            </span>
+          </button>
+        )}
 
         {/* Connected Clients & Moderation Popover */}
         <div className="ed-dropdown" ref={playersMenuRef}>
@@ -686,23 +741,23 @@ export default function EditorToolbar({
                               </>
                             ) : (
                               <>
-                                <button
-                                  type="button"
-                                  className="ed-btn ed-btn-secondary ed-btn-xs"
-                                  disabled={playersBusy}
-                                  onClick={() => onKickClient?.(client)}
-                                  title={`Kick ${client.name || 'player'} from room`}
-                                >
-                                  <UserX size={12} />
-                                  <span>Kick</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="ed-btn ed-btn-ghost ed-btn-xs ed-btn-danger-hover"
-                                  disabled={playersBusy}
-                                  onClick={() => setConfirmBanPeerId(client.peerId)}
-                                  title={`Ban ${client.ip || 'client'} from this project`}
-                                >
+                                  <button
+                                    type="button"
+                                    className="ed-btn ed-btn-secondary ed-btn-xs"
+                                    disabled={playersBusy || isViewer}
+                                    onClick={() => onKickClient?.(client)}
+                                    title={isViewer ? 'Viewers cannot kick players' : `Kick ${client.name || 'player'} from room`}
+                                  >
+                                    <UserX size={12} />
+                                    <span>Kick</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="ed-btn ed-btn-ghost ed-btn-xs ed-btn-danger-hover"
+                                    disabled={playersBusy || isViewer}
+                                    onClick={() => setConfirmBanPeerId(client.peerId)}
+                                    title={isViewer ? 'Viewers cannot ban players' : `Ban ${client.ip || 'client'} from this project`}
+                                  >
                                   <Ban size={12} />
                                   <span>Ban</span>
                                 </button>
@@ -739,9 +794,9 @@ export default function EditorToolbar({
                           <button
                             type="button"
                             className="ed-btn ed-btn-secondary ed-btn-xs"
-                            disabled={playersBusy}
+                            disabled={playersBusy || isViewer}
                             onClick={() => onUnbanClient?.(ban)}
-                            title={`Unban ${ban.ip}`}
+                            title={isViewer ? 'Viewers cannot unban players' : `Unban ${ban.ip}`}
                           >
                             <ShieldOff size={12} />
                             <span>Unban</span>
@@ -782,7 +837,7 @@ export default function EditorToolbar({
                 <span className={`ed-status-dot ${isRunning ? 'is-on' : ''}`} />
                 <span>{isRunning ? `Running (${playerCount} ${playerCount === 1 ? 'player' : 'players'})` : 'Server Stopped'}</span>
               </div>
-              {!isRunning ? (
+              {!isViewer && (!isRunning ? (
                 <button
                   type="button"
                   className="ed-menu-item"
@@ -813,7 +868,7 @@ export default function EditorToolbar({
                     <span>Stop Server</span>
                   </button>
                 </>
-              )}
+              ))}
               {joinAddress && (
                 <>
                   <div className="ed-menu-sep" />

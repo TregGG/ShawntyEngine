@@ -9,6 +9,7 @@ const { buildProjectBundle } = require('../services/bundler');
 const { starterScene, addStarterAssets, normalizeTemplate } = require('../services/starter');
 const serverManager = require('../services/serverManager');
 const { isSafeName, unwrapScene } = require('../lib/validate');
+const { requireProjectRole, normalizeRole } = require('../lib/access');
 const fs = require('fs');
 const path = require('path');
 const { uploadsDir, runtimeDir } = require('../config');
@@ -50,20 +51,36 @@ router.get('/by-token/:token/bundle', (req, res) => {
 
 router.use(authenticateToken);
 
-// Get user's projects
+// Get user's owned projects first, then approved collaborations
 router.get('/', (req, res) => {
     try {
         const stmt = db.prepare(`
-            SELECT p.id, p.name, p.server_token, p.join_code, p.created_at,
+            SELECT p.id, p.name, p.owner_id, p.server_token, p.join_code, p.created_at,
+                   u.email AS owner_email,
+                   CASE WHEN p.owner_id = ? THEN 'owner' ELSE pc.role END AS role,
+                   CASE WHEN p.owner_id = ? THEN 1 ELSE 0 END AS is_owner,
                    (SELECT COUNT(*) FROM assets_text a WHERE a.project_id = p.id) AS asset_count
             FROM projects p
-            WHERE p.owner_id = ?
-            ORDER BY p.created_at DESC
+            JOIN users u ON u.id = p.owner_id
+            LEFT JOIN project_collaborators pc
+              ON pc.project_id = p.id AND pc.user_id = ? AND pc.status = 'active'
+            WHERE p.owner_id = ? OR pc.id IS NOT NULL
+            ORDER BY is_owner DESC, p.created_at DESC
         `);
-        const projects = stmt.all(req.user.id).map((p) => {
+        const projects = stmt.all(req.user.id, req.user.id, req.user.id, req.user.id).map((p) => {
             const st = serverManager.getStatus(p.id);
+            const isOwner = Boolean(p.is_owner);
+            const role = p.role || (isOwner ? 'owner' : 'viewer');
             return {
-                ...p,
+                id: p.id,
+                name: p.name,
+                server_token: role === 'viewer' ? null : p.server_token,
+                join_code: p.join_code,
+                created_at: p.created_at,
+                asset_count: p.asset_count,
+                role,
+                is_owner: isOwner,
+                owner_email: p.owner_email,
                 running: st.running,
                 address: st.address,
                 player_count: st.playerCount || 0,
@@ -71,6 +88,64 @@ router.get('/', (req, res) => {
         });
         res.json(projects);
     } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+// Inspect a shareable invite link (any authenticated user)
+router.get('/invites/:token', (req, res) => {
+    try {
+        const inv = db.prepare(`
+            SELECT i.id, i.project_id, i.role, i.require_approval, i.created_at,
+                   p.name AS project_name, p.owner_id, u.email AS owner_email
+            FROM project_invites i
+            JOIN projects p ON p.id = i.project_id
+            JOIN users u ON u.id = p.owner_id
+            WHERE i.token = ?
+        `).get(req.params.token);
+        if (!inv) return res.status(404).json({ error: "Invite link is invalid or has been revoked" });
+        let membership = null;
+        if (inv.owner_id === req.user.id) {
+            membership = { role: 'owner', status: 'active' };
+        } else {
+            const existing = db.prepare('SELECT role, status FROM project_collaborators WHERE project_id = ? AND user_id = ?').get(inv.project_id, req.user.id);
+            if (existing) membership = existing;
+        }
+        res.json({
+            projectId: inv.project_id,
+            projectName: inv.project_name,
+            ownerEmail: inv.owner_email,
+            role: normalizeRole(inv.role, 'editor'),
+            requireApproval: Boolean(inv.require_approval),
+            membership,
+        });
+    } catch (err) {
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+// Accept or request access via a shareable invite link
+router.post('/invites/:token/accept', (req, res) => {
+    try {
+        const inv = db.prepare('SELECT * FROM project_invites WHERE token = ?').get(req.params.token);
+        if (!inv) return res.status(404).json({ error: "Invite link is invalid or has been revoked" });
+        const project = db.prepare('SELECT id, owner_id FROM projects WHERE id = ?').get(inv.project_id);
+        if (!project) return res.status(404).json({ error: "Project not found" });
+        if (project.owner_id === req.user.id) {
+            return res.json({ status: 'active', role: 'owner', projectId: project.id });
+        }
+        const existing = db.prepare('SELECT id, role, status FROM project_collaborators WHERE project_id = ? AND user_id = ?').get(project.id, req.user.id);
+        if (existing) {
+            return res.json({ status: existing.status, role: existing.role, projectId: project.id });
+        }
+        const status = inv.require_approval ? 'pending' : 'active';
+        const role = normalizeRole(inv.role, 'editor');
+        db.prepare('INSERT INTO project_collaborators (project_id, user_id, role, status, invited_by) VALUES (?, ?, ?, ?, ?)')
+            .run(project.id, req.user.id, role, status, inv.created_by);
+        res.json({ status, role, projectId: project.id });
+    } catch (err) {
+        console.error(err);
         res.status(500).json({ error: "Server error" });
     }
 });
@@ -121,6 +196,8 @@ router.delete('/:id', (req, res) => {
         db.prepare('DELETE FROM assets_text WHERE project_id = ?').run(project.id);
         db.prepare('DELETE FROM project_scenes WHERE project_id = ?').run(project.id);
         db.prepare('DELETE FROM project_bans WHERE project_id = ?').run(project.id);
+        db.prepare('DELETE FROM project_collaborators WHERE project_id = ?').run(project.id);
+        db.prepare('DELETE FROM project_invites WHERE project_id = ?').run(project.id);
         db.prepare('DELETE FROM projects WHERE id = ? AND owner_id = ?').run(project.id, req.user.id);
 
         try { fs.rmSync(path.join(uploadsDir, project.id), { recursive: true, force: true }); } catch { /* ignore */ }
@@ -133,11 +210,12 @@ router.delete('/:id', (req, res) => {
     }
 });
 
-// Authenticated .spack backup download for project owner
+// Authenticated .spack backup download (editor+)
 router.get('/:id/backup', (req, res) => {
     try {
-        const project = db.prepare('SELECT id, name FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
-        if (!project) return res.status(404).json({ error: "Project not found" });
+        const access = requireProjectRole(req.params.id, req.user.id, 'editor');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const project = access.project;
         const zipBuffer = buildProjectBundle(project.id);
         if (!zipBuffer) return res.status(500).json({ error: "Failed to generate project backup" });
         res.setHeader('Cache-Control', 'no-store');
@@ -150,33 +228,35 @@ router.get('/:id/backup', (req, res) => {
     }
 });
 
-// Game server controls (owner only)
+// Game server controls (status: viewer+; start/stop/restart: editor+)
 router.get('/:id/server/status', (req, res) => {
-    const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
-    if (!project) return res.status(404).json({ error: "Project not found" });
-    res.json(serverManager.getStatus(project.id));
+    const access = requireProjectRole(req.params.id, req.user.id, 'viewer');
+    if (!access) return res.status(404).json({ error: "Project not found" });
+    res.json(serverManager.getStatus(access.project.id));
 });
 
 router.post('/:id/server/start', (req, res) => {
-    const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
-    if (!project) return res.status(404).json({ error: "Project not found" });
-    serverManager.startServer(project.id);
-    res.json({ status: 'ok', server: serverManager.getStatus(project.id) });
+    const access = requireProjectRole(req.params.id, req.user.id, 'editor');
+    if (!access) return res.status(404).json({ error: "Project not found" });
+    serverManager.startServer(access.project.id);
+    res.json({ status: 'ok', server: serverManager.getStatus(access.project.id) });
 });
 
 router.post('/:id/server/stop', (req, res) => {
-    const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
-    if (!project) return res.status(404).json({ error: "Project not found" });
-    serverManager.stopServer(project.id);
-    res.json({ status: 'ok', server: serverManager.getStatus(project.id) });
+    const access = requireProjectRole(req.params.id, req.user.id, 'editor');
+    if (!access) return res.status(404).json({ error: "Project not found" });
+    serverManager.stopServer(access.project.id);
+    res.json({ status: 'ok', server: serverManager.getStatus(access.project.id) });
 });
 
-// Connected clients roster & IP ban moderation (owner only)
+// Connected clients roster & IP ban moderation
 router.get('/:id/server/clients', (req, res) => {
-    const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
-    if (!project) return res.status(404).json({ error: "Project not found" });
-    const bans = db.prepare('SELECT id, ip, player_name, reason, created_at FROM project_bans WHERE project_id = ? ORDER BY created_at DESC').all(project.id);
-    res.json({ clients: serverManager.getClients(project.id), bans });
+    const access = requireProjectRole(req.params.id, req.user.id, 'editor');
+    if (!access) return res.status(404).json({ error: "Project not found" });
+    const bans = access.role === 'owner'
+        ? db.prepare('SELECT id, ip, player_name, reason, created_at FROM project_bans WHERE project_id = ? ORDER BY created_at DESC').all(access.project.id)
+        : [];
+    res.json({ clients: serverManager.getClients(access.project.id), bans });
 });
 
 router.post('/:id/server/kick', (req, res) => {
@@ -236,13 +316,139 @@ router.delete('/:id/server/bans/:banId', (req, res) => {
 
 router.post('/:id/server/restart', async (req, res) => {
     try {
-        const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
-        if (!project) return res.status(404).json({ error: "Project not found" });
-        await serverManager.restartServer(project.id);
-        res.json({ status: 'ok', server: serverManager.getStatus(project.id) });
+        const access = requireProjectRole(req.params.id, req.user.id, 'editor');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        await serverManager.restartServer(access.project.id);
+        res.json({ status: 'ok', server: serverManager.getStatus(access.project.id) });
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: "Failed to restart server" });
+    }
+});
+
+// Collaborators & Invite Links management
+router.get('/:id/collaborators', (req, res) => {
+    try {
+        const access = requireProjectRole(req.params.id, req.user.id, 'viewer');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const owner = db.prepare('SELECT id, email FROM users WHERE id = ?').get(access.project.owner_id);
+        const rows = db.prepare(`
+            SELECT pc.id, pc.user_id, pc.role, pc.status, pc.created_at, u.email
+            FROM project_collaborators pc
+            JOIN users u ON u.id = pc.user_id
+            WHERE pc.project_id = ?
+            ORDER BY pc.status ASC, pc.created_at DESC
+        `).all(access.project.id);
+        const isOwner = access.role === 'owner';
+        const collaborators = isOwner ? rows : rows.filter((r) => r.status === 'active');
+        const invites = isOwner
+            ? db.prepare('SELECT id, token, role, require_approval, created_at FROM project_invites WHERE project_id = ? ORDER BY created_at DESC').all(access.project.id)
+            : [];
+        res.json({ owner, role: access.role, collaborators, invites });
+    } catch (err) {
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+router.post('/:id/collaborators', (req, res) => {
+    try {
+        const access = requireProjectRole(req.params.id, req.user.id, 'owner');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const email = String((req.body || {}).email || '').trim().toLowerCase();
+        const role = normalizeRole((req.body || {}).role, 'editor');
+        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            return res.status(400).json({ error: "Enter a valid email address" });
+        }
+        const targetUser = db.prepare('SELECT id, email FROM users WHERE lower(email) = ?').get(email);
+        if (!targetUser) {
+            return res.status(404).json({ error: "No ShawntyEngine account found for that email" });
+        }
+        if (targetUser.id === access.project.owner_id) {
+            return res.status(400).json({ error: "Project owner already has full access" });
+        }
+        db.prepare(`
+            INSERT INTO project_collaborators (project_id, user_id, role, status, invited_by)
+            VALUES (?, ?, ?, 'active', ?)
+            ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role, status = 'active'
+        `).run(access.project.id, targetUser.id, role, req.user.id);
+        const collab = db.prepare(`
+            SELECT pc.id, pc.user_id, pc.role, pc.status, pc.created_at, u.email
+            FROM project_collaborators pc JOIN users u ON u.id = pc.user_id
+            WHERE pc.project_id = ? AND pc.user_id = ?
+        `).get(access.project.id, targetUser.id);
+        res.json({ status: 'ok', collaborator: collab });
+    } catch (err) {
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+router.patch('/:id/collaborators/:collabId', (req, res) => {
+    try {
+        const access = requireProjectRole(req.params.id, req.user.id, 'owner');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const collabId = Number(req.params.collabId);
+        if (!Number.isInteger(collabId) || collabId <= 0) return res.status(400).json({ error: "Invalid collaborator id" });
+        const row = db.prepare('SELECT * FROM project_collaborators WHERE id = ? AND project_id = ?').get(collabId, access.project.id);
+        if (!row) return res.status(404).json({ error: "Collaborator not found" });
+        const nextRole = (req.body && req.body.role !== undefined) ? normalizeRole(req.body.role, row.role) : row.role;
+        const nextStatus = (req.body && req.body.status === 'active') ? 'active' : row.status;
+        db.prepare('UPDATE project_collaborators SET role = ?, status = ? WHERE id = ?').run(nextRole, nextStatus, collabId);
+        const updated = db.prepare(`
+            SELECT pc.id, pc.user_id, pc.role, pc.status, pc.created_at, u.email
+            FROM project_collaborators pc JOIN users u ON u.id = pc.user_id
+            WHERE pc.id = ?
+        `).get(collabId);
+        res.json({ status: 'ok', collaborator: updated });
+    } catch (err) {
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+router.delete('/:id/collaborators/:collabId', (req, res) => {
+    try {
+        const access = requireProjectRole(req.params.id, req.user.id, 'viewer');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const collabId = Number(req.params.collabId);
+        if (!Number.isInteger(collabId) || collabId <= 0) return res.status(400).json({ error: "Invalid collaborator id" });
+        const row = db.prepare('SELECT id, user_id FROM project_collaborators WHERE id = ? AND project_id = ?').get(collabId, access.project.id);
+        if (!row) return res.status(404).json({ error: "Collaborator not found" });
+        if (access.role !== 'owner' && row.user_id !== req.user.id) {
+            return res.status(403).json({ error: "Only the project owner can remove other collaborators" });
+        }
+        db.prepare('DELETE FROM project_collaborators WHERE id = ?').run(collabId);
+        res.json({ status: 'ok' });
+    } catch (err) {
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+router.post('/:id/invites', (req, res) => {
+    try {
+        const access = requireProjectRole(req.params.id, req.user.id, 'owner');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const role = normalizeRole((req.body || {}).role, 'editor');
+        const requireApproval = (req.body || {}).requireApproval !== false ? 1 : 0;
+        const token = crypto.randomBytes(16).toString('base64url');
+        const info = db.prepare('INSERT INTO project_invites (project_id, token, role, require_approval, created_by) VALUES (?, ?, ?, ?, ?)')
+            .run(access.project.id, token, role, requireApproval, req.user.id);
+        const invite = db.prepare('SELECT id, token, role, require_approval, created_at FROM project_invites WHERE id = ?').get(info.lastInsertRowid);
+        res.json({ status: 'ok', invite });
+    } catch (err) {
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+router.delete('/:id/invites/:inviteId', (req, res) => {
+    try {
+        const access = requireProjectRole(req.params.id, req.user.id, 'owner');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const inviteId = Number(req.params.inviteId);
+        if (!Number.isInteger(inviteId) || inviteId <= 0) return res.status(400).json({ error: "Invalid invite id" });
+        const info = db.prepare('DELETE FROM project_invites WHERE id = ? AND project_id = ?').run(inviteId, access.project.id);
+        if (info.changes === 0) return res.status(404).json({ error: "Invite not found" });
+        res.json({ status: 'ok' });
+    } catch (err) {
+        res.status(500).json({ error: "Server error" });
     }
 });
 
@@ -260,15 +466,16 @@ router.post('/:id/join-code', (req, res) => {
     }
 });
 
-// Get project scene (main)
+// Get project scene (main) (viewer+)
 router.get('/:id/scene', (req, res) => {
     try {
-        const stmt = db.prepare('SELECT name, scene_data FROM projects WHERE id = ? AND owner_id = ?');
-        const project = stmt.get(req.params.id, req.user.id);
-        
-        if (!project) return res.status(404).json({ error: "Project not found" });
-        
-        res.json({ name: project.name, scene: unwrapScene(JSON.parse(project.scene_data)) || { entities: [], relationships: [] } });
+        const access = requireProjectRole(req.params.id, req.user.id, 'viewer');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        res.json({
+            name: access.project.name,
+            role: access.role,
+            scene: unwrapScene(JSON.parse(access.project.scene_data)) || { entities: [], relationships: [] },
+        });
     } catch (err) {
         res.status(500).json({ error: "Server error" });
     }
@@ -351,8 +558,9 @@ function sanitizeKeybinds(raw) {
 // Project settings (project.json: defaultPlayerPrefab, initialScene, keybinds, plus editor assetTree)
 router.get('/:id/settings', (req, res) => {
     try {
-        const project = db.prepare('SELECT settings FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
-        if (!project) return res.status(404).json({ error: "Project not found" });
+        const access = requireProjectRole(req.params.id, req.user.id, 'viewer');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const project = access.project;
         let parsed = {};
         try { parsed = JSON.parse(project.settings || '{}') || {}; } catch { parsed = {}; }
         res.json({
@@ -372,8 +580,9 @@ router.get('/:id/settings', (req, res) => {
 
 router.put('/:id/settings', (req, res) => {
     try {
-        const project = db.prepare('SELECT settings FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
-        if (!project) return res.status(404).json({ error: "Project not found" });
+        const access = requireProjectRole(req.params.id, req.user.id, 'editor');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const project = access.project;
         let current = {};
         try { current = JSON.parse(project.settings || '{}') || {}; } catch { current = {}; }
         const body = req.body || {};
@@ -419,7 +628,7 @@ router.put('/:id/settings', (req, res) => {
             current.keybinds = clean;
             reloadNeeded = true;
         }
-        db.prepare('UPDATE projects SET settings = ? WHERE id = ? AND owner_id = ?').run(JSON.stringify(current), req.params.id, req.user.id);
+        db.prepare('UPDATE projects SET settings = ? WHERE id = ?').run(JSON.stringify(current), project.id);
         if (reloadNeeded) serverManager.reloadServer(req.params.id);
         res.json({
             defaultPlayerPrefab: current.defaultPlayerPrefab ?? 'player',
@@ -439,8 +648,8 @@ router.put('/:id/settings', (req, res) => {
 // Multi-scene CRUD ('main' maps to projects.scene_data; others live in project_scenes)
 router.get('/:id/scenes', (req, res) => {
     try {
-        const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
-        if (!project) return res.status(404).json({ error: "Project not found" });
+        const access = requireProjectRole(req.params.id, req.user.id, 'viewer');
+        if (!access) return res.status(404).json({ error: "Project not found" });
         const extras = db.prepare('SELECT name FROM project_scenes WHERE project_id = ? ORDER BY name').all(req.params.id).map(r => r.name);
         res.json(['main', ...extras.filter(n => n !== 'main')]);
     } catch (err) {
@@ -452,8 +661,9 @@ router.get('/:id/scenes/:sceneName', (req, res) => {
     try {
         const { id, sceneName } = req.params;
         if (!isSafeName(sceneName)) return res.status(400).json({ error: "Invalid scene name" });
-        const project = db.prepare('SELECT name, scene_data FROM projects WHERE id = ? AND owner_id = ?').get(id, req.user.id);
-        if (!project) return res.status(404).json({ error: "Project not found" });
+        const access = requireProjectRole(id, req.user.id, 'viewer');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const project = access.project;
         if (sceneName === 'main') {
             return res.json({ name: 'main', scene: unwrapScene(JSON.parse(project.scene_data)) || { entities: [], relationships: [] } });
         }
@@ -468,8 +678,8 @@ router.get('/:id/scenes/:sceneName', (req, res) => {
 router.post('/:id/scenes', (req, res) => {
     try {
         const { id } = req.params;
-        const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(id, req.user.id);
-        if (!project) return res.status(404).json({ error: "Project not found" });
+        const access = requireProjectRole(id, req.user.id, 'editor');
+        if (!access) return res.status(404).json({ error: "Project not found" });
         const name = String((req.body || {}).name || '').trim().replace(/\.scene$/i, '');
         if (!isSafeName(name) || name === 'main') return res.status(400).json({ error: "Invalid or reserved scene name" });
         const scene = unwrapScene((req.body || {}).scene) || { camera: { position: [0, 0], scale: 1 }, entities: [], relationships: [] };
@@ -486,8 +696,8 @@ router.put('/:id/scenes/:sceneName', (req, res) => {
     try {
         const { id, sceneName } = req.params;
         if (!isSafeName(sceneName)) return res.status(400).json({ error: "Invalid scene name" });
-        const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(id, req.user.id);
-        if (!project) return res.status(404).json({ error: "Project not found" });
+        const access = requireProjectRole(id, req.user.id, 'editor');
+        if (!access) return res.status(404).json({ error: "Project not found" });
         const scene = unwrapScene((req.body || {}).scene);
         if (!scene) return res.status(400).json({ error: "Invalid scene data" });
         if (sceneName === 'main') {
@@ -508,8 +718,8 @@ router.delete('/:id/scenes/:sceneName', (req, res) => {
     try {
         const { id, sceneName } = req.params;
         if (!isSafeName(sceneName) || sceneName === 'main') return res.status(400).json({ error: "Cannot delete main scene" });
-        const project = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?').get(id, req.user.id);
-        if (!project) return res.status(404).json({ error: "Project not found" });
+        const access = requireProjectRole(id, req.user.id, 'editor');
+        if (!access) return res.status(404).json({ error: "Project not found" });
         const info = db.prepare('DELETE FROM project_scenes WHERE project_id = ? AND name = ?').run(id, sceneName);
         if (info.changes === 0) return res.status(404).json({ error: "Scene not found" });
         serverManager.reloadServer(id);
@@ -525,8 +735,9 @@ router.post('/:id/scenes/:sceneName/rename', (req, res) => {
         if (!isSafeName(sceneName) || sceneName === 'main') return res.status(400).json({ error: "Cannot rename main scene" });
         const newName = String((req.body || {}).newName || '').trim().replace(/\.scene$/i, '');
         if (!isSafeName(newName) || newName === 'main') return res.status(400).json({ error: "Invalid new scene name" });
-        const project = db.prepare('SELECT id, settings FROM projects WHERE id = ? AND owner_id = ?').get(id, req.user.id);
-        if (!project) return res.status(404).json({ error: "Project not found" });
+        const access = requireProjectRole(id, req.user.id, 'editor');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const project = access.project;
         if (newName === sceneName) return res.json({ status: 'ok', name: newName });
         const info = db.prepare('UPDATE project_scenes SET name = ? WHERE project_id = ? AND name = ?').run(newName, id, sceneName);
         if (info.changes === 0) return res.status(404).json({ error: "Scene not found" });
@@ -556,8 +767,9 @@ router.post('/:id/scenes/:sceneName/duplicate', (req, res) => {
     try {
         const { id, sceneName } = req.params;
         if (!isSafeName(sceneName)) return res.status(400).json({ error: "Invalid scene name" });
-        const project = db.prepare('SELECT id, scene_data FROM projects WHERE id = ? AND owner_id = ?').get(id, req.user.id);
-        if (!project) return res.status(404).json({ error: "Project not found" });
+        const access = requireProjectRole(id, req.user.id, 'editor');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const project = access.project;
         let rawData;
         if (sceneName === 'main') {
             rawData = project.scene_data;
@@ -584,11 +796,12 @@ router.post('/:id/scenes/:sceneName/duplicate', (req, res) => {
     }
 });
 
-// Single-request workspace bootstrap for the Editor
+// Single-request workspace bootstrap for the Editor (viewer+)
 router.get('/:id/workspace', (req, res) => {
     try {
-        const project = db.prepare('SELECT id, name, scene_data, settings FROM projects WHERE id = ? AND owner_id = ?').get(req.params.id, req.user.id);
-        if (!project) return res.status(404).json({ error: "Project not found" });
+        const access = requireProjectRole(req.params.id, req.user.id, 'viewer');
+        if (!access) return res.status(404).json({ error: "Project not found" });
+        const project = access.project;
         let settings = {};
         try { settings = JSON.parse(project.settings || '{}') || {}; } catch { settings = {}; }
         const extras = db.prepare('SELECT name FROM project_scenes WHERE project_id = ? ORDER BY name').all(project.id).map(r => r.name);
@@ -608,6 +821,8 @@ router.get('/:id/workspace', (req, res) => {
         res.json({
             id: project.id,
             name: project.name,
+            role: access.role,
+            isOwner: access.role === 'owner',
             settings: {
                 defaultPlayerPrefab: settings.defaultPlayerPrefab ?? 'player',
                 initialScene: settings.initialScene ?? 'main',
@@ -615,6 +830,7 @@ router.get('/:id/workspace', (req, res) => {
                 physicsLayers: sanitizePhysicsLayers(settings.physicsLayers) || DEFAULT_PHYSICS_LAYERS,
                 preventPlayerPushing: settings.preventPlayerPushing !== false,
                 playersTransparent: !!settings.playersTransparent,
+                keybinds: sanitizeKeybinds(settings.keybinds) || [],
                 assetTree: settings.assetTree || null,
             },
             scenes: ['main', ...extras.filter(n => n !== 'main')],

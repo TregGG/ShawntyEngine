@@ -44,9 +44,15 @@ export default function ScriptEditorDrawer({
   onSaved,
   onOpenDocs,
   insertCodeRef,
+  readOnly = false,
+  collabPeers = [],
+  selfSocketId = null,
+  remoteScriptNotice = null,
 }) {
   const [contentMap, setContentMap] = useState({});   // name -> string
+  const [hashMap, setHashMap] = useState({});         // name -> contentHash
   const [dirtyMap, setDirtyMap] = useState({});       // name -> bool
+  const [conflict, setConflict] = useState(null);     // { name, currentContent, currentHash, message }
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState(null);         // { kind: 'ok'|'error', text }
@@ -78,8 +84,21 @@ export default function ScriptEditorDrawer({
   activeRef.current = activeScript;
   const contentRef = useRef(contentMap);
   contentRef.current = contentMap;
+  const hashRef = useRef(hashMap);
+  hashRef.current = hashMap;
+  const dirtyRef = useRef(dirtyMap);
+  dirtyRef.current = dirtyMap;
   const openDocsRef = useRef(onOpenDocs);
   openDocsRef.current = onOpenDocs;
+  const reloadVersionRef = useRef(0);
+  const [reloadTick, setReloadTick] = useState(0);
+
+  const coEditors = useMemo(() => {
+    if (!activeScript || !collabPeers) return [];
+    return collabPeers.filter(
+      (p) => p.socketId !== selfSocketId && p.activeScript === activeScript
+    );
+  }, [collabPeers, selfSocketId, activeScript]);
 
   const insertSnippet = useCallback((code) => {
     const view = viewRef.current;
@@ -122,6 +141,9 @@ export default function ScriptEditorDrawer({
       .then((data) => {
         if (!alive) return;
         setContentMap((prev) => ({ ...prev, [activeScript]: data.content || '' }));
+        if (data.contentHash) {
+          setHashMap((prev) => ({ ...prev, [activeScript]: data.contentHash }));
+        }
       })
       .catch((err) => {
         if (alive) setStatus({ kind: 'error', text: err.message });
@@ -129,6 +151,32 @@ export default function ScriptEditorDrawer({
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [projectId, activeScript, contentMap]);
+
+  // Handle live script update broadcast from another collaborator
+  useEffect(() => {
+    if (!remoteScriptNotice || !projectId || !remoteScriptNotice.name) return;
+    const { name, byName } = remoteScriptNotice;
+    if (contentRef.current[name] === undefined) return; // Not loaded yet; will fetch fresh when opened
+    if (!dirtyRef.current[name]) {
+      editorApi.getAsset(projectId, 'scripts', name)
+        .then((data) => {
+          setContentMap((prev) => ({ ...prev, [name]: data.content || '' }));
+          if (data.contentHash) setHashMap((prev) => ({ ...prev, [name]: data.contentHash }));
+          if (name === activeRef.current) {
+            reloadVersionRef.current += 1;
+            setReloadTick((t) => t + 1);
+            setStatus({ kind: 'ok', text: `${byName || 'Collaborator'} updated ${name}` });
+            setTimeout(() => setStatus(null), 2500);
+          }
+        })
+        .catch(() => {});
+    } else if (name === activeRef.current) {
+      setStatus({
+        kind: 'error',
+        text: `${byName || 'Collaborator'} saved ${name} while you have unsaved edits`,
+      });
+    }
+  }, [remoteScriptNotice, projectId]);
 
   const jumpToLine = useCallback((lineNumber) => {
     const view = viewRef.current;
@@ -142,7 +190,8 @@ export default function ScriptEditorDrawer({
     view.focus();
   }, []);
 
-  const saveOneScript = useCallback(async (name, text) => {
+  const saveOneScript = useCallback(async (name, text, { force = false } = {}) => {
+    if (readOnly) return false;
     // Pure AST pre-save Python syntax check (catches syntax typos before touching the live server!)
     try {
       const check = await editorApi.checkScript(projectId, text);
@@ -154,20 +203,41 @@ export default function ScriptEditorDrawer({
     } catch {
       // If check endpoint fails, fall through to normal save
     }
-    await editorApi.updateAsset(projectId, 'scripts', name, { content: text });
-    setContentMap((prev) => ({ ...prev, [name]: text }));
-    setDirtyMap((prev) => ({ ...prev, [name]: false }));
-    return true;
-  }, [projectId, jumpToLine]);
+    try {
+      const payload = { content: text };
+      if (force) payload.force = true;
+      else if (hashRef.current[name]) payload.baseHash = hashRef.current[name];
+      const res = await editorApi.updateAsset(projectId, 'scripts', name, payload);
+      setContentMap((prev) => ({ ...prev, [name]: text }));
+      if (res?.contentHash) {
+        setHashMap((prev) => ({ ...prev, [name]: res.contentHash }));
+      }
+      setDirtyMap((prev) => ({ ...prev, [name]: false }));
+      setConflict((prev) => (prev?.name === name ? null : prev));
+      return true;
+    } catch (err) {
+      if (err.status === 409 && err.data?.conflict) {
+        setConflict({
+          name,
+          currentContent: err.data.currentContent || '',
+          currentHash: err.data.currentHash || '',
+          message: err.message,
+        });
+        setStatus({ kind: 'error', text: `${name} changed on server — choose Reload or Overwrite` });
+        return false;
+      }
+      throw err;
+    }
+  }, [projectId, jumpToLine, readOnly]);
 
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(async ({ force = false } = {}) => {
     const name = activeRef.current;
-    if (!projectId || !name) return false;
+    if (!projectId || !name || readOnly) return false;
     const text = viewRef.current ? viewRef.current.state.doc.toString() : (contentRef.current[name] || '');
     setSaving(true);
     setStatus(null);
     try {
-      const ok = await saveOneScript(name, text);
+      const ok = await saveOneScript(name, text, { force });
       if (ok) {
         setStatus({ kind: 'ok', text: `Saved ${name} and reloaded server` });
         onSaved?.(name);
@@ -180,7 +250,20 @@ export default function ScriptEditorDrawer({
     } finally {
       setSaving(false);
     }
-  }, [projectId, saveOneScript, onSaved]);
+  }, [projectId, saveOneScript, onSaved, readOnly]);
+
+  const handleReloadConflict = useCallback(() => {
+    if (!conflict) return;
+    const { name, currentContent, currentHash } = conflict;
+    setContentMap((prev) => ({ ...prev, [name]: currentContent }));
+    if (currentHash) setHashMap((prev) => ({ ...prev, [name]: currentHash }));
+    setDirtyMap((prev) => ({ ...prev, [name]: false }));
+    setConflict(null);
+    reloadVersionRef.current += 1;
+    setReloadTick((t) => t + 1);
+    setStatus({ kind: 'ok', text: `Reloaded latest ${name}` });
+    setTimeout(() => setStatus(null), 2200);
+  }, [conflict]);
 
   const handleSaveAll = useCallback(async () => {
     if (!projectId || dirtyScripts.length === 0) return true;
@@ -316,6 +399,7 @@ export default function ScriptEditorDrawer({
         docsHover,
         ctrlClickDocs,
         oneDark,
+        EditorState.readOnly.of(readOnly),
         saveKeymap,
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
@@ -343,9 +427,9 @@ export default function ScriptEditorDrawer({
       view.destroy();
       viewRef.current = null;
     };
-    // Only re-init when switching scripts or when content first finishes loading
+    // Only re-init when switching scripts, content finishes loading, readOnly toggles, or remote reload happens
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeScript, loadedText === undefined, completionSource]);
+  }, [activeScript, loadedText === undefined, completionSource, readOnly, reloadTick]);
 
   // Jump to line when clicking a Console traceback for an already-open script
   useEffect(() => {
@@ -361,7 +445,22 @@ export default function ScriptEditorDrawer({
           <div className="ed-script-title">
             <Code2 size={16} className="ed-accent-icon" />
             <span>Python Script Editor</span>
-            {!dockedSplit && (
+            {readOnly && <span className="ed-readonly-pill">View Only</span>}
+            {coEditors.length > 0 && (
+              <span
+                className="ed-script-coeditor-pill"
+                style={{ '--peer-color': coEditors[0].color || '#FF5757' }}
+                title={coEditors.map((p) => `${p.name || p.email} (${p.role})`).join(', ')}
+              >
+                <span className="ed-script-coeditor-dot" />
+                <span>
+                  {coEditors.length === 1
+                    ? `${coEditors[0].name || 'Collaborator'} is here`
+                    : `${coEditors.length} collaborators here`}
+                </span>
+              </span>
+            )}
+            {!dockedSplit && coEditors.length === 0 && (
               <span className="ed-script-hint">Hover symbols for docs · F1 or Ctrl+Click to open reference</span>
             )}
           </div>
@@ -410,7 +509,7 @@ export default function ScriptEditorDrawer({
               <BookOpen size={14} />
               <span>Snippets</span>
             </button>
-            {dirtyScripts.length > 1 && (
+            {!readOnly && dirtyScripts.length > 1 && (
               <button
                 type="button"
                 className="ed-btn ed-btn-secondary ed-btn-sm"
@@ -422,16 +521,18 @@ export default function ScriptEditorDrawer({
                 <span>Save All ({dirtyScripts.length})</span>
               </button>
             )}
-            <button
-              type="button"
-              className="ed-btn ed-btn-primary ed-btn-sm"
-              disabled={!activeScript || saving}
-              onClick={handleSave}
-              title="Check syntax, save & reload server (Ctrl+S)"
-            >
-              <Save size={14} />
-              <span>{saving ? 'Saving...' : dirtyMap[activeScript] ? 'Save *' : 'Save'}</span>
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                className="ed-btn ed-btn-primary ed-btn-sm"
+                disabled={!activeScript || saving}
+                onClick={() => handleSave()}
+                title="Check syntax, save & reload server (Ctrl+S)"
+              >
+                <Save size={14} />
+                <span>{saving ? 'Saving...' : dirtyMap[activeScript] ? 'Save *' : 'Save'}</span>
+              </button>
+            )}
             <button
               type="button"
               className="ed-btn ed-btn-ghost ed-btn-icon"
@@ -448,15 +549,17 @@ export default function ScriptEditorDrawer({
           <div className="ed-script-files">
             <div className="ed-script-files-head">
               <span>scripts/</span>
-              <button
-                type="button"
-                className="ed-btn ed-btn-ghost ed-btn-icon"
-                onClick={onCreateScript}
-                title="Create new script"
-                aria-label="Create new script"
-              >
-                <Plus size={14} />
-              </button>
+              {!readOnly && (
+                <button
+                  type="button"
+                  className="ed-btn ed-btn-ghost ed-btn-icon"
+                  onClick={onCreateScript}
+                  title="Create new script"
+                  aria-label="Create new script"
+                >
+                  <Plus size={14} />
+                </button>
+              )}
             </div>
             <div className="ed-script-file-list">
               {scripts.length === 0 ? (
@@ -480,6 +583,31 @@ export default function ScriptEditorDrawer({
 
           {/* CodeMirror canvas */}
           <div className="ed-script-editor-area">
+            {conflict && conflict.name === activeScript && (
+              <div className="ed-script-conflict" role="alert">
+                <AlertCircle size={15} />
+                <span>
+                  <strong>{conflict.name}</strong> was saved by a collaborator since you opened it.
+                </span>
+                <div className="ed-script-conflict-actions">
+                  <button
+                    type="button"
+                    className="ed-btn ed-btn-secondary ed-btn-xs"
+                    onClick={handleReloadConflict}
+                  >
+                    Reload Their Version
+                  </button>
+                  <button
+                    type="button"
+                    className="ed-btn ed-btn-danger ed-btn-xs"
+                    disabled={saving}
+                    onClick={() => handleSave({ force: true })}
+                  >
+                    Overwrite Anyway
+                  </button>
+                </div>
+              </div>
+            )}
             {!activeScript ? (
               <div className="ed-empty-panel">
                 <p>Select a script on the left or create a new one.</p>

@@ -795,3 +795,172 @@ test('Phase 3: game keybinds sync into project.json and client kick/ban/unban mo
     await api('POST', `/projects/${p.id}/server/stop`, { token: alice });
   }
 });
+
+test('Phase 4: collaborators, invite approval, ordered project list, RBAC, script baseHash conflict, and drag locks', async () => {
+  const carol = await account('carol@example.com');
+  const carolOwn = (await api('POST', '/projects', { token: carol, body: { name: 'CarolOwn' } })).json;
+  const collabProj = (await api('POST', '/projects', { token: alice, body: { name: 'TeamArena' } })).json;
+
+  // 1. Shareable invite link with requireApproval = true -> pending does NOT grant access or show in list
+  const invRes = await api('POST', `/projects/${collabProj.id}/invites`, {
+    token: alice,
+    body: { role: 'viewer', requireApproval: true },
+  });
+  assert.equal(invRes.status, 200);
+  const invToken = invRes.json.invite.token;
+
+  const inspectRes = await api('GET', `/projects/invites/${invToken}`, { token: carol });
+  assert.equal(inspectRes.status, 200);
+  assert.equal(inspectRes.json.projectName, 'TeamArena');
+
+  const reqRes = await api('POST', `/projects/invites/${invToken}/accept`, { token: carol });
+  assert.equal(reqRes.status, 200);
+  assert.equal(reqRes.json.status, 'pending');
+
+  // Pending collaborator is hidden from GET /api/projects and blocked from /workspace
+  const carolListPending = (await api('GET', '/projects', { token: carol })).json;
+  assert.equal(carolListPending.length, 1);
+  assert.equal(carolListPending[0].id, carolOwn.id);
+  assert.equal((await api('GET', `/projects/${collabProj.id}/workspace`, { token: carol })).status, 404);
+
+  // 2. Owner approves Carol as viewer -> Carol sees her own project FIRST, then TeamArena
+  const listCollab = (await api('GET', `/projects/${collabProj.id}/collaborators`, { token: alice })).json;
+  const pendingRow = listCollab.collaborators.find((c) => c.email === 'carol@example.com');
+  assert.ok(pendingRow && pendingRow.status === 'pending');
+
+  const approveRes = await api('PATCH', `/projects/${collabProj.id}/collaborators/${pendingRow.id}`, {
+    token: alice,
+    body: { status: 'active' },
+  });
+  assert.equal(approveRes.status, 200);
+
+  const carolListActive = (await api('GET', '/projects', { token: carol })).json;
+  assert.equal(carolListActive.length, 2);
+  assert.equal(carolListActive[0].id, carolOwn.id);
+  assert.equal(carolListActive[0].is_owner, true);
+  assert.equal(carolListActive[1].id, collabProj.id);
+  assert.equal(carolListActive[1].is_owner, false);
+  assert.equal(carolListActive[1].role, 'viewer');
+
+  // 3. Viewer RBAC: can read workspace & assets, cannot mutate scenes/assets/settings/delete
+  const carolWs = await api('GET', `/projects/${collabProj.id}/workspace`, { token: carol });
+  assert.equal(carolWs.status, 200);
+  assert.equal(carolWs.json.role, 'viewer');
+  assert.equal((await api('PUT', `/projects/${collabProj.id}/scenes/main`, {
+    token: carol,
+    body: { scene: scene('Blocked') },
+  })).status, 404);
+  assert.equal((await api('PUT', `/projects/${collabProj.id}/settings`, {
+    token: carol,
+    body: { defaultPlayerPrefab: 'player' },
+  })).status, 404);
+  assert.equal((await api('DELETE', `/projects/${collabProj.id}`, { token: carol })).status, 404);
+
+  // 4. Direct invite by email makes Bob an active editor immediately; editor can save but cannot delete project
+  const bobInv = await api('POST', `/projects/${collabProj.id}/collaborators`, {
+    token: alice,
+    body: { email: 'bob@example.com', role: 'editor' },
+  });
+  assert.equal(bobInv.status, 200);
+  assert.equal(bobInv.json.collaborator.status, 'active');
+
+  const bobSave = await api('PUT', `/projects/${collabProj.id}/scenes/main`, {
+    token: bob,
+    body: { scene: scene('BobEdited') },
+  });
+  assert.equal(bobSave.status, 200);
+  assert.equal((await api('DELETE', `/projects/${collabProj.id}`, { token: bob })).status, 404);
+
+  // 5. Optimistic concurrency (baseHash) on scripts: 409 Conflict unless force: true
+  const sRead = await api('GET', `/projects/${collabProj.id}/scripts/mover.py`, { token: bob });
+  assert.equal(sRead.status, 200);
+  assert.ok(sRead.json.contentHash);
+
+  const aliceEdit = await api('PUT', `/projects/${collabProj.id}/scripts/mover.py`, {
+    token: alice,
+    body: { content: `${sRead.json.content}\n# alice edit\n`, baseHash: sRead.json.contentHash },
+  });
+  assert.equal(aliceEdit.status, 200);
+  assert.notEqual(aliceEdit.json.contentHash, sRead.json.contentHash);
+
+  const bobStale = await api('PUT', `/projects/${collabProj.id}/scripts/mover.py`, {
+    token: bob,
+    body: { content: `${sRead.json.content}\n# bob stale edit\n`, baseHash: sRead.json.contentHash },
+  });
+  assert.equal(bobStale.status, 409);
+  assert.equal(bobStale.json.conflict, true);
+  assert.equal(bobStale.json.currentHash, aliceEdit.json.contentHash);
+
+  const bobForce = await api('PUT', `/projects/${collabProj.id}/scripts/mover.py`, {
+    token: bob,
+    body: { content: `${sRead.json.content}\n# bob forced edit\n`, force: true },
+  });
+  assert.equal(bobForce.status, 200);
+
+  // 6. Socket.IO active drag-lock ("first grab wins") & live collab_op broadcast
+  const joinProj = (tok) => {
+    const s = connect(url, { forceNew: true });
+    sockets.push(s);
+    return new Promise((resolve) => {
+      s.on('joined', (info) => resolve({ socket: s, info }));
+      s.on('error', (error) => resolve({ socket: s, error }));
+      s.on('connect', () => s.emit('join_project', collabProj.id, tok));
+    });
+  };
+  const sAlice = await joinProj(alice);
+  const sBob = await joinProj(bob);
+  const sCarol = await joinProj(carol);
+  assert.equal(sAlice.info.role, 'owner');
+  assert.equal(sBob.info.role, 'editor');
+  assert.equal(sCarol.info.role, 'viewer');
+
+  const lockA = await sAlice.socket.timeout(3000).emitWithAck('lock_entity', {
+    projectId: collabProj.id,
+    sceneName: 'main',
+    editorId: 'ent_box_1',
+  });
+  assert.equal(lockA.ok, true);
+
+  const lockB = await sBob.socket.timeout(3000).emitWithAck('lock_entity', {
+    projectId: collabProj.id,
+    sceneName: 'main',
+    editorId: 'ent_box_1',
+  });
+  assert.equal(lockB.ok, false);
+  assert.equal(lockB.lockedBy.name, 'alice');
+
+  // Viewer cannot lock entities
+  const lockC = await sCarol.socket.timeout(3000).emitWithAck('lock_entity', {
+    projectId: collabProj.id,
+    sceneName: 'main',
+    editorId: 'ent_box_2',
+  });
+  assert.equal(lockC.ok, false);
+
+  // Release lock -> Bob can now grab it and broadcast a live collab_op to Alice
+  sAlice.socket.emit('unlock_entity', { projectId: collabProj.id, editorId: 'ent_box_1' });
+  await new Promise((r) => setTimeout(r, 80));
+  const lockB2 = await sBob.socket.timeout(3000).emitWithAck('lock_entity', {
+    projectId: collabProj.id,
+    sceneName: 'main',
+    editorId: 'ent_box_1',
+  });
+  assert.equal(lockB2.ok, true);
+
+  const opReceived = new Promise((resolve) => sAlice.socket.once('collab_op', resolve));
+  sBob.socket.emit('collab_op', {
+    projectId: collabProj.id,
+    sceneName: 'main',
+    op: { type: 'scene_sync', sceneData: scene('LiveDragged') },
+  });
+  const msg = await opReceived;
+  assert.equal(msg.op.type, 'scene_sync');
+  assert.equal(msg.from.name, 'bob');
+
+  sAlice.socket.close();
+  sBob.socket.close();
+  sCarol.socket.close();
+  if (canHost) {
+    await api('POST', `/projects/${collabProj.id}/server/stop`, { token: alice });
+  }
+});

@@ -11,7 +11,12 @@ const crypto = require('crypto');
 const os = require('os');
 const { uploadsDir } = require('../config');
 const { ASSET_TYPES, isSafeName, isSafeLine } = require('../lib/validate');
+const { requireProjectRole } = require('../lib/access');
 const serverManager = require('../services/serverManager');
+
+function hashContent(text) {
+    return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest('hex').slice(0, 16);
+}
 
 const run = promisify(execFile);
 const MAX_FRAMES = 4096;
@@ -51,13 +56,14 @@ const texturesDirFor = (projectId) => path.join(uploadsDir, projectId, 'textures
 
 router.use(authenticateToken);
 
-// Middleware to check project ownership
+// Middleware to check project role (GET = viewer+, write = editor+)
 const checkProjectOwnership = (req, res, next) => {
     const projectId = req.params.projectId;
+    const minRole = req.method === 'GET' ? 'viewer' : 'editor';
     try {
-        const stmt = db.prepare('SELECT id FROM projects WHERE id = ? AND owner_id = ?');
-        const project = stmt.get(projectId, req.user.id);
-        if (!project) return res.status(404).json({ error: "Project not found or unauthorized" });
+        const access = requireProjectRole(projectId, req.user.id, minRole);
+        if (!access) return res.status(404).json({ error: "Project not found or unauthorized" });
+        req.projectAccess = access;
         next();
     } catch (err) {
         res.status(500).json({ error: "Server error" });
@@ -404,10 +410,10 @@ router.get('/:projectId/:type/:name', checkProjectOwnership, (req, res) => {
             });
             return res.json({ name, ...data });
         } else if (type === 'scripts') {
-            return res.json({ name, content: row.content, classes: parsePythonScriptMeta(row.content) });
+            return res.json({ name, content: row.content, contentHash: hashContent(row.content), classes: parsePythonScriptMeta(row.content) });
         }
         
-        res.json({ name, content: row.content });
+        res.json({ name, content: row.content, contentHash: hashContent(row.content) });
     } catch (err) {
         res.status(500).json({ error: "Server error" });
     }
@@ -498,11 +504,21 @@ router.put('/:projectId/:type/:name', checkProjectOwnership, (req, res) => {
     }
 
     try {
+        const existing = db.prepare('SELECT content FROM assets_text WHERE project_id = ? AND type = ? AND name = ?').get(projectId, type, name);
+        if (!existing) return res.status(404).json({ error: "Asset not found" });
+        const currentHash = hashContent(existing.content);
+        if (typeof body.baseHash === 'string' && body.baseHash && !body.force && body.baseHash !== currentHash) {
+            return res.status(409).json({
+                error: "This file was updated by another collaborator.",
+                conflict: true,
+                currentContent: existing.content,
+                currentHash,
+            });
+        }
         const stmt = db.prepare('UPDATE assets_text SET content = ? WHERE project_id = ? AND type = ? AND name = ?');
-        const info = stmt.run(content, projectId, type, name);
-        if (info.changes === 0) return res.status(404).json({ error: "Asset not found" });
+        stmt.run(content, projectId, type, name);
         serverManager.reloadServer(req.params.projectId);
-        res.json({ status: "ok", name });
+        res.json({ status: "ok", name, contentHash: hashContent(content) });
     } catch (err) {
         res.status(500).json({ error: "Server error" });
     }

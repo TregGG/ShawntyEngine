@@ -13,6 +13,9 @@ struct CloudProject {
     std::string joinCode;
     std::string address;
     std::string createdAt;
+    std::string role = "owner";
+    std::string ownerEmail;
+    bool isOwner = true;
     int assetCount = 0;
     int playerCount = 0;
     bool running = false;

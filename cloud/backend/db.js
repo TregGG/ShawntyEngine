@@ -60,7 +60,33 @@ db.exec(`
     UNIQUE(project_id, ip)
   );
 
+  CREATE TABLE IF NOT EXISTS project_collaborators (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    role TEXT NOT NULL DEFAULT 'editor',
+    status TEXT NOT NULL DEFAULT 'active',
+    invited_by INTEGER,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(project_id) REFERENCES projects(id),
+    FOREIGN KEY(user_id) REFERENCES users(id),
+    UNIQUE(project_id, user_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS project_invites (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL,
+    token TEXT UNIQUE NOT NULL,
+    role TEXT NOT NULL DEFAULT 'editor',
+    require_approval INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(project_id) REFERENCES projects(id)
+  );
+
   CREATE INDEX IF NOT EXISTS idx_projects_server_token ON projects(server_token);
+  CREATE INDEX IF NOT EXISTS idx_collab_user ON project_collaborators(user_id, status);
+  CREATE INDEX IF NOT EXISTS idx_collab_project ON project_collaborators(project_id, status);
 `);
 
 if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'token_version')) {

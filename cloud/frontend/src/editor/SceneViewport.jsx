@@ -125,6 +125,16 @@ export default function SceneViewport({
   liveSnapshot = null,
   spriteCache,
   editingPrefab,
+  readOnly = false,
+  currentScene = 'main',
+  collabPeers = [],
+  collabCursors = {},
+  entityLocks = {},
+  selfSocketId = null,
+  onCursorMove,
+  onLockEntity,
+  onUnlockEntity,
+  onLockDenied,
 }) {
   const canvasRef = useRef(null);
   const [cursorWorld, setCursorWorld] = useState({ x: 0, y: 0 });
@@ -136,6 +146,70 @@ export default function SceneViewport({
   const [animTime, setAnimTime] = useState(0);
   const interactionRef = useRef(null);
   const spaceDownRef = useRef(false);
+  const lastCursorEmitRef = useRef(0);
+  const lockRefreshRef = useRef(null);
+
+  const releaseActiveLocks = useCallback(() => {
+    if (lockRefreshRef.current) {
+      clearInterval(lockRefreshRef.current);
+      lockRefreshRef.current = null;
+    }
+    const act = interactionRef.current;
+    if (act?.lockedIds?.length) {
+      act.lockedIds = [];
+      onUnlockEntity?.();
+    }
+  }, [onUnlockEntity]);
+
+  useEffect(() => () => {
+    if (lockRefreshRef.current) clearInterval(lockRefreshRef.current);
+  }, []);
+
+  const tryAcquireLocks = (targetEntities) => {
+    if (editingPrefab) return [];
+    const list = (targetEntities || []).filter((ent) => ent?.editorId);
+    for (const ent of list) {
+      const existing = entityLocks?.[ent.editorId];
+      if (existing && existing.socketId !== selfSocketId) {
+        onLockDenied?.(existing, ent.name || 'Entity');
+        return null;
+      }
+    }
+    const ids = list.map((ent) => ent.editorId);
+    if (ids.length === 0 || !onLockEntity) return ids;
+
+    for (const ent of list) {
+      Promise.resolve(onLockEntity(ent.editorId)).then((res) => {
+        if (res && res.ok === false && res.lockedBy) {
+          // Another collaborator won the race on the server: abort active drag cleanly
+          if (interactionRef.current?.lockedIds?.includes(ent.editorId)) {
+            if (lockRefreshRef.current) {
+              clearInterval(lockRefreshRef.current);
+              lockRefreshRef.current = null;
+            }
+            interactionRef.current = null;
+            setRotatingDeg(null);
+            setGuides([]);
+            onUnlockEntity?.();
+          }
+          onLockDenied?.(res.lockedBy, ent.name || 'Entity');
+        }
+      });
+    }
+
+    if (lockRefreshRef.current) clearInterval(lockRefreshRef.current);
+    lockRefreshRef.current = setInterval(() => {
+      const cur = interactionRef.current;
+      if (!cur?.lockedIds?.length) {
+        clearInterval(lockRefreshRef.current);
+        lockRefreshRef.current = null;
+        return;
+      }
+      for (const id of cur.lockedIds) onLockEntity(id);
+    }, 2500);
+
+    return ids;
+  };
 
   // Lightweight Viewport Animation Preview loop when gizmos.animate is enabled
   useEffect(() => {
@@ -686,6 +760,53 @@ export default function SceneViewport({
         ctx.textBaseline = 'bottom';
         ctx.fillText(entity.name || 'Entity', rect.x + rect.w / 2, rect.y - 5);
       }
+
+      // Remote collaborator lock or selection indicator
+      if (!uiMode && !editingPrefab && entity.editorId) {
+        const lock = entityLocks?.[entity.editorId];
+        const isRemoteLock = lock && lock.socketId !== selfSocketId;
+        const selectingPeer = !isRemoteLock
+          ? (collabPeers || []).find(
+              (p) =>
+                p.socketId !== selfSocketId
+                && p.sceneName === currentScene
+                && Array.isArray(p.selectedIds)
+                && p.selectedIds.includes(entity.editorId)
+            )
+          : null;
+        const badgeOwner = isRemoteLock ? lock : selectingPeer;
+        if (badgeOwner) {
+          const peerColor = badgeOwner.color || '#FF5757';
+          ctx.save();
+          ctx.translate(cx, cy);
+          if (rot) ctx.rotate(-rot);
+          ctx.strokeStyle = peerColor;
+          ctx.lineWidth = isRemoteLock ? 2.5 : 1.5;
+          if (!isRemoteLock) ctx.setLineDash([5, 4]);
+          ctx.strokeRect(-rect.w / 2 - 3, -rect.h / 2 - 3, rect.w + 6, rect.h + 6);
+          ctx.restore();
+
+          const pillText = isRemoteLock
+            ? `${badgeOwner.name || 'Peer'} (editing)`
+            : (badgeOwner.name || 'Peer');
+          ctx.save();
+          ctx.font = '600 10px Inter, system-ui, sans-serif';
+          const tw = ctx.measureText(pillText).width;
+          const pw = tw + 12;
+          const ph = 18;
+          const px = rect.x + rect.w / 2 - pw / 2;
+          const py = rect.y - ph - (gizmos.names ? 18 : 6);
+          ctx.fillStyle = peerColor;
+          ctx.beginPath();
+          ctx.roundRect(px, py, pw, ph, 9);
+          ctx.fill();
+          ctx.fillStyle = '#100E0F';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(pillText, px + pw / 2, py + ph / 2 + 0.5);
+          ctx.restore();
+        }
+      }
     }
 
     // Unity-style Move Gizmo X (Red) and Y (Green) arrows at selection centroid
@@ -910,13 +1031,60 @@ export default function SceneViewport({
         }
       }
     }
+
+    // Remote collaborators' live 2D world cursors
+    if (!editingPrefab && collabCursors) {
+      const now = Date.now();
+      for (const [sid, cur] of Object.entries(collabCursors)) {
+        if (!cur || sid === selfSocketId) continue;
+        if (cur.sceneName && cur.sceneName !== currentScene) continue;
+        if (cur.x == null || cur.y == null) continue;
+        if (cur.ts && now - cur.ts > 6000) continue;
+        const pt = worldToScreen(cur.x, cur.y, w, h);
+        if (pt.x < -40 || pt.y < -40 || pt.x > w + 40 || pt.y > h + 40) continue;
+        const peerColor = cur.color || '#FF5757';
+        const alpha = cur.ts && now - cur.ts > 4000 ? Math.max(0.2, 1 - (now - cur.ts - 4000) / 2000) : 1;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(pt.x, pt.y);
+        // Pointer arrow
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, 15);
+        ctx.lineTo(4.5, 11.5);
+        ctx.lineTo(10.5, 11.5);
+        ctx.closePath();
+        ctx.fillStyle = peerColor;
+        ctx.fill();
+        ctx.strokeStyle = '#100E0F';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Name pill
+        const label = cur.name || 'Peer';
+        ctx.font = '600 10px Inter, system-ui, sans-serif';
+        const lw = ctx.measureText(label).width;
+        const bx = 11;
+        const by = 11;
+        ctx.fillStyle = peerColor;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, lw + 10, 17, 6);
+        ctx.fill();
+        ctx.fillStyle = '#100E0F';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, bx + 5, by + 9);
+        ctx.restore();
+      }
+    }
   }, [
     entities, uiElements, sceneCamera, spawnPosition, selected, camera, uiMode,
     tool, brushAsset, editCollider, gridStep, gizmos, liveWatch, liveSnapshot,
     animTime, editingPrefab, rotatingDeg,
     marquee, guides, cursorWorld, worldToScreen, screenToWorld, entityRectToScreen,
     colliderRectToScreen, cameraRectToScreen, uiRectToScreen, getSelectionCentroid,
-    snap, spriteCache,
+    snap, spriteCache, collabPeers, collabCursors, entityLocks, selfSocketId, currentScene,
   ]);
 
   useEffect(() => { render(); }, [render]);
@@ -957,7 +1125,7 @@ export default function SceneViewport({
     const world = screenToWorld(sx, sy, w, h);
 
     // Tile Paint Brush mode
-    if (!uiMode && !editingPrefab && tool === 'brush' && !spaceDownRef.current) {
+    if (!readOnly && !uiMode && !editingPrefab && tool === 'brush' && !spaceDownRef.current) {
       if (e.button === 0) {
         onPaintAt?.([snap(world.x), snap(world.y)]);
         interactionRef.current = { kind: 'brush-paint' };
@@ -993,7 +1161,7 @@ export default function SceneViewport({
     // UI Canvas Mode
     if (uiMode && !editingPrefab) {
       const flat = flattenUiTree(uiElements || []);
-      if (selected?.type === 'ui' && selected.path) {
+      if (!readOnly && selected?.type === 'ui' && selected.path) {
         const hit = flat.find((f) => pathsEqual(f.path, selected.path));
         if (hit) {
           const rect = uiRectToScreen(hit.absPos, hit.el.size || [160, 48], w, h);
@@ -1019,6 +1187,7 @@ export default function SceneViewport({
         const rect = uiRectToScreen(item.absPos, item.el.size || [160, 48], w, h);
         if (sx >= rect.x && sx <= rect.x + rect.w && sy >= rect.y && sy <= rect.y + rect.h) {
           onSelect({ type: 'ui', path: item.path });
+          if (readOnly) return;
           interactionRef.current = {
             kind: 'move-ui',
             path: item.path,
@@ -1038,12 +1207,14 @@ export default function SceneViewport({
     const selIndices = getSelectedIndices(selected);
 
     // 1. Visual Collider Edit handles
-    if (editCollider && selIndices.length === 1 && entities[selIndices[0]]?.components?.collider && !entities[selIndices[0]]._locked) {
+    if (!readOnly && editCollider && selIndices.length === 1 && entities[selIndices[0]]?.components?.collider && !entities[selIndices[0]]._locked) {
       const ent = entities[selIndices[0]];
       const rect = entityRectToScreen(ent, w, h);
       const cRect = colliderRectToScreen(ent, rect, w, h);
       const handle = hitTestHandles(sx, sy, getRotatedCorners(cRect, 0));
       if (handle) {
+        const lockedIds = tryAcquireLocks([ent]);
+        if (!lockedIds) return;
         const col = ent.components.collider;
         const origSize = col.autoBounds === false ? [...(col.localSize || rect.size)] : [...rect.size];
         const origOff = col.autoBounds === false ? [...(col.localOffset || [0, 0])] : [0, 0];
@@ -1054,6 +1225,7 @@ export default function SceneViewport({
           startWorld: world,
           origOff,
           origSize,
+          lockedIds,
           undoCaptured: false,
         };
         return;
@@ -1061,13 +1233,15 @@ export default function SceneViewport({
     }
 
     // 2. Move Gizmo X / Y axis arrows
-    if (tool === 'move' && !editCollider && selIndices.length > 0) {
+    if (!readOnly && tool === 'move' && !editCollider && selIndices.length > 0) {
       const unlocked = selIndices.filter((i) => entities[i] && !entities[i]._locked);
       const c = unlocked.length > 0 ? getSelectionCentroid(unlocked, w, h) : null;
       if (c) {
         const onXAxis = sx >= c.x + 8 && sx <= c.x + AXIS_LEN + 12 && Math.abs(sy - c.y) <= 9;
         const onYAxis = sy <= c.y - 8 && sy >= c.y - AXIS_LEN - 12 && Math.abs(sx - c.x) <= 9;
         if (onXAxis || onYAxis) {
+          const lockedIds = tryAcquireLocks(unlocked.map((i) => entities[i]));
+          if (!lockedIds) return;
           const origPositions = new Map(unlocked.map((i) => [i, [...(entities[i].components?.transform?.position || [0, 0])]]));
           interactionRef.current = {
             kind: 'move-entities',
@@ -1077,6 +1251,7 @@ export default function SceneViewport({
             cloned: false,
             startWorld: world,
             origPositions,
+            lockedIds,
             undoCaptured: false,
           };
           return;
@@ -1085,7 +1260,7 @@ export default function SceneViewport({
     }
 
     // 3. Selected camera resize handles
-    if (!editingPrefab && gizmos.camera && selected?.type === 'camera') {
+    if (!readOnly && !editingPrefab && gizmos.camera && selected?.type === 'camera') {
       const cr = cameraRectToScreen(w, h);
       const handle = hitTestHandles(sx, sy, getRotatedCorners(cr, 0));
       if (handle) {
@@ -1105,6 +1280,7 @@ export default function SceneViewport({
       const cr = cameraRectToScreen(w, h);
       if (sx >= cr.pill.x && sx <= cr.pill.x + cr.pill.w && sy >= cr.pill.y && sy <= cr.pill.y + cr.pill.h) {
         onSelect({ type: 'camera' });
+        if (readOnly) return;
         interactionRef.current = {
           kind: 'move-camera',
           startWorld: world,
@@ -1116,7 +1292,7 @@ export default function SceneViewport({
     }
 
     // 5. Single selected entity's raycast tip, rotation & rotated resize handles
-    if (selIndices.length === 1 && entities[selIndices[0]] && !entities[selIndices[0]]._locked && !editCollider) {
+    if (!readOnly && selIndices.length === 1 && entities[selIndices[0]] && !entities[selIndices[0]]._locked && !editCollider) {
       const idx = selIndices[0];
       const entity = entities[idx];
       const rect = entityRectToScreen(entity, w, h);
@@ -1138,12 +1314,15 @@ export default function SceneViewport({
           const startW = [ePos[0] + ox, ePos[1] + oy];
           const p1 = worldToScreen(startW[0] + dx * rLen, startW[1] + dy * rLen, w, h);
           if (Math.hypot(sx - p1.x, sy - p1.y) <= 10) {
+            const lockedIds = tryAcquireLocks([entity]);
+            if (!lockedIds) return;
             interactionRef.current = {
               kind: 'drag-raycast',
               index: idx,
               rayIndex: ri,
               originWorld: startW,
               rot: useRot,
+              lockedIds,
               undoCaptured: false,
             };
             return;
@@ -1157,11 +1336,14 @@ export default function SceneViewport({
         const radius = Math.max(rect.w, rect.h) * 0.5 + 18;
         const onRing = tool === 'rotate' && Math.abs(Math.hypot(sx - rotHandle.cx, sy - rotHandle.cy) - radius) <= 10;
         if (onKnob || onRing) {
+          const lockedIds = tryAcquireLocks([entity]);
+          if (!lockedIds) return;
           setRotatingDeg(Math.round((rot * 180) / Math.PI));
           interactionRef.current = {
             kind: 'rotate-entity',
             index: idx,
             centerWorld: { x: rect.pos[0], y: rect.pos[1] },
+            lockedIds,
             undoCaptured: false,
           };
           return;
@@ -1171,6 +1353,8 @@ export default function SceneViewport({
       if (tool === 'move' || tool === 'scale') {
         const handle = hitTestHandles(sx, sy, getRotatedCorners(rect, rot));
         if (handle) {
+          const lockedIds = tryAcquireLocks([entity]);
+          if (!lockedIds) return;
           interactionRef.current = {
             kind: 'resize-entity',
             index: idx,
@@ -1179,6 +1363,7 @@ export default function SceneViewport({
             startWorld: world,
             origPos: [...rect.pos],
             origSize: [...rect.size],
+            lockedIds,
             undoCaptured: false,
           };
           return;
@@ -1192,6 +1377,7 @@ export default function SceneViewport({
       const spScreen = worldToScreen(sp[0], sp[1], w, h);
       if (Math.hypot(sx - spScreen.x, sy - spScreen.y) <= 15) {
         onSelect({ type: 'spawn' });
+        if (readOnly) return;
         interactionRef.current = {
           kind: 'move-spawn',
           startWorld: world,
@@ -1226,7 +1412,10 @@ export default function SceneViewport({
           nextSel = [index];
           onSelect(makeEntitySelection(nextSel));
         }
+        if (readOnly) return;
         const unlocked = nextSel.filter((i) => entities[i] && !entities[i]._locked);
+        const lockedIds = tryAcquireLocks(unlocked.map((i) => entities[i]));
+        if (!lockedIds) return;
         const origPositions = new Map(unlocked.map((i) => [i, [...(entities[i].components?.transform?.position || [0, 0])]]));
         interactionRef.current = {
           kind: 'move-entities',
@@ -1236,6 +1425,7 @@ export default function SceneViewport({
           cloned: false,
           startWorld: world,
           origPositions,
+          lockedIds,
           undoCaptured: false,
         };
         return;
@@ -1251,6 +1441,7 @@ export default function SceneViewport({
       const onCenter = Math.abs(sx - (cr.x + cr.w / 2)) <= 10 && Math.abs(sy - (cr.y + cr.h / 2)) <= 10;
       if (onVert || onHoriz || onCenter) {
         onSelect({ type: 'camera' });
+        if (readOnly) return;
         interactionRef.current = {
           kind: 'move-camera',
           startWorld: world,
@@ -1281,6 +1472,14 @@ export default function SceneViewport({
     const h = canvas.clientHeight;
     const world = screenToWorld(sx, sy, w, h);
     setCursorWorld(world);
+
+    if (!editingPrefab && onCursorMove) {
+      const now = performance.now();
+      if (now - lastCursorEmitRef.current >= 50) {
+        lastCursorEmitRef.current = now;
+        onCursorMove(world.x, world.y);
+      }
+    }
 
     const act = interactionRef.current;
     if (!act) return;
@@ -1534,7 +1733,7 @@ export default function SceneViewport({
     }
 
     // Quick right-click (without panning) opens Viewport Context Menu
-    if (act?.kind === 'pan' && act.button === 2 && !act.moved && !uiMode && !editingPrefab && canvas && e) {
+    if (!readOnly && act?.kind === 'pan' && act.button === 2 && !act.moved && !uiMode && !editingPrefab && canvas && e) {
       const box = canvas.getBoundingClientRect();
       const world = screenToWorld(act.sx, act.sy, canvas.clientWidth, canvas.clientHeight);
       setCtxMenu({
@@ -1544,6 +1743,7 @@ export default function SceneViewport({
       });
     }
 
+    releaseActiveLocks();
     interactionRef.current = null;
     setRotatingDeg(null);
     setMarquee(null);
@@ -1580,6 +1780,7 @@ export default function SceneViewport({
   const handleDrop = (e) => {
     e.preventDefault();
     setIsDragOver(false);
+    if (readOnly) return;
     const raw = e.dataTransfer.getData('application/x-shawnty-asset');
     if (!raw || !onDropAsset) return;
     try {

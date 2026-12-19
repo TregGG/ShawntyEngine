@@ -18,8 +18,10 @@ import {
   RefreshCw,
   Loader2,
   ExternalLink,
+  Users,
 } from 'lucide-react';
 import BrandMark from '../components/BrandMark';
+import ShareModal from '../editor/ShareModal';
 
 const GITHUB_URL = 'https://github.com/TregGG/ShawntyEngine';
 
@@ -100,6 +102,9 @@ const Dashboard = () => {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Share / collaborators modal
+  const [shareTarget, setShareTarget] = useState(null);
+
   const navigate = useNavigate();
 
   const handleLogout = useCallback(async () => {
@@ -172,15 +177,31 @@ const Dashboard = () => {
     [projects]
   );
 
+  const collabCount = useMemo(
+    () => (projects ? projects.filter((p) => p.is_owner === false).length : 0),
+    [projects]
+  );
+
   const filteredProjects = useMemo(() => {
     if (!projects) return [];
     const q = search.trim().toLowerCase();
     return projects.filter((p) => {
       if (activeTab === 'live' && !p.running) return false;
+      if (activeTab === 'shared' && p.is_owner !== false) return false;
       if (q && !(p.name || '').toLowerCase().includes(q)) return false;
       return true;
     });
   }, [projects, activeTab, search]);
+
+  const ownedProjects = useMemo(
+    () => filteredProjects.filter((p) => p.is_owner !== false),
+    [filteredProjects]
+  );
+
+  const sharedProjects = useMemo(
+    () => filteredProjects.filter((p) => p.is_owner === false),
+    [filteredProjects]
+  );
 
   const openCreateModal = (presetTemplate = 'platformer') => {
     setErrorMsg('');
@@ -382,6 +403,15 @@ const Dashboard = () => {
           <button
             type="button"
             role="tab"
+            aria-selected={activeTab === 'shared'}
+            className={`tf-tab${activeTab === 'shared' ? ' is-active' : ''}`}
+            onClick={() => setActiveTab('shared')}
+          >
+            Collaborations ({collabCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeTab === 'templates'}
             className={`tf-tab${activeTab === 'templates' ? ' is-active' : ''}`}
             onClick={() => setActiveTab('templates')}
@@ -455,83 +485,147 @@ const Dashboard = () => {
                 )}
               </section>
             ) : (
-              <section aria-label="Active projects" className="tf-proj-grid">
-                {filteredProjects.map((project, index) => (
-                  <article key={project.id} className="tf-proj-card">
-                    <div className="tf-proj-top">
-                      <header className="tf-proj-head">
-                        <div className="tf-proj-meta">
-                          <h2 title={project.name}>{project.name}</h2>
-                          <p className="tf-mono tf-tabular tf-proj-sub">
-                            <span>Created {formatDate(project.created_at)}</span>
-                            {typeof project.asset_count === 'number' && (
-                              <>
-                                <span>•</span>
-                                <span>{project.asset_count} {project.asset_count === 1 ? 'asset' : 'assets'}</span>
-                              </>
-                            )}
-                            {project.running && project.join_code && (
-                              <>
-                                <span>•</span>
-                                <span className="tf-teal">{project.join_code}</span>
-                              </>
-                            )}
-                          </p>
-                        </div>
+              <>
+                {ownedProjects.length > 0 && (
+                  <section aria-label="My projects" className="tf-proj-section">
+                    {sharedProjects.length > 0 && <h2 className="tf-group-heading">My Projects</h2>}
+                    <div className="tf-proj-grid">
+                      {ownedProjects.map((project, index) => (
+                        <article key={project.id} className="tf-proj-card">
+                          <div className="tf-proj-top">
+                            <header className="tf-proj-head">
+                              <div className="tf-proj-meta">
+                                <h2 title={project.name}>{project.name}</h2>
+                                <p className="tf-mono tf-tabular tf-proj-sub">
+                                  <span>Created {formatDate(project.created_at)}</span>
+                                  {typeof project.asset_count === 'number' && (
+                                    <>
+                                      <span>•</span>
+                                      <span>{project.asset_count} {project.asset_count === 1 ? 'asset' : 'assets'}</span>
+                                    </>
+                                  )}
+                                  {project.running && project.join_code && (
+                                    <>
+                                      <span>•</span>
+                                      <span className="tf-teal">{project.join_code}</span>
+                                    </>
+                                  )}
+                                </p>
+                              </div>
 
-                        <div className="tf-proj-badges">
-                          <span className={`tf-status-chip tf-mono ${project.running ? 'is-running' : ''}`}>
-                            {project.running ? 'Running' : 'Idle'}
-                          </span>
-                          <button
-                            type="button"
-                            className="tf-icon-btn"
-                            onClick={() => openRenameModal(project)}
-                            title="Rename project"
-                            aria-label={`Rename ${project.name}`}
-                          >
-                            <Pencil size={15} strokeWidth={1.5} aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            className="tf-icon-btn danger"
-                            onClick={() => { setErrorMsg(''); setDeleteTarget(project); }}
-                            title="Delete project"
-                            aria-label={`Delete ${project.name}`}
-                          >
-                            <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
-                          </button>
-                        </div>
-                      </header>
+                              <div className="tf-proj-badges">
+                                <span className={`tf-status-chip tf-mono ${project.running ? 'is-running' : ''}`}>
+                                  {project.running ? 'Running' : 'Idle'}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="tf-icon-btn"
+                                  onClick={() => setShareTarget(project)}
+                                  title="Share & Collaborators"
+                                  aria-label={`Share ${project.name}`}
+                                >
+                                  <Users size={15} strokeWidth={1.5} aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="tf-icon-btn"
+                                  onClick={() => openRenameModal(project)}
+                                  title="Rename project"
+                                  aria-label={`Rename ${project.name}`}
+                                >
+                                  <Pencil size={15} strokeWidth={1.5} aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="tf-icon-btn danger"
+                                  onClick={() => { setErrorMsg(''); setDeleteTarget(project); }}
+                                  title="Delete project"
+                                  aria-label={`Delete ${project.name}`}
+                                >
+                                  <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
+                                </button>
+                              </div>
+                            </header>
 
-                      <div className="tf-token-row">
-                        <span className="tf-token-lbl tf-mono">Token</span>
-                        <code className="tf-mono">{project.server_token}</code>
-                        <button
-                          type="button"
-                          onClick={() => copyToClipboard(project)}
-                          title={copiedId === project.id ? 'Copied' : 'Copy server token'}
-                          aria-label={`Copy server token for ${project.name}`}
-                        >
-                          {copiedId === project.id
-                            ? <Check size={14} strokeWidth={1.75} className="tf-teal" aria-hidden="true" />
-                            : <Copy size={14} strokeWidth={1.5} aria-hidden="true" />}
-                        </button>
-                      </div>
+                            {project.server_token && (
+                              <div className="tf-token-row">
+                                <span className="tf-token-lbl tf-mono">Token</span>
+                                <code className="tf-mono">{project.server_token}</code>
+                                <button
+                                  type="button"
+                                  onClick={() => copyToClipboard(project)}
+                                  title={copiedId === project.id ? 'Copied' : 'Copy server token'}
+                                  aria-label={`Copy server token for ${project.name}`}
+                                >
+                                  {copiedId === project.id
+                                    ? <Check size={14} strokeWidth={1.75} className="tf-teal" aria-hidden="true" />
+                                    : <Copy size={14} strokeWidth={1.5} aria-hidden="true" />}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          <footer className="tf-proj-foot">
+                            <span className="tf-mono tf-muted">main.scene</span>
+                            <Link
+                              to={`/editor/${project.id}`}
+                              className={project.running || index === 0 ? 'tf-btn-primary tf-btn-sm' : 'tf-btn-secondary tf-btn-sm'}
+                            >
+                              <span>Open in Editor</span>
+                            </Link>
+                          </footer>
+                        </article>
+                      ))}
                     </div>
+                  </section>
+                )}
 
-                    <footer className="tf-proj-foot">
-                      <span className="tf-mono tf-muted">main.scene</span>
-                      <Link
-                        to={`/editor/${project.id}`}
-                        className={project.running || index === 0 ? 'tf-btn-primary tf-btn-sm' : 'tf-btn-secondary tf-btn-sm'}
-                      >
-                        <span>Open in Editor</span>
-                      </Link>
-                    </footer>
-                  </article>
-                ))}
-              </section>
+                {sharedProjects.length > 0 && (
+                  <section aria-label="Collaborations" className="tf-proj-section">
+                    <h2 className="tf-group-heading">Collaborations</h2>
+                    <div className="tf-proj-grid">
+                      {sharedProjects.map((project) => (
+                        <article key={project.id} className="tf-proj-card">
+                          <div className="tf-proj-top">
+                            <header className="tf-proj-head">
+                              <div className="tf-proj-meta">
+                                <h2 title={project.name}>{project.name}</h2>
+                                <p className="tf-mono tf-tabular tf-proj-sub">
+                                  <span>By {project.owner_email || 'Owner'}</span>
+                                  <span>•</span>
+                                  <span className="tf-sky">{project.role === 'viewer' ? 'Viewer' : 'Editor'}</span>
+                                  {project.running && project.join_code && (
+                                    <>
+                                      <span>•</span>
+                                      <span className="tf-teal">{project.join_code}</span>
+                                    </>
+                                  )}
+                                </p>
+                              </div>
+
+                              <div className="tf-proj-badges">
+                                <span className={`tf-status-chip tf-mono ${project.running ? 'is-running' : ''}`}>
+                                  {project.running ? 'Running' : 'Idle'}
+                                </span>
+                              </div>
+                            </header>
+                          </div>
+
+                          <footer className="tf-proj-foot">
+                            <span className="tf-mono tf-muted">Shared project</span>
+                            <Link
+                              to={`/editor/${project.id}`}
+                              className={project.running ? 'tf-btn-primary tf-btn-sm' : 'tf-btn-secondary tf-btn-sm'}
+                            >
+                              <span>{project.role === 'viewer' ? 'View Project' : 'Open in Editor'}</span>
+                            </Link>
+                          </footer>
+                        </article>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </>
             )}
           </>
         )}
@@ -560,6 +654,14 @@ const Dashboard = () => {
           </div>
         </section>
       </main>
+
+      {/* Share & Collaborators Modal */}
+      <ShareModal
+        open={Boolean(shareTarget)}
+        onClose={() => setShareTarget(null)}
+        projectId={shareTarget?.id}
+        projectName={shareTarget?.name}
+      />
 
       {/* Create Project Modal */}
       {createOpen && (

@@ -376,6 +376,9 @@ void CloudClient::FetchProjectsAsync(const std::string& apiUrl, const std::strin
                     p.address = item["address"].get<std::string>();
                 }
                 p.createdAt = item.value("created_at", "");
+                p.role = item.value("role", "owner");
+                p.ownerEmail = item.value("owner_email", "");
+                p.isOwner = item.value("is_owner", true);
                 p.assetCount = item.value("asset_count", 0);
                 p.playerCount = item.value("player_count", 0);
                 p.running = item.value("running", false);

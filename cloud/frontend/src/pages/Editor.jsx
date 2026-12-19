@@ -35,6 +35,7 @@ import SpriteAnimModal from '../editor/SpriteAnimModal';
 import ConfirmModal from '../editor/ConfirmModal';
 import CommandPalette from '../editor/CommandPalette';
 import DocsDrawer from '../editor/DocsDrawer';
+import ShareModal from '../editor/ShareModal';
 import { DOCS_ENTRIES } from '../editor/docsData';
 import '../editor/editor.css';
 
@@ -125,6 +126,7 @@ export default function Editor() {
   const [activeScript, setActiveScript] = useState(null);
   const [scriptJump, setScriptJump] = useState(null); // { name, line, ts }
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [docsOpen, setDocsOpen] = useState(false);
@@ -153,6 +155,23 @@ export default function Editor() {
   const [liveWatch, setLiveWatch] = useState(false);
   const [liveSnapshot, setLiveSnapshot] = useState(null);
   const lastAddressRef = useRef(null);
+
+  // Live Collaboration state (Phase 4)
+  const [projectRole, setProjectRole] = useState('owner');
+  const [collabPeers, setCollabPeers] = useState([]);
+  const [entityLocks, setEntityLocks] = useState({});
+  const [collabCursors, setCollabCursors] = useState({});
+  const [remoteScriptNotice, setRemoteScriptNotice] = useState(null);
+  const isViewer = projectRole === 'viewer';
+  const currentSceneRef = useRef(currentScene);
+  currentSceneRef.current = currentScene;
+  const editingPrefabRef = useRef(editingPrefab);
+  editingPrefabRef.current = editingPrefab;
+  const isViewerRef = useRef(isViewer);
+  isViewerRef.current = isViewer;
+  const docBroadcastRef = useRef(null); // 'sync' | 'live' | null
+  const lastLiveEmitRef = useRef(0);
+  const liveEmitTimerRef = useRef(null);
 
   const showToast = useCallback((text, kind = 'info') => {
     setToast({ text, kind });
@@ -207,8 +226,19 @@ export default function Editor() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [dirty]);
 
-  // Socket connection for live game server status + logs + Live Watch
-  const { connected, joinProject, setLiveWatch: emitLiveWatch, sendUpdate } = useSocket(null, {
+  // Socket connection for live game server status + logs + Live Watch + Collaboration
+  const {
+    connected,
+    selfSocketId,
+    joinProject,
+    setLiveWatch: emitLiveWatch,
+    sendUpdate,
+    sendCursor,
+    sendPresence,
+    lockEntity,
+    unlockEntity,
+    sendCollabOp,
+  } = useSocket(null, {
     onAddress: (address) => {
       if (address === lastAddressRef.current) return;
       lastAddressRef.current = address;
@@ -231,6 +261,70 @@ export default function Editor() {
     onClients: (clients) => {
       setConnectedClients(Array.isArray(clients) ? clients : []);
     },
+    onJoinedMeta: (meta) => {
+      if (meta?.role) setProjectRole(meta.role);
+    },
+    onCollabPeers: (peers) => {
+      const list = Array.isArray(peers) ? peers : [];
+      setCollabPeers(list);
+      const activeIds = new Set(list.map((p) => p.socketId));
+      setCollabCursors((prev) => {
+        const next = {};
+        let changed = false;
+        for (const [sid, cur] of Object.entries(prev)) {
+          if (activeIds.has(sid)) next[sid] = cur;
+          else changed = true;
+        }
+        return changed ? next : prev;
+      });
+    },
+    onCollabLocks: (locks) => {
+      setEntityLocks(locks && typeof locks === 'object' ? locks : {});
+    },
+    onCollabCursor: (cur) => {
+      if (!cur?.socketId) return;
+      setCollabCursors((prev) => ({
+        ...prev,
+        [cur.socketId]: { ...cur, ts: Date.now() },
+      }));
+    },
+    onCollabOp: (msg) => {
+      const op = msg?.op;
+      const from = msg?.from;
+      const msgScene = msg?.sceneName;
+      if (!op || typeof op !== 'object') return;
+      if (op.type === 'script_saved' && op.scriptName) {
+        setRemoteScriptNotice({ name: op.scriptName, byName: from?.name, ts: Date.now() });
+        return;
+      }
+      if (editingPrefabRef.current) return;
+      if (msgScene && msgScene !== currentSceneRef.current) return;
+
+      if (op.type === 'scene_sync' && op.sceneData) {
+        history.replace(() => normalizeScene(op.sceneData));
+        setDirty(true);
+      } else if (op.type === 'scene_saved') {
+        if (op.sceneData) history.replace(() => normalizeScene(op.sceneData));
+        setDirty(false);
+        showToast(`${from?.name || 'Collaborator'} saved ${msgScene || 'scene'}.scene`);
+      } else if (op.type === 'entity_transform' && Array.isArray(op.updates)) {
+        const byId = new Map(op.updates.map((u) => [u.editorId, u.transform]));
+        history.replace((prev) => {
+          let touched = false;
+          const nextEntities = (prev.entities || []).map((ent) => {
+            const tr = ent?.editorId ? byId.get(ent.editorId) : null;
+            if (!tr) return ent;
+            touched = true;
+            return {
+              ...ent,
+              components: { ...(ent.components || {}), transform: tr },
+            };
+          });
+          return touched ? { ...prev, entities: nextEntities } : prev;
+        });
+        setDirty(true);
+      }
+    },
     onLiveSnapshot: (snap) => setLiveSnapshot(snap),
     onGameLog: ({ level, message }) => addLog(message, level),
     onError: (message) => addLog(message || 'Connection error', 'error'),
@@ -241,6 +335,86 @@ export default function Editor() {
       joinProject(projectId, getToken() || '');
     }
   }, [connected, projectId, joinProject]);
+
+  // Periodically prune stale remote cursors (> 6s idle)
+  useEffect(() => {
+    const id = setInterval(() => {
+      const now = Date.now();
+      setCollabCursors((prev) => {
+        let changed = false;
+        const next = {};
+        for (const [sid, cur] of Object.entries(prev)) {
+          if (cur && now - (cur.ts || 0) <= 6500) next[sid] = cur;
+          else changed = true;
+        }
+        return changed ? next : prev;
+      });
+    }, 2000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Broadcast collaborator presence whenever active scene, selection, or open script changes
+  const selectedEntityIdsKey = useMemo(() => {
+    if (editingPrefab) return '';
+    return selectedIndices
+      .map((i) => doc.entities[i]?.editorId)
+      .filter(Boolean)
+      .join(',');
+  }, [editingPrefab, selectedIndices, doc.entities]);
+
+  useEffect(() => {
+    if (!connected || !projectId) return;
+    const selectedIds = selectedEntityIdsKey ? selectedEntityIdsKey.split(',') : [];
+    sendPresence(projectId, {
+      sceneName: editingPrefab ? '' : currentScene,
+      selectedIds,
+      activeScript: scriptEditorOpen ? activeScript : null,
+    });
+  }, [connected, projectId, currentScene, editingPrefab, selectedEntityIdsKey, scriptEditorOpen, activeScript, sendPresence]);
+
+  // Broadcast local scene edits to collaborators cleanly outside setState updaters
+  useEffect(() => {
+    const mode = docBroadcastRef.current;
+    if (!mode) return;
+    docBroadcastRef.current = null;
+    if (!connected || !projectId || editingPrefab || isViewerRef.current) return;
+
+    const emitSync = () => {
+      sendCollabOp(projectId, currentScene, {
+        type: 'scene_sync',
+        sceneData: doc,
+      });
+    };
+
+    if (mode === 'sync') {
+      if (liveEmitTimerRef.current) {
+        clearTimeout(liveEmitTimerRef.current);
+        liveEmitTimerRef.current = null;
+      }
+      lastLiveEmitRef.current = performance.now();
+      emitSync();
+      return;
+    }
+
+    // 'live' (high-frequency viewport drag/resize/rotate): throttle to ~22 Hz with trailing flush
+    const now = performance.now();
+    const wait = 45 - (now - lastLiveEmitRef.current);
+    if (wait <= 0) {
+      lastLiveEmitRef.current = now;
+      emitSync();
+    } else {
+      if (liveEmitTimerRef.current) clearTimeout(liveEmitTimerRef.current);
+      liveEmitTimerRef.current = setTimeout(() => {
+        liveEmitTimerRef.current = null;
+        lastLiveEmitRef.current = performance.now();
+        emitSync();
+      }, wait);
+    }
+  }, [doc, connected, projectId, currentScene, editingPrefab, sendCollabOp]);
+
+  useEffect(() => () => {
+    if (liveEmitTimerRef.current) clearTimeout(liveEmitTimerRef.current);
+  }, []);
 
   useEffect(() => {
     if (connected && projectId) {
@@ -255,6 +429,7 @@ export default function Editor() {
     try {
       const ws = await editorApi.getWorkspace(projectId);
       setProjectName(ws.name);
+      if (ws.role) setProjectRole(ws.role);
       setSettings(ws.settings);
       setScenes(ws.scenes);
       setAssets(ws.assets);
@@ -295,17 +470,28 @@ export default function Editor() {
 
   // Document mutation helpers
   const mutateDoc = useCallback((fn, coalesceKey = null) => {
+    if (isViewerRef.current) {
+      showToast('View-only access: ask the owner for Editor role', 'error');
+      return;
+    }
+    docBroadcastRef.current = 'sync';
     history.commit((prev) => fn(structuredClone(prev)), coalesceKey);
     setDirty(true);
-  }, [history]);
+  }, [history, showToast]);
 
   const mutateDocLive = useCallback((fn) => {
+    if (isViewerRef.current) return;
+    docBroadcastRef.current = 'live';
     history.replace((prev) => fn(structuredClone(prev)));
     setDirty(true);
   }, [history]);
 
   // Save handler (returns boolean so unsaved-changes guard can await it)
   const handleSave = useCallback(async () => {
+    if (isViewerRef.current) {
+      showToast('View-only access: cannot save changes', 'error');
+      return false;
+    }
     setSaveStatus('saving');
     try {
       if (editingPrefab) {
@@ -326,6 +512,9 @@ export default function Editor() {
           ok = true;
         }
         if (ok) {
+          if (connected) {
+            sendCollabOp(projectId, currentScene, { type: 'scene_saved', sceneData: doc });
+          }
           addLog(`Saved ${currentScene}.scene and reloaded game server`, 'info');
           showToast(`Saved ${currentScene}.scene`);
         }
@@ -340,7 +529,7 @@ export default function Editor() {
       setTimeout(() => setSaveStatus(null), 3000);
       return false;
     }
-  }, [editingPrefab, doc, projectId, connected, sendUpdate, currentScene, addLog, showToast]);
+  }, [editingPrefab, doc, projectId, connected, sendUpdate, sendCollabOp, currentScene, addLog, showToast]);
 
   // Unsaved-changes guard helper
   const guardUnsaved = useCallback((actionLabel, proceed) => {
@@ -1225,6 +1414,7 @@ export default function Editor() {
         else if (createModal) setCreateModal(null);
         else if (spriteModal) setSpriteModal(null);
         else if (shortcutsOpen) setShortcutsOpen(false);
+        else if (shareOpen) setShareOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
         else if (scriptEditorOpen) setScriptEditorOpen(false);
         else if (editCollider) setEditCollider(false);
@@ -1232,12 +1422,14 @@ export default function Editor() {
         return;
       }
 
-      if (inInput || scriptEditorOpen || paletteOpen || confirmModal || createModal || spriteModal) return;
+      if (inInput || scriptEditorOpen || paletteOpen || confirmModal || createModal || spriteModal || shareOpen) return;
 
       const key = e.key.toLowerCase();
 
       if ((e.ctrlKey || e.metaKey) && key === 'z') {
         e.preventDefault();
+        if (isViewerRef.current) return;
+        docBroadcastRef.current = 'sync';
         if (e.shiftKey) history.redo();
         else history.undo();
         setDirty(true);
@@ -1245,6 +1437,8 @@ export default function Editor() {
       }
       if ((e.ctrlKey || e.metaKey) && key === 'y') {
         e.preventDefault();
+        if (isViewerRef.current) return;
+        docBroadcastRef.current = 'sync';
         history.redo();
         setDirty(true);
         return;
@@ -1335,7 +1529,7 @@ export default function Editor() {
   }, [
     handleSave, history, selected, selectedIndices, duplicateEntities, deleteEntities,
     handleCopySelected, handlePaste, mutateDoc, doc, scriptEditorOpen, paletteOpen, docsOpen, createModal,
-    shortcutsOpen, settingsOpen, confirmModal, spriteModal, editCollider, tool,
+    shortcutsOpen, settingsOpen, shareOpen, confirmModal, spriteModal, editCollider, tool,
     editingPrefab, uiMode, snapEnabled, gridStep,
   ]);
 
@@ -1349,6 +1543,7 @@ export default function Editor() {
       { id: 'act:srv_toggle', group: 'Action', label: serverStatus?.running ? 'Stop Game Server' : 'Start Game Server', run: () => handleServerAction(serverStatus?.running ? 'stop' : 'start') },
       { id: 'act:scripts', group: 'Action', label: 'Open Python Script Editor', run: () => setScriptEditorOpen(true) },
       { id: 'act:settings', group: 'Action', label: 'Open Project Settings & Physics Layers', run: () => setSettingsOpen(true) },
+      { id: 'act:share', group: 'Action', label: 'Share Project & Manage Collaborators', run: () => setShareOpen(true) },
       { id: 'act:player', group: 'Action', label: 'Edit Player Prefab', run: openPlayerPrefab },
       { id: 'act:backup', group: 'Action', label: 'Download .spack Project Backup', run: handleDownloadBackup },
       { id: 'act:ui', group: 'Action', label: uiMode ? 'Switch to World Mode' : 'Switch to UI Canvas Mode', run: () => { setUiMode((u) => !u); setSelected(null); } },
@@ -1447,10 +1642,20 @@ export default function Editor() {
         dirty={dirty}
         saveStatus={saveStatus}
         onSave={handleSave}
-        canUndo={history.canUndo}
-        canRedo={history.canRedo}
-        onUndo={() => { history.undo(); setDirty(true); }}
-        onRedo={() => { history.redo(); setDirty(true); }}
+        canUndo={!isViewer && history.canUndo}
+        canRedo={!isViewer && history.canRedo}
+        onUndo={() => {
+          if (isViewer) return;
+          docBroadcastRef.current = 'sync';
+          history.undo();
+          setDirty(true);
+        }}
+        onRedo={() => {
+          if (isViewer) return;
+          docBroadcastRef.current = 'sync';
+          history.redo();
+          setDirty(true);
+        }}
         tool={tool}
         onToolChange={setTool}
         snapEnabled={snapEnabled}
@@ -1487,10 +1692,18 @@ export default function Editor() {
         onKickClient={handleKickClient}
         onBanClient={handleBanClient}
         onUnbanClient={handleUnbanClient}
+        role={projectRole}
+        collabPeers={collabPeers}
+        selfSocketId={selfSocketId}
+        onOpenShare={() => setShareOpen(true)}
       />
 
       <SceneHierarchy
         editingPrefab={editingPrefab}
+        collabPeers={collabPeers}
+        entityLocks={entityLocks}
+        selfSocketId={selfSocketId}
+        currentScene={currentScene}
         defaultPlayerPrefab={settings.defaultPlayerPrefab}
         sceneCamera={doc.camera}
         spawnPosition={spawnPosition}
@@ -1670,6 +1883,18 @@ export default function Editor() {
           liveSnapshot={liveSnapshot}
           spriteCache={spriteCache}
           editingPrefab={editingPrefab}
+          readOnly={isViewer}
+          currentScene={currentScene}
+          collabPeers={collabPeers}
+          collabCursors={collabCursors}
+          entityLocks={entityLocks}
+          selfSocketId={selfSocketId}
+          onCursorMove={(x, y) => sendCursor(projectId, currentScene, x, y)}
+          onLockEntity={(editorId) => lockEntity(projectId, currentScene, editorId)}
+          onUnlockEntity={(editorId) => unlockEntity(projectId, editorId || '')}
+          onLockDenied={(lock, entityName) => {
+            showToast(`${lock?.name || 'A collaborator'} is currently editing ${entityName}`, 'error');
+          }}
         />
       </main>
 
@@ -1823,11 +2048,28 @@ export default function Editor() {
           onClose={() => setScriptEditorOpen(false)}
           onRequestConfirm={setConfirmModal}
           onCreateScript={() => setCreateModal({ mode: 'script', defaultName: '' })}
-          onSaved={() => refreshWorkspace(false)}
+          onSaved={(savedName) => {
+            refreshWorkspace(false);
+            if (connected && savedName) {
+              sendCollabOp(projectId, currentScene, { type: 'script_saved', scriptName: savedName });
+            }
+          }}
           onOpenDocs={openDocs}
           insertCodeRef={insertCodeRef}
+          readOnly={isViewer}
+          collabPeers={collabPeers}
+          selfSocketId={selfSocketId}
+          remoteScriptNotice={remoteScriptNotice}
         />
       )}
+
+      <ShareModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        projectId={projectId}
+        projectName={projectName}
+        isOwner={projectRole === 'owner'}
+      />
 
       <SettingsModal
         open={settingsOpen}

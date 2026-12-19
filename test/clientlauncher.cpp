@@ -886,14 +886,16 @@ void ClientLauncher::DrawProjectsTab() {
     }
 
     const std::string q = LowerCase(m_ProjectFilterBuf);
-    std::vector<const CloudProject*> filtered;
+    std::vector<const CloudProject*> owned;
+    std::vector<const CloudProject*> collabs;
     for (const auto& p : m_Projects) {
         if (q.empty() || LowerCase(p.name).find(q) != std::string::npos) {
-            filtered.push_back(&p);
+            if (p.isOwner) owned.push_back(&p);
+            else collabs.push_back(&p);
         }
     }
 
-    if (filtered.empty()) {
+    if (owned.empty() && collabs.empty()) {
         ImGui::PushStyleColor(ImGuiCol_ChildBg, kSurfLow);
         ImGui::BeginChild("##EmptyProjs", ImVec2(innerW, 130.0f), true);
         ImGui::Spacing();
@@ -909,92 +911,114 @@ void ClientLauncher::DrawProjectsTab() {
         return;
     }
 
-    // 2-column scrollable project cards
+    // 2-column scrollable project cards: Owned first, then Approved Collaborations
     ImGui::BeginChild("##ProjectsScroll", ImVec2(innerW, ImGui::GetContentRegionAvail().y), false);
     const float scrollW = ImGui::GetContentRegionAvail().x;
     const int cols = (scrollW >= 740.0f) ? 2 : 1;
     const float gap = 14.0f;
     const float cardW = (scrollW - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols);
-    const float cardH = 162.0f;
+    const float cardH = 166.0f;
 
-    for (size_t i = 0; i < filtered.size(); ++i) {
-        const CloudProject& p = *filtered[i];
-        if (cols == 2 && (i % 2) == 1) ImGui::SameLine(0, gap);
-
-        ImGui::PushID(p.id.c_str());
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, kSurfCard);
-        ImGui::PushStyleColor(ImGuiCol_Border, p.running ? kTealBg : kOutlineVar);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
-
-        if (ImGui::BeginChild("##ProjCard", ImVec2(cardW, cardH), true)) {
-            const float cw = ImGui::GetContentRegionAvail().x;
-
-            // Title + Running/Idle badge
+    const auto renderGroup = [&](const char* heading, const std::vector<const CloudProject*>& list) {
+        if (list.empty()) return;
+        if (heading) {
             ImGui::PushFont(m_FontHeading);
-            ImGui::TextUnformatted(p.name.c_str());
+            ImGui::TextUnformatted(heading);
             ImGui::PopFont();
-
-            ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, cw - 86.0f));
-            if (p.running) DrawBadge("Running", kTealBg, kTealInk);
-            else DrawBadge("Idle", kSurfHigh, kOnSurfaceVar);
-
-            // Metadata line
-            ImGui::PushFont(m_FontMono);
-            if (p.running) {
-                ImGui::TextColored(kTeal, "%d online", p.playerCount);
-                ImGui::SameLine(0, 10.0f);
-                ImGui::TextColored(kOnSurfaceVar, "•  %d assets", p.assetCount);
-            } else {
-                ImGui::TextColored(kOnSurfaceVar, "%d assets  •  Click Play to start room", p.assetCount);
-            }
-
-            // Address / join code row
-            if (p.running && !p.address.empty()) {
-                ImGui::TextColored(kSky, "%s", p.address.c_str());
-            } else if (!p.joinCode.empty()) {
-                ImGui::TextColored(kOnSurfaceVar, "Join code: %s", p.joinCode.c_str());
-            }
-            ImGui::PopFont();
-
-            ImGui::SetCursorPosY(cardH - 50.0f);
-            ImGui::Separator();
-            ImGui::SetCursorPosY(cardH - 42.0f);
-
-            const bool isStarting = (m_StartingProjectId == p.id);
-            const char* playText = isStarting ? "Starting..." : (p.running ? "Play Now" : "Start & Play");
-            if (DrawPrimaryButton(playText, ImVec2(124.0f, 32.0f), busy || m_Connecting)) {
-                m_ErrorBanner.clear();
-                if (p.running && !p.address.empty()) {
-                    BeginJoin(p.address, p.name);
-                } else {
-                    m_StartingProjectId = p.id;
-                    m_StartingProjectName = p.name;
-                    NotifyConnecting(p.name, p.name);
-                    m_ConnectStatus = "Starting dedicated server for " + p.name + "...";
-                    m_Cloud.StartProjectServerAsync(m_ApiUrl, m_AuthToken, p.id);
-                }
-            }
-
-            if (p.running && !p.address.empty()) {
-                ImGui::SameLine(0, 8.0f);
-                if (DrawSecondaryButton("Copy Link", ImVec2(92.0f, 32.0f))) {
-                    if (m_Window) glfwSetClipboardString(m_Window, p.address.c_str());
-                    m_ToastText = "Copied " + p.address;
-                    m_ToastTimer = 2.0f;
-                }
-                ImGui::SameLine(0, 8.0f);
-                if (DrawSecondaryButton("Stop", ImVec2(64.0f, 32.0f), busy)) {
-                    m_Cloud.StopProjectServerAsync(m_ApiUrl, m_AuthToken, p.id);
-                }
-            }
+            ImGui::Spacing();
         }
-        ImGui::EndChild();
-        ImGui::PopStyleVar();
-        ImGui::PopStyleColor(2);
-        ImGui::PopID();
+        for (size_t i = 0; i < list.size(); ++i) {
+            const CloudProject& p = *list[i];
+            if (cols == 2 && (i % 2) == 1) ImGui::SameLine(0, gap);
 
-        if (cols == 1 || (i % 2) == 1) ImGui::Spacing();
-    }
+            ImGui::PushID(p.id.c_str());
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, kSurfCard);
+            ImGui::PushStyleColor(ImGuiCol_Border, p.running ? kTealBg : kOutlineVar);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
+
+            if (ImGui::BeginChild("##ProjCard", ImVec2(cardW, cardH), true)) {
+                const float cw = ImGui::GetContentRegionAvail().x;
+
+                // Title + Running/Idle badge
+                ImGui::PushFont(m_FontHeading);
+                ImGui::TextUnformatted(p.name.c_str());
+                ImGui::PopFont();
+
+                ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, cw - 86.0f));
+                if (p.running) DrawBadge("Running", kTealBg, kTealInk);
+                else DrawBadge("Idle", kSurfHigh, kOnSurfaceVar);
+
+                // Metadata line
+                ImGui::PushFont(m_FontMono);
+                if (!p.isOwner) {
+                    const std::string ownerLabel = EmailHandle(p.ownerEmail);
+                    ImGui::TextColored(kSky, "%s  •  by %s", p.role == "viewer" ? "Viewer" : "Editor", ownerLabel.c_str());
+                } else if (p.running) {
+                    ImGui::TextColored(kTeal, "%d online", p.playerCount);
+                    ImGui::SameLine(0, 10.0f);
+                    ImGui::TextColored(kOnSurfaceVar, "•  %d assets", p.assetCount);
+                } else {
+                    ImGui::TextColored(kOnSurfaceVar, "%d assets  •  Click Play to start room", p.assetCount);
+                }
+
+                // Address / join code row
+                if (p.running && !p.address.empty()) {
+                    ImGui::TextColored(kSky, "%s", p.address.c_str());
+                } else if (!p.joinCode.empty()) {
+                    ImGui::TextColored(kOnSurfaceVar, "Join code: %s", p.joinCode.c_str());
+                }
+                ImGui::PopFont();
+
+                ImGui::SetCursorPosY(cardH - 50.0f);
+                ImGui::Separator();
+                ImGui::SetCursorPosY(cardH - 42.0f);
+
+                const bool canStartStop = p.isOwner || p.role == "editor";
+                const bool isStarting = (m_StartingProjectId == p.id);
+                const bool playDisabled = busy || m_Connecting || (!p.running && !canStartStop);
+                const char* playText = isStarting
+                    ? "Starting..."
+                    : (p.running ? "Play Now" : (canStartStop ? "Start & Play" : "Offline (Viewer)"));
+                if (DrawPrimaryButton(playText, ImVec2(138.0f, 32.0f), playDisabled)) {
+                    m_ErrorBanner.clear();
+                    if (p.running && !p.address.empty()) {
+                        BeginJoin(p.address, p.name);
+                    } else if (canStartStop) {
+                        m_StartingProjectId = p.id;
+                        m_StartingProjectName = p.name;
+                        NotifyConnecting(p.name, p.name);
+                        m_ConnectStatus = "Starting dedicated server for " + p.name + "...";
+                        m_Cloud.StartProjectServerAsync(m_ApiUrl, m_AuthToken, p.id);
+                    }
+                }
+
+                if (p.running && !p.address.empty()) {
+                    ImGui::SameLine(0, 8.0f);
+                    if (DrawSecondaryButton("Copy Link", ImVec2(92.0f, 32.0f))) {
+                        if (m_Window) glfwSetClipboardString(m_Window, p.address.c_str());
+                        m_ToastText = "Copied " + p.address;
+                        m_ToastTimer = 2.0f;
+                    }
+                    if (canStartStop) {
+                        ImGui::SameLine(0, 8.0f);
+                        if (DrawSecondaryButton("Stop", ImVec2(64.0f, 32.0f), busy)) {
+                            m_Cloud.StopProjectServerAsync(m_ApiUrl, m_AuthToken, p.id);
+                        }
+                    }
+                }
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor(2);
+            ImGui::PopID();
+
+            if (cols == 1 || (i % 2) == 1) ImGui::Spacing();
+        }
+        ImGui::Spacing();
+    };
+
+    renderGroup(collabs.empty() ? nullptr : "My Projects", owned);
+    renderGroup("Collaborations", collabs);
     ImGui::EndChild();
 }
 

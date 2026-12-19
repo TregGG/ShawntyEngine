@@ -59,6 +59,10 @@ export default function SceneHierarchy({
   onAddUi,
   onAddUiChild,
   onDeleteUi,
+  collabPeers = [],
+  entityLocks = {},
+  selfSocketId = null,
+  currentScene = 'main',
 }) {
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState({});
@@ -175,6 +179,18 @@ export default function SceneHierarchy({
     const isHidden = !!entity._hidden;
     const isLocked = !!entity._locked;
     const isRenaming = renamingIdx === index;
+    const remoteLock = !editingPrefab && entity.editorId && entityLocks?.[entity.editorId]?.socketId !== selfSocketId
+      ? entityLocks?.[entity.editorId]
+      : null;
+    const remoteSelector = !editingPrefab && !remoteLock && entity.editorId
+      ? (collabPeers || []).find(
+          (p) =>
+            p.socketId !== selfSocketId
+            && p.sceneName === currentScene
+            && Array.isArray(p.selectedIds)
+            && p.selectedIds.includes(entity.editorId)
+        )
+      : null;
 
     return (
       <div key={entity.editorId || index}>
@@ -256,6 +272,23 @@ export default function SceneHierarchy({
           )}
 
           <span className="ed-tree-badges">
+            {remoteLock && (
+              <span
+                className="ed-tree-collab-pill is-locked"
+                style={{ '--peer-color': remoteLock.color || '#FF5757' }}
+                title={`${remoteLock.name || 'Collaborator'} is actively editing this entity`}
+              >
+                <Lock size={9} />
+                <span>{(remoteLock.name || '?').slice(0, 1).toUpperCase()}</span>
+              </span>
+            )}
+            {remoteSelector && (
+              <span
+                className="ed-tree-collab-dot"
+                style={{ '--peer-color': remoteSelector.color || '#FF5757' }}
+                title={`${remoteSelector.name || 'Collaborator'} has this selected`}
+              />
+            )}
             {comps.sprite?.objectId && <ImageIcon size={11} title="Sprite" />}
             {comps.controller && <Gamepad2 size={11} title="Controller" />}
             {(comps.script?.path || (comps.scripts && comps.scripts.length > 0)) && <Code2 size={11} title="Script" />}

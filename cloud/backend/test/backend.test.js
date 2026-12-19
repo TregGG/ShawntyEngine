@@ -1332,3 +1332,59 @@ class AudioTester:
     await api('POST', `/projects/${proj.id}/server/stop`, { token: alice });
   }
 });
+
+test('Phase 2 2D Particle Effects: starter emitter, scene serialization, and Python ParticleEmitter / emit_particles API', async () => {
+  const proj = (await api('POST', '/projects', { token: alice, body: { name: 'ParticleGame', template: 'platformer' } })).json;
+  const sc = (await api('GET', `/projects/${proj.id}/scenes/main`, { token: alice })).json.scene;
+  const flag = sc.entities.find((e) => e.name === 'Summit Flag');
+  assert.ok(flag?.components?.particles, 'platformer Summit Flag should have a Particle Emitter component');
+  assert.equal(flag.components.particles.shape, 'spark');
+
+  if (!canHost) return;
+  const partScript = `import shawnty
+from shawnty import Vec2
+
+class ParticleTester:
+    def OnStart(self, entity, input):
+        pt = entity.get_particles()
+        assert pt is not None and pt.shape == "spark", f"unexpected particles: {pt}"
+        pt.emit_rate = 40.0
+        pt.burst(12)
+        entity.burst_particles(16)
+        shawnty.emit_particles(Vec2(1.0, 2.0), count=20, color=(1.0, 0.8, 0.2, 1.0), shape="square", additive=False)
+        entity.remove_particles()
+        assert entity.get_particles() is None
+        added = entity.add_particles(emit_rate=15.0, burst_count=10, shape="circle")
+        assert added is not None and added.emit_rate == 15.0
+        print("PARTICLES_API ok", flush=True)
+`;
+  await api('POST', `/projects/${proj.id}/scripts`, { token: alice, body: { name: 'particle_test.py', content: partScript } });
+  sc.entities.push({
+    editorId: 'ent_particle_test',
+    name: 'ParticleTester',
+    category: 'Environment',
+    components: {
+      transform: { position: [0, 0], size: [1, 1], rotation: 0 },
+      particles: {
+        enabled: true, emitting: true, emitRate: 20, burstCount: 16,
+        shape: 'spark', additive: true, colorStart: [1, 0.9, 0.3, 1], colorEnd: [1, 0.3, 0.1, 0],
+      },
+      script: { path: 'scripts/particle_test.py', class: 'ParticleTester' },
+    },
+  });
+  const logs = [];
+  const sock = connect(url, { forceNew: true });
+  sockets.push(sock);
+  try {
+    await new Promise((resolve) => {
+      sock.once('joined', resolve);
+      sock.on('connect', () => sock.emit('join_project', proj.id, alice));
+    });
+    sock.on('console_output', (msg) => logs.push(msg.data || ''));
+    await api('PUT', `/projects/${proj.id}/scenes/main`, { token: alice, body: { scene: sc } });
+    await waitForLog(logs, 'PARTICLES_API ok', 8000);
+  } finally {
+    sock.close();
+    await api('POST', `/projects/${proj.id}/server/stop`, { token: alice });
+  }
+});

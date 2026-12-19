@@ -545,6 +545,52 @@ class MusicManager:
     ],
   },
   {
+    id: 'comp-particles',
+    category: 'component',
+    title: 'Particle Emitter',
+    subtitle: '0ms client-side 2D particles (sparks, fire, smoke, trails, explosions)',
+    summary: 'Simulates and renders smooth GPU-batched 2D particles directly on every client with zero server physics cost. Choose a built-in preset (Sparks, Fire, Smoke, Coin Glow, Nitro, Snow) in the Inspector, preview live in the viewport, or fire synchronized bursts from Python via entity.burst_particles() and shawnty.emit_particles().',
+    seeAlso: ['api-particles', 'api-shawnty', 'comp-audio'],
+    properties: [
+      { name: 'Shape', py: 'pt.shape', type: '"circle" | "square" | "spark"', desc: 'Soft glowing disc, crisp retro pixel quad, or sharp diamond spark.' },
+      { name: 'Emitting', py: 'pt.emitting', type: 'bool', desc: 'Continuously emit at Emit Rate when checked; uncheck for burst-only effects (like explosions).' },
+      { name: 'Additive Glow', py: 'pt.additive', type: 'bool', desc: 'Additive blending makes fire, lasers, and magic glow brightly; uncheck for solid dust or smoke.' },
+      { name: 'Emit Rate (/s)', py: 'pt.emit_rate', type: 'float (0..240)', desc: 'Continuous particles spawned per second.' },
+      { name: 'Burst Count', py: 'pt.burst_count', type: 'int (1..256)', desc: 'Default number of particles spawned on Burst On Start or entity.burst_particles().' },
+      { name: 'Angle / Spread (°)', py: 'pt.angle / pt.spread', type: 'float', desc: 'Center emission angle (90° = up, 0° = right) and cone width (360° = full radial burst).' },
+      { name: 'Speed / Lifetime', py: 'speedMin..Max / lifetimeMin..Max', type: 'float', desc: 'Randomized launch speed (world units/sec) and lifespan (seconds) per particle.' },
+      { name: 'Size / Color Start → End', py: 'sizeStart..End / colorStart..End', type: 'float / RGBA', desc: 'Each particle smoothly interpolates size and RGBA color over its lifetime.' },
+      { name: 'Gravity & Drag', py: 'pt.gravity / drag', type: 'float', desc: 'Vertical acceleration (negative falls down, positive rises like fire/smoke) and air resistance.' },
+    ],
+    examples: [
+      {
+        title: 'Trigger a one-liner particle burst on coin pickup or explosion',
+        code: `import shawnty
+
+class Coin:
+    def OnTriggerEnter(self, entity, other, input):
+        if other.get_category() == "Player":
+            shawnty.emit_particles(
+                entity.position,
+                count=18,
+                color=(1.0, 0.9, 0.35, 1.0),
+                color_end=(1.0, 0.45, 0.1, 0.0),
+                speed=4.2,
+                spread=360.0,
+                shape="spark",
+            )
+            shawnty.play_sound("coin", volume=0.75, entity=entity)`,
+      },
+      {
+        title: 'Trigger an attached Particle Emitter component from Python',
+        code: `class Thruster:
+    def OnUpdate(self, entity, dt, input):
+        if input.is_key_pressed(shawnty.KEY_SPACE):
+            entity.burst_particles(24)`,
+      },
+    ],
+  },
+  {
     id: 'comp-controller',
     category: 'component',
     title: 'Controller',
@@ -1136,6 +1182,13 @@ shawnty.set_hud("score", f"Score: {self.score}", x=24, y=24, color=(1.0, 0.85, 0
         desc: 'Stop the currently playing background music track.',
       },
       {
+        name: 'emit_particles',
+        sig: 'shawnty.emit_particles(position: Vec2, count=16, color=(1,0.85,0.3,1), color_end=None, speed=4.0, spread=360.0, angle=90.0, gravity=-6.0, size=0.22, size_end=0.03, lifetime=0.45, shape="circle", additive=True, player=None) -> None',
+        desc: 'Spawn an instant 2D particle burst at any world position on connected clients (no ParticleEmitter component required).',
+        example: `# Gold sparkle burst at an entity's position
+shawnty.emit_particles(entity.position, count=18, color=(1.0, 0.9, 0.35), shape="spark")`,
+      },
+      {
         name: 'is_server',
         sig: 'shawnty.is_server() -> bool',
         desc: 'Returns True when executing on the authoritative server.',
@@ -1203,6 +1256,13 @@ entity.position = Vec2(x + 2.0, y)`,
       { name: 'get_mover', sig: 'entity.get_mover() -> Mover | None', desc: 'Get the tick-deterministic Path Mover attached to this entity to toggle, speed up, or change path live.' },
       { name: 'add_mover', sig: 'entity.add_mover(mode="pingpong", offset=Vec2(4,0), speed=1.0, phase=0.0, spin_speed=0.0, carry_bodies=True, enabled=True) -> Mover', desc: 'Attach or replace a 0ms client-predicted Path Mover on this entity at runtime.' },
       { name: 'remove_mover', sig: 'entity.remove_mover() -> None', desc: 'Remove the Path Mover from this entity and replicate the removal to clients.' },
+      { name: 'get_audio_source', sig: 'entity.get_audio_source() -> AudioSource | None', desc: 'Get the AudioSource component attached to this entity.' },
+      { name: 'add_audio_source', sig: 'entity.add_audio_source(clip="", bus="sfx", volume=0.8, pitch=1.0, loop=False, play_on_start=True, spatial=False, max_distance=24.0) -> AudioSource', desc: 'Attach an AudioSource component to this entity.' },
+      { name: 'remove_audio_source', sig: 'entity.remove_audio_source() -> None', desc: 'Remove the AudioSource component from this entity.' },
+      { name: 'get_particles', sig: 'entity.get_particles() -> ParticleEmitter | None', desc: 'Get the ParticleEmitter component attached to this entity.' },
+      { name: 'add_particles', sig: 'entity.add_particles(emit_rate=22.0, burst_count=16, shape="circle", additive=True, emitting=True) -> ParticleEmitter', desc: 'Attach a 2D ParticleEmitter component to this entity.' },
+      { name: 'remove_particles', sig: 'entity.remove_particles() -> None', desc: 'Remove the ParticleEmitter component from this entity.' },
+      { name: 'burst_particles', sig: 'entity.burst_particles(count=0, player=None) -> None', desc: 'Emit a synced particle burst at this entity using its ParticleEmitter settings (or a default sparkle burst if none is attached).' },
       {
         name: 'get_script',
         sig: 'entity.get_script(class_name="") -> Any | None',
@@ -1432,6 +1492,35 @@ from shawnty import Vec2
 
 plat = shawnty.create_entity("Elevator", Vec2(0, 0), Vec2(3.0, 0.6), sprite="moving_plat", collider="solid", body="static")
 plat.add_mover(mode="linear", offset=Vec2(0.0, 3.0), speed=1.2, carry_bodies=True)`,
+      },
+    ],
+  },
+  {
+    id: 'api-particles',
+    category: 'class',
+    title: 'ParticleEmitter',
+    subtitle: 'Live proxy to a 2D ParticleEmitter component on an entity',
+    summary: 'Returned by entity.get_particles() or entity.add_particles(...). Configure emission rate, angle, spread, gravity, shape, or fire synced bursts on clients with burst().',
+    seeAlso: ['comp-particles', 'api-shawnty', 'api-entity'],
+    properties: [
+      { name: 'enabled', py: 'pt.enabled', type: 'bool', desc: 'Master enable toggle for this emitter.' },
+      { name: 'emitting', py: 'pt.emitting', type: 'bool', desc: 'Whether continuous emission is active.' },
+      { name: 'emit_rate', py: 'pt.emit_rate', type: 'float', desc: 'Particles per second (0..240).' },
+      { name: 'burst_count', py: 'pt.burst_count', type: 'int', desc: 'Default particle count for burst().' },
+      { name: 'angle', py: 'pt.angle', type: 'float', desc: 'Center emission angle in degrees (90 = up).' },
+      { name: 'spread', py: 'pt.spread', type: 'float', desc: 'Cone spread in degrees (0..360).' },
+      { name: 'gravity', py: 'pt.gravity', type: 'float', desc: 'Vertical acceleration in world units/s².' },
+      { name: 'shape', py: 'pt.shape', type: '"circle" | "square" | "spark"', desc: 'Particle quad shape.' },
+      { name: 'additive', py: 'pt.additive', type: 'bool', desc: 'Additive glow blending vs normal alpha blending.' },
+    ],
+    methods: [
+      {
+        name: 'burst',
+        sig: 'pt.burst(count=0, player=None) -> None',
+        desc: 'Fire a synchronized particle burst on clients using this emitter configuration. Pass count=0 to use burst_count.',
+        example: `pt = entity.get_particles()
+if pt:
+    pt.burst(24)`,
       },
     ],
   },
@@ -2272,6 +2361,8 @@ const PREFIX_TO_DOC = {
   effector: 'api-effector',
   mv: 'api-mover',
   mover: 'api-mover',
+  pt: 'api-particles',
+  particles: 'api-particles',
   hit: 'api-raycasthit',
   Vec2: 'api-vec2',
 };
@@ -2284,6 +2375,7 @@ const DIRECT_SYMBOLS = {
   RaycastHit: 'api-raycasthit',
   Effector: 'api-effector',
   Mover: 'api-mover',
+  ParticleEmitter: 'api-particles',
   Transform: 'api-transform',
   RigidBody: 'api-rigidbody',
   Collider: 'api-collider',
@@ -2381,4 +2473,21 @@ export const INSPECTOR_TOOLTIPS = {
   'audioSource.loop': 'Continuously repeat this clip (recommended for background music) (Python: src.loop)',
   'audioSource.spatial': 'Attenuate volume by distance from camera up to Max Distance (Python: src.spatial)',
   'audioSource.maxDistance': 'World units where spatial audio fades to silence (Python: src.max_distance)',
+  'particles.shape': 'Particle visual shape: circle (soft glow), square (pixel), or spark (diamond) (Python: pt.shape)',
+  'particles.emitting': 'Continuously emit particles while active; uncheck for burst-only effects (Python: pt.emitting)',
+  'particles.additive': 'Additive blending makes fire/lasers/sparks glow; uncheck for dust or smoke (Python: pt.additive)',
+  'particles.burstOnStart': 'Fire one automatic burst when the scene enters on clients',
+  'particles.colorStart': 'Starting RGBA color when each particle spawns',
+  'particles.colorEnd': 'Ending RGBA color faded toward as each particle expires',
+  'particles.emitRate': 'Particles spawned per second (0..240) (Python: pt.emit_rate)',
+  'particles.burstCount': 'Default number of particles spawned on burst() (Python: pt.burst_count)',
+  'particles.angleDeg': 'Center launch angle in degrees (0 = right, 90 = up, 270 = down) (Python: pt.angle)',
+  'particles.spreadDeg': 'Cone spread angle in degrees (360 = full radial burst) (Python: pt.spread)',
+  'particles.speed': 'Min/max initial velocity in world units per second',
+  'particles.lifetime': 'Min/max lifespan in seconds before each particle disappears',
+  'particles.size': 'World-unit diameter interpolated from start to end of lifetime',
+  'particles.gravity': 'Vertical acceleration (negative falls down, positive rises) (Python: pt.gravity)',
+  'particles.drag': 'Air resistance slowing particles over time',
+  'particles.localOffset': 'Spawn offset relative to entity center',
+  'particles.spawnRadius': 'Random circle radius around emitter center where particles appear',
 };

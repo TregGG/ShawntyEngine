@@ -14,6 +14,7 @@
 #include "../objects/components/effectorcomponent.h"
 #include "../objects/components/movercomponent.h"
 #include "../objects/components/audiosourcecomponent.h"
+#include "../objects/components/particlecomponent.h"
 #include "../objects/ui/uipanel.h"
 #include "../objects/ui/uitext.h"
 #include "../objects/ui/uibutton.h"
@@ -326,6 +327,43 @@ void LoadComponents(const json& compJson, EntityID entityId,
         src.spatial = aj.value("spatial", false);
         src.maxDistance = std::clamp(aj.value("maxDistance", 24.0f), 1.0f, 200.0f);
         registry.AddComponent<AudioSourceComponent>(entityId, src);
+    }
+
+    // 2D Particle Emitter (0ms client-side particles)
+    if (compJson.contains("particles") && compJson["particles"].is_object()) {
+        const auto& pj = compJson["particles"];
+        auto readColor = [](const json& obj, const char* key, const glm::vec4& fallback) -> glm::vec4 {
+            if (!obj.contains(key) || !obj[key].is_array() || obj[key].size() < 3) return fallback;
+            const auto& arr = obj[key];
+            float r = arr[0].is_number() ? arr[0].get<float>() : fallback.r;
+            float g = arr[1].is_number() ? arr[1].get<float>() : fallback.g;
+            float b = arr[2].is_number() ? arr[2].get<float>() : fallback.b;
+            float a = (arr.size() >= 4 && arr[3].is_number()) ? arr[3].get<float>() : fallback.a;
+            return {std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f), std::clamp(a, 0.0f, 1.0f)};
+        };
+        ParticleComponent pc;
+        pc.enabled = pj.value("enabled", true);
+        pc.emitting = pj.value("emitting", true);
+        pc.emitRate = std::clamp(pj.value("emitRate", 22.0f), 0.0f, 240.0f);
+        pc.burstCount = std::clamp(pj.value("burstCount", 16), 0, 256);
+        pc.burstOnStart = pj.value("burstOnStart", false);
+        pc.lifetimeMin = std::clamp(pj.value("lifetimeMin", 0.25f), 0.05f, 10.0f);
+        pc.lifetimeMax = std::clamp(pj.value("lifetimeMax", 0.65f), pc.lifetimeMin, 10.0f);
+        pc.speedMin = std::clamp(pj.value("speedMin", 1.5f), 0.0f, 80.0f);
+        pc.speedMax = std::clamp(pj.value("speedMax", 4.5f), pc.speedMin, 80.0f);
+        pc.angleDeg = pj.value("angleDeg", 90.0f);
+        pc.spreadDeg = std::clamp(pj.value("spreadDeg", 60.0f), 0.0f, 360.0f);
+        pc.gravity = std::clamp(pj.value("gravity", -6.0f), -60.0f, 60.0f);
+        pc.drag = std::clamp(pj.value("drag", 1.2f), 0.0f, 20.0f);
+        pc.sizeStart = std::clamp(pj.value("sizeStart", 0.24f), 0.01f, 8.0f);
+        pc.sizeEnd = std::clamp(pj.value("sizeEnd", 0.04f), 0.0f, 8.0f);
+        pc.colorStart = readColor(pj, "colorStart", {1.0f, 0.85f, 0.3f, 1.0f});
+        pc.colorEnd = readColor(pj, "colorEnd", {1.0f, 0.32f, 0.2f, 0.0f});
+        pc.shape = ParticleComponent::ShapeFromString(pj.value("shape", std::string("circle")));
+        pc.additive = pj.value("additive", true);
+        pc.localOffset = ReadVec2(pj, "localOffset", {0.0f, 0.0f});
+        pc.spawnRadius = std::clamp(pj.value("spawnRadius", 0.12f), 0.0f, 10.0f);
+        registry.AddComponent<ParticleComponent>(entityId, pc);
     }
 }
 
@@ -775,6 +813,34 @@ bool SceneSerializer::SaveScene(const std::string& filepath, const Scene* scene)
                 aj["spatial"] = src.spatial;
                 aj["maxDistance"] = src.maxDistance;
                 comps["audioSource"] = aj;
+            }
+
+            // 2D Particle Emitter
+            if (scene->registry.HasComponent<ParticleComponent>(eid)) {
+                const auto& pc = scene->registry.GetComponent<ParticleComponent>(eid);
+                json pj;
+                pj["enabled"] = pc.enabled;
+                pj["emitting"] = pc.emitting;
+                pj["emitRate"] = pc.emitRate;
+                pj["burstCount"] = pc.burstCount;
+                pj["burstOnStart"] = pc.burstOnStart;
+                pj["lifetimeMin"] = pc.lifetimeMin;
+                pj["lifetimeMax"] = pc.lifetimeMax;
+                pj["speedMin"] = pc.speedMin;
+                pj["speedMax"] = pc.speedMax;
+                pj["angleDeg"] = pc.angleDeg;
+                pj["spreadDeg"] = pc.spreadDeg;
+                pj["gravity"] = pc.gravity;
+                pj["drag"] = pc.drag;
+                pj["sizeStart"] = pc.sizeStart;
+                pj["sizeEnd"] = pc.sizeEnd;
+                pj["colorStart"] = {pc.colorStart.r, pc.colorStart.g, pc.colorStart.b, pc.colorStart.a};
+                pj["colorEnd"] = {pc.colorEnd.r, pc.colorEnd.g, pc.colorEnd.b, pc.colorEnd.a};
+                pj["shape"] = ParticleComponent::ShapeToString(pc.shape);
+                pj["additive"] = pc.additive;
+                pj["localOffset"] = {pc.localOffset.x, pc.localOffset.y};
+                pj["spawnRadius"] = pc.spawnRadius;
+                comps["particles"] = pj;
             }
 
             entityJson["components"] = comps;

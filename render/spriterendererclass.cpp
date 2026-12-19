@@ -17,6 +17,7 @@ bool SpriteRendererClass::Initialize()
     SetupDebugQuad();
     SetupDebugLine();
     SetupDebugShader();
+    SetupParticles();
 
     m_Initialized = true;
     return true;
@@ -257,6 +258,112 @@ void main() { FragColor = vec4(u_Color, 1.0); }
     glDeleteShader(fragmentShader);
 }
 
+void SpriteRendererClass::SetupParticles()
+{
+    glGenVertexArrays(1, &m_ParticleVAO);
+    glGenBuffers(1, &m_ParticleVBO);
+
+    glBindVertexArray(m_ParticleVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, m_ParticleVBO);
+    glBufferData(GL_ARRAY_BUFFER, 0, nullptr, GL_STREAM_DRAW);
+
+    constexpr GLsizei stride = sizeof(ParticleVertex);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(ParticleVertex, x));
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(ParticleVertex, u));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(ParticleVertex, r));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(ParticleVertex, shape));
+    glEnableVertexAttribArray(3);
+
+    glBindVertexArray(0);
+
+    const char* vertexSrc = R"(#version 330 core
+layout (location = 0) in vec2 aPos;
+layout (location = 1) in vec2 aLocal;
+layout (location = 2) in vec4 aColor;
+layout (location = 3) in float aShape;
+
+uniform mat4 u_VP;
+
+out vec2 vLocal;
+out vec4 vColor;
+out float vShape;
+
+void main()
+{
+    vLocal = aLocal;
+    vColor = aColor;
+    vShape = aShape;
+    gl_Position = u_VP * vec4(aPos, 0.0, 1.0);
+}
+)";
+
+    const char* fragmentSrc = R"(#version 330 core
+in vec2 vLocal;
+in vec4 vColor;
+in float vShape;
+
+out vec4 FragColor;
+
+void main()
+{
+    float alpha = 1.0;
+    if (vShape < 0.5) {
+        // Soft circle glow
+        float d = length(vLocal);
+        if (d > 1.0) discard;
+        alpha = smoothstep(1.0, 0.25, d);
+    } else if (vShape > 1.5) {
+        // Sharp spark diamond
+        float d = abs(vLocal.x) + abs(vLocal.y);
+        if (d > 1.0) discard;
+        alpha = smoothstep(1.0, 0.15, d);
+    }
+    FragColor = vec4(vColor.rgb, vColor.a * alpha);
+}
+)";
+
+    unsigned int vs = glCreateShader(GL_VERTEX_SHADER);
+    glShaderSource(vs, 1, &vertexSrc, nullptr);
+    glCompileShader(vs);
+    unsigned int fs = glCreateShader(GL_FRAGMENT_SHADER);
+    glShaderSource(fs, 1, &fragmentSrc, nullptr);
+    glCompileShader(fs);
+
+    m_ParticleShader = glCreateProgram();
+    glAttachShader(m_ParticleShader, vs);
+    glAttachShader(m_ParticleShader, fs);
+    glLinkProgram(m_ParticleShader);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+}
+
+void SpriteRendererClass::DrawParticles(const glm::mat4& vp, const std::vector<ParticleVertex>& vertices, bool additive)
+{
+    if (!m_Initialized || vertices.empty()) return;
+
+    glEnable(GL_BLEND);
+    if (additive) glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+    else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    glUseProgram(m_ParticleShader);
+    glUniformMatrix4fv(glGetUniformLocation(m_ParticleShader, "u_VP"), 1, GL_FALSE, &vp[0][0]);
+
+    glBindVertexArray(m_ParticleVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, m_ParticleVBO);
+    glBufferData(GL_ARRAY_BUFFER,
+                 static_cast<GLsizeiptr>(vertices.size() * sizeof(ParticleVertex)),
+                 vertices.data(),
+                 GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size()));
+    glBindVertexArray(0);
+
+    // Restore standard alpha blend
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+}
+
 void SpriteRendererClass::Shutdown()
 {
     if (m_VAO)    glDeleteVertexArrays(1, &m_VAO);
@@ -269,7 +376,11 @@ void SpriteRendererClass::Shutdown()
     if (m_DebugLineVAO) glDeleteVertexArrays(1, &m_DebugLineVAO);
     if (m_DebugLineVBO) glDeleteBuffers(1, &m_DebugLineVBO);
     if (m_DebugShader) glDeleteProgram(m_DebugShader);
+    if (m_ParticleVAO) glDeleteVertexArrays(1, &m_ParticleVAO);
+    if (m_ParticleVBO) glDeleteBuffers(1, &m_ParticleVBO);
+    if (m_ParticleShader) glDeleteProgram(m_ParticleShader);
 
     m_VAO = m_VBO = m_EBO = m_Shader = m_DebugVAO = m_DebugVBO = m_DebugLineVAO = m_DebugLineVBO = m_DebugShader = 0;
+    m_ParticleVAO = m_ParticleVBO = m_ParticleShader = 0;
 }
 

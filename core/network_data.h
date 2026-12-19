@@ -23,7 +23,8 @@ enum class PacketType : uint8_t {
     NetSpawn,        // Server -> Client (reliable)
     NetDestroy,      // Server -> Client (reliable)
     HudUpdate,       // Server -> Client (reliable scriptable HUD text)
-    AudioEvent       // Server -> Client (reliable SFX / music playback event)
+    AudioEvent,      // Server -> Client (reliable SFX / music playback event)
+    ParticleBurst    // Server -> Client (reliable 2D particle burst event)
 };
 
 #pragma pack(push, 1)
@@ -104,6 +105,25 @@ struct AudioEventPacket {
     float x;
     float y;
     float maxDistance;
+};
+
+struct ParticleBurstPacket {
+    static constexpr uint8_t kFlagAdditive = 1;
+    PacketHeader header;
+    float x;
+    float y;
+    uint16_t count;
+    uint8_t shape;    // 0=circle, 1=square, 2=spark
+    uint8_t flags;
+    float speed;
+    float angleDeg;
+    float spreadDeg;
+    float gravity;
+    float sizeStart;
+    float sizeEnd;
+    float lifetime;
+    uint8_t r0, g0, b0, a0;
+    uint8_t r1, g1, b1, a1;
 };
 
 #pragma pack(pop)

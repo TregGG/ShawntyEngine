@@ -19,6 +19,7 @@
 #include "../../../objects/components/effectorcomponent.h"
 #include "../../../objects/components/movercomponent.h"
 #include "../../../objects/components/audiosourcecomponent.h"
+#include "../../../objects/components/particlecomponent.h"
 #include "../../../objects/ui/uiobject.h"
 
 template<typename T>
@@ -131,6 +132,7 @@ public:
         else if constexpr (std::is_same_v<T, EffectorComponent>) { return m_Effectors.Add(e, comp); }
         else if constexpr (std::is_same_v<T, MoverComponent>) { return m_Movers.Add(e, comp); }
         else if constexpr (std::is_same_v<T, AudioSourceComponent>) { return m_AudioSources.Add(e, comp); }
+        else if constexpr (std::is_same_v<T, ParticleComponent>) { return m_Particles.Add(e, comp); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); }
     }
 
@@ -147,6 +149,7 @@ public:
         else if constexpr (std::is_same_v<T, EffectorComponent>) { return m_Effectors.Get(e); }
         else if constexpr (std::is_same_v<T, MoverComponent>) { return m_Movers.Get(e); }
         else if constexpr (std::is_same_v<T, AudioSourceComponent>) { return m_AudioSources.Get(e); }
+        else if constexpr (std::is_same_v<T, ParticleComponent>) { return m_Particles.Get(e); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); }
     }
 
@@ -163,6 +166,7 @@ public:
         else if constexpr (std::is_same_v<T, EffectorComponent>) { return m_Effectors.Get(e); }
         else if constexpr (std::is_same_v<T, MoverComponent>) { return m_Movers.Get(e); }
         else if constexpr (std::is_same_v<T, AudioSourceComponent>) { return m_AudioSources.Get(e); }
+        else if constexpr (std::is_same_v<T, ParticleComponent>) { return m_Particles.Get(e); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); }
     }
 
@@ -179,6 +183,7 @@ public:
         else if constexpr (std::is_same_v<T, EffectorComponent>) { return m_Effectors.Has(e); }
         else if constexpr (std::is_same_v<T, MoverComponent>) { return m_Movers.Has(e); }
         else if constexpr (std::is_same_v<T, AudioSourceComponent>) { return m_AudioSources.Has(e); }
+        else if constexpr (std::is_same_v<T, ParticleComponent>) { return m_Particles.Has(e); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); return false;}
     }
 
@@ -196,6 +201,7 @@ public:
         else if constexpr (std::is_same_v<T, EffectorComponent>) { m_Effectors.Remove(e); }
         else if constexpr (std::is_same_v<T, MoverComponent>) { m_Movers.Remove(e); }
         else if constexpr (std::is_same_v<T, AudioSourceComponent>) { m_AudioSources.Remove(e); }
+        else if constexpr (std::is_same_v<T, ParticleComponent>) { m_Particles.Remove(e); }
         else { static_assert(sizeof(T) == 0, "Unsupported component type"); }
     }
 
@@ -234,6 +240,7 @@ private:
     ComponentPool<EffectorComponent> m_Effectors;
     ComponentPool<MoverComponent> m_Movers;
     ComponentPool<AudioSourceComponent> m_AudioSources;
+    ComponentPool<ParticleComponent> m_Particles;
     uint64_t m_CreatedCount = 0;
 
     mutable bool m_ViewsDirty = true;

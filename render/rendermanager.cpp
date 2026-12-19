@@ -73,6 +73,7 @@ void RenderManager::Render()
     CollectDebugRenderables();
 
     SubmitRenderables();
+    SubmitParticles();
     SubmitDebugRenderables();
     
     RenderUI();
@@ -146,6 +147,15 @@ void RenderManager::SubmitRenderables()
             entry.mvp
         );
     }
+}
+
+void RenderManager::SubmitParticles()
+{
+    if (!m_Particles || !m_Camera) return;
+    m_Particles->BuildBatches(m_ParticleAlpha, m_ParticleAdditive);
+    const glm::mat4& vp = m_Camera->GetViewProjection();
+    if (!m_ParticleAlpha.empty()) m_SpriteRenderer.DrawParticles(vp, m_ParticleAlpha, false);
+    if (!m_ParticleAdditive.empty()) m_SpriteRenderer.DrawParticles(vp, m_ParticleAdditive, true);
 }
 
 void RenderManager::CollectDebugRenderables()

@@ -43,6 +43,7 @@ import {
   ArrowLeftRight,
   Volume2,
   Play,
+  Sparkles,
 } from 'lucide-react';
 import { editorApi } from './editorApi';
 import { getSelectedIndices, getUiAtPath, radToDeg, degToRad } from './sceneUtils';
@@ -70,6 +71,43 @@ const MOVER_MODES = [
   { value: 'pingpong', label: 'Ping-Pong (Smooth Sine)' },
   { value: 'linear', label: 'Linear (Constant Speed)' },
   { value: 'orbit', label: 'Orbit / Ellipse' },
+];
+const PARTICLE_SHAPES = [
+  { value: 'circle', label: 'Soft Circle' },
+  { value: 'square', label: 'Pixel Square' },
+  { value: 'spark', label: 'Spark Diamond' },
+];
+const PARTICLE_PRESETS = [
+  {
+    id: 'sparks',
+    label: 'Sparks',
+    data: { emitting: true, emitRate: 26, burstCount: 18, lifetimeMin: 0.2, lifetimeMax: 0.55, speedMin: 2.2, speedMax: 5.5, angleDeg: 90, spreadDeg: 85, gravity: -10, drag: 1.4, sizeStart: 0.2, sizeEnd: 0.03, colorStart: [1, 0.88, 0.35, 1], colorEnd: [1, 0.32, 0.15, 0], shape: 'spark', additive: true, spawnRadius: 0.1 },
+  },
+  {
+    id: 'fire',
+    label: 'Fire',
+    data: { emitting: true, emitRate: 36, burstCount: 20, lifetimeMin: 0.35, lifetimeMax: 0.8, speedMin: 1.0, speedMax: 2.6, angleDeg: 90, spreadDeg: 35, gravity: 2.2, drag: 0.8, sizeStart: 0.38, sizeEnd: 0.08, colorStart: [1, 0.65, 0.15, 0.95], colorEnd: [0.9, 0.15, 0.05, 0], shape: 'circle', additive: true, spawnRadius: 0.22 },
+  },
+  {
+    id: 'smoke',
+    label: 'Smoke',
+    data: { emitting: true, emitRate: 14, burstCount: 12, lifetimeMin: 0.8, lifetimeMax: 1.5, speedMin: 0.5, speedMax: 1.3, angleDeg: 90, spreadDeg: 45, gravity: 0.8, drag: 1.1, sizeStart: 0.25, sizeEnd: 0.72, colorStart: [0.65, 0.65, 0.7, 0.55], colorEnd: [0.45, 0.45, 0.5, 0], shape: 'circle', additive: false, spawnRadius: 0.2 },
+  },
+  {
+    id: 'glow',
+    label: 'Coin Glow',
+    data: { emitting: true, emitRate: 10, burstCount: 14, lifetimeMin: 0.4, lifetimeMax: 0.9, speedMin: 0.3, speedMax: 1.0, angleDeg: 90, spreadDeg: 360, gravity: 0.4, drag: 1.6, sizeStart: 0.2, sizeEnd: 0.02, colorStart: [1, 0.92, 0.4, 0.95], colorEnd: [1, 0.75, 0.15, 0], shape: 'spark', additive: true, spawnRadius: 0.35 },
+  },
+  {
+    id: 'nitro',
+    label: 'Nitro',
+    data: { emitting: true, emitRate: 40, burstCount: 16, lifetimeMin: 0.15, lifetimeMax: 0.35, speedMin: 2.0, speedMax: 4.0, angleDeg: 270, spreadDeg: 28, gravity: 0, drag: 2.5, sizeStart: 0.28, sizeEnd: 0.05, colorStart: [0.35, 0.85, 1, 1], colorEnd: [0.15, 0.35, 1, 0], shape: 'circle', additive: true, spawnRadius: 0.12 },
+  },
+  {
+    id: 'snow',
+    label: 'Snow',
+    data: { emitting: true, emitRate: 18, burstCount: 20, lifetimeMin: 1.6, lifetimeMax: 2.8, speedMin: 0.6, speedMax: 1.4, angleDeg: 260, spreadDeg: 40, gravity: -0.6, drag: 0.4, sizeStart: 0.14, sizeEnd: 0.1, colorStart: [0.92, 0.96, 1, 0.85], colorEnd: [0.85, 0.92, 1, 0], shape: 'square', additive: false, spawnRadius: 3.5 },
+  },
 ];
 const UI_TYPES = ['Panel', 'Text', 'Button', 'Input'];
 const UI_ACTIONS = ['', 'Join', 'Host', 'Quit', 'ToggleActive'];
@@ -959,8 +997,8 @@ function AddComponentMenu({ singularComponents, scripts, onAddBuiltin, onAttachS
     { key: 'raycast', label: 'Raycast Sensor', icon: Crosshair },
     ...singularComponents.map((k) => ({
       key: k,
-      label: k === 'rigidbody' ? 'RigidBody' : k === 'effector' ? 'Physics Effector' : k === 'mover' ? 'Path Mover' : k === 'audioSource' ? 'Audio Source' : k.charAt(0).toUpperCase() + k.slice(1),
-      icon: k === 'sprite' ? ImageIcon : k === 'collider' ? Box : k === 'rigidbody' ? Gauge : k === 'controller' ? Gamepad2 : k === 'effector' ? Zap : k === 'mover' ? ArrowLeftRight : k === 'audioSource' ? Volume2 : Film,
+      label: k === 'rigidbody' ? 'RigidBody' : k === 'effector' ? 'Physics Effector' : k === 'mover' ? 'Path Mover' : k === 'audioSource' ? 'Audio Source' : k === 'particles' ? 'Particle Emitter' : k.charAt(0).toUpperCase() + k.slice(1),
+      icon: k === 'sprite' ? ImageIcon : k === 'collider' ? Box : k === 'rigidbody' ? Gauge : k === 'controller' ? Gamepad2 : k === 'effector' ? Zap : k === 'mover' ? ArrowLeftRight : k === 'audioSource' ? Volume2 : k === 'particles' ? Sparkles : Film,
     })),
   ].filter((b) => !lower || b.label.toLowerCase().includes(lower));
 
@@ -1466,6 +1504,14 @@ export default function ComponentInspector({
     effector: { enabled: true, mode: 'bounce', direction: [0, 1], strength: 21, preservePerpendicular: true, layerMask: 0xFFFFFFFF },
     mover: { enabled: true, mode: 'pingpong', offset: [4, 0], speed: 1, phase: 0, spinSpeed: 0, carryBodies: true },
     audioSource: { clip: (assets.audio || [])[0] || '', bus: 'sfx', volume: 0.8, pitch: 1.0, loop: false, playOnStart: true, spatial: false, maxDistance: 24 },
+    particles: {
+      enabled: true, emitting: true, emitRate: 22, burstCount: 16, burstOnStart: false,
+      lifetimeMin: 0.25, lifetimeMax: 0.65, speedMin: 1.5, speedMax: 4.5,
+      angleDeg: 90, spreadDeg: 60, gravity: -6, drag: 1.2,
+      sizeStart: 0.24, sizeEnd: 0.04,
+      colorStart: [1, 0.85, 0.3, 1], colorEnd: [1, 0.32, 0.2, 0],
+      shape: 'circle', additive: true, localOffset: [0, 0], spawnRadius: 0.12,
+    },
   };
 
   const updateEntity = (patch, ck = null) => onUpdateEntity(entityIdx, { ...entity, ...patch }, ck);
@@ -1550,7 +1596,7 @@ export default function ComponentInspector({
     }
   };
 
-  const singularComponents = ['sprite', 'collider', 'rigidbody', 'controller', 'effector', 'mover', 'audioSource', 'animator'].filter((k) => !comps[k]);
+  const singularComponents = ['sprite', 'collider', 'rigidbody', 'controller', 'effector', 'mover', 'audioSource', 'particles', 'animator'].filter((k) => !comps[k]);
   const spritePreview = comps.sprite?.objectId
     ? spriteCache.resolveSprite(comps.sprite.objectId, comps.sprite.frameIndex || 0)
     : null;
@@ -2712,6 +2758,242 @@ export default function ComponentInspector({
 
               <p className="ed-help-text">
                 Call <code>shawnty.play_sound(&quot;coin&quot;)</code> or <code>src.play()</code> from Python.
+              </p>
+            </Section>
+          );
+        })()}
+
+        {/* 2D Particle Emitter */}
+        {comps.particles && (() => {
+          const pc = comps.particles;
+          return (
+            <Section
+              title="Particle Emitter"
+              icon={Sparkles}
+              enabled={pc.enabled !== false}
+              onToggleEnabled={(enabled) => updateComp('particles', { enabled })}
+              onHelp={onOpenDocs ? () => onOpenDocs('comp-particles') : undefined}
+              {...makeCompMenuProps('particles')}
+              onRemove={() => removeComp('particles')}
+            >
+              <label className="ed-field">
+                <span className="ed-field-label">Preset</span>
+                <select
+                  className="ed-select"
+                  value=""
+                  onChange={(e) => {
+                    const pr = PARTICLE_PRESETS.find((p) => p.id === e.target.value);
+                    if (pr) updateComp('particles', pr.data);
+                  }}
+                >
+                  <option value="">Apply preset...</option>
+                  {PARTICLE_PRESETS.map((pr) => (
+                    <option key={pr.id} value={pr.id}>{pr.label}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="ed-field">
+                <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['particles.shape']}>Shape</span>
+                <select
+                  className="ed-select"
+                  value={pc.shape || 'circle'}
+                  onChange={(e) => updateComp('particles', { shape: e.target.value })}
+                >
+                  {PARTICLE_SHAPES.map((s) => (
+                    <option key={s.value} value={s.value}>{s.label}</option>
+                  ))}
+                </select>
+              </label>
+
+              <CheckField
+                label="Emitting"
+                tooltip={INSPECTOR_TOOLTIPS['particles.emitting']}
+                checked={pc.emitting !== false}
+                onChange={(emitting) => updateComp('particles', { emitting })}
+              />
+              <CheckField
+                label="Additive Glow"
+                tooltip={INSPECTOR_TOOLTIPS['particles.additive']}
+                checked={pc.additive !== false}
+                onChange={(additive) => updateComp('particles', { additive })}
+              />
+              <CheckField
+                label="Burst On Start"
+                tooltip={INSPECTOR_TOOLTIPS['particles.burstOnStart']}
+                checked={!!pc.burstOnStart}
+                onChange={(burstOnStart) => updateComp('particles', { burstOnStart })}
+              />
+
+              <label className="ed-field">
+                <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['particles.colorStart']}>Start Color</span>
+                <div className="ed-inline-field">
+                  <input
+                    type="color"
+                    className="ed-color-input"
+                    value={rgbaToHex(pc.colorStart || [1, 0.85, 0.3, 1])}
+                    onChange={(e) => updateComp('particles', { colorStart: hexToRgba(e.target.value, pc.colorStart?.[3] ?? 1) }, `pt_c0_${entityIdx}`)}
+                  />
+                  <input
+                    type="number"
+                    className="ed-input ed-input-sm"
+                    style={{ width: 64 }}
+                    step={0.05}
+                    min={0}
+                    max={1}
+                    title="Start Alpha (0..1)"
+                    value={pc.colorStart?.[3] ?? 1}
+                    onChange={(e) => {
+                      const c = Array.isArray(pc.colorStart) ? [...pc.colorStart] : [1, 0.85, 0.3, 1];
+                      c[3] = Math.max(0, Math.min(1, Number(e.target.value) || 0));
+                      updateComp('particles', { colorStart: c }, `pt_a0_${entityIdx}`);
+                    }}
+                  />
+                </div>
+              </label>
+
+              <label className="ed-field">
+                <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['particles.colorEnd']}>End Color</span>
+                <div className="ed-inline-field">
+                  <input
+                    type="color"
+                    className="ed-color-input"
+                    value={rgbaToHex(pc.colorEnd || [1, 0.32, 0.2, 0])}
+                    onChange={(e) => updateComp('particles', { colorEnd: hexToRgba(e.target.value, pc.colorEnd?.[3] ?? 0) }, `pt_c1_${entityIdx}`)}
+                  />
+                  <input
+                    type="number"
+                    className="ed-input ed-input-sm"
+                    style={{ width: 64 }}
+                    step={0.05}
+                    min={0}
+                    max={1}
+                    title="End Alpha (0..1)"
+                    value={pc.colorEnd?.[3] ?? 0}
+                    onChange={(e) => {
+                      const c = Array.isArray(pc.colorEnd) ? [...pc.colorEnd] : [1, 0.32, 0.2, 0];
+                      c[3] = Math.max(0, Math.min(1, Number(e.target.value) || 0));
+                      updateComp('particles', { colorEnd: c }, `pt_a1_${entityIdx}`);
+                    }}
+                  />
+                </div>
+              </label>
+
+              <NumField
+                label="Emit Rate (/s)"
+                tooltip={INSPECTOR_TOOLTIPS['particles.emitRate']}
+                value={pc.emitRate ?? 22}
+                step={2}
+                min={0}
+                max={240}
+                onChange={(emitRate) => updateComp('particles', { emitRate: Math.max(0, Math.min(240, emitRate)) }, `pt_rate_${entityIdx}`)}
+              />
+              <NumField
+                label="Burst Count"
+                tooltip={INSPECTOR_TOOLTIPS['particles.burstCount']}
+                value={pc.burstCount ?? 16}
+                step={2}
+                min={1}
+                max={256}
+                onChange={(burstCount) => updateComp('particles', { burstCount: Math.max(1, Math.min(256, Math.round(burstCount))) }, `pt_burst_${entityIdx}`)}
+              />
+              <NumField
+                label="Angle (°)"
+                tooltip={INSPECTOR_TOOLTIPS['particles.angleDeg']}
+                value={pc.angleDeg ?? 90}
+                step={5}
+                onChange={(angleDeg) => updateComp('particles', { angleDeg }, `pt_ang_${entityIdx}`)}
+              />
+              <NumField
+                label="Spread (°)"
+                tooltip={INSPECTOR_TOOLTIPS['particles.spreadDeg']}
+                value={pc.spreadDeg ?? 60}
+                step={5}
+                min={0}
+                max={360}
+                onChange={(spreadDeg) => updateComp('particles', { spreadDeg: Math.max(0, Math.min(360, spreadDeg)) }, `pt_spr_${entityIdx}`)}
+              />
+              <NumField
+                label="Speed Min"
+                tooltip={INSPECTOR_TOOLTIPS['particles.speed']}
+                value={pc.speedMin ?? 1.5}
+                step={0.25}
+                min={0}
+                onChange={(speedMin) => updateComp('particles', { speedMin: Math.max(0, speedMin) }, `pt_smin_${entityIdx}`)}
+              />
+              <NumField
+                label="Speed Max"
+                tooltip={INSPECTOR_TOOLTIPS['particles.speed']}
+                value={pc.speedMax ?? 4.5}
+                step={0.25}
+                min={0}
+                onChange={(speedMax) => updateComp('particles', { speedMax: Math.max(0, speedMax) }, `pt_smax_${entityIdx}`)}
+              />
+              <NumField
+                label="Life Min (s)"
+                tooltip={INSPECTOR_TOOLTIPS['particles.lifetime']}
+                value={pc.lifetimeMin ?? 0.25}
+                step={0.05}
+                min={0.05}
+                onChange={(lifetimeMin) => updateComp('particles', { lifetimeMin: Math.max(0.05, lifetimeMin) }, `pt_lmin_${entityIdx}`)}
+              />
+              <NumField
+                label="Life Max (s)"
+                tooltip={INSPECTOR_TOOLTIPS['particles.lifetime']}
+                value={pc.lifetimeMax ?? 0.65}
+                step={0.05}
+                min={0.05}
+                onChange={(lifetimeMax) => updateComp('particles', { lifetimeMax: Math.max(0.05, lifetimeMax) }, `pt_lmax_${entityIdx}`)}
+              />
+              <NumField
+                label="Size Start"
+                tooltip={INSPECTOR_TOOLTIPS['particles.size']}
+                value={pc.sizeStart ?? 0.24}
+                step={0.02}
+                min={0.01}
+                onChange={(sizeStart) => updateComp('particles', { sizeStart: Math.max(0.01, sizeStart) }, `pt_sz0_${entityIdx}`)}
+              />
+              <NumField
+                label="Size End"
+                tooltip={INSPECTOR_TOOLTIPS['particles.size']}
+                value={pc.sizeEnd ?? 0.04}
+                step={0.02}
+                min={0}
+                onChange={(sizeEnd) => updateComp('particles', { sizeEnd: Math.max(0, sizeEnd) }, `pt_sz1_${entityIdx}`)}
+              />
+              <NumField
+                label="Gravity"
+                tooltip={INSPECTOR_TOOLTIPS['particles.gravity']}
+                value={pc.gravity ?? -6}
+                step={0.5}
+                onChange={(gravity) => updateComp('particles', { gravity }, `pt_grav_${entityIdx}`)}
+              />
+              <NumField
+                label="Drag"
+                tooltip={INSPECTOR_TOOLTIPS['particles.drag']}
+                value={pc.drag ?? 1.2}
+                step={0.1}
+                min={0}
+                onChange={(drag) => updateComp('particles', { drag: Math.max(0, drag) }, `pt_drag_${entityIdx}`)}
+              />
+              <Vec2Field
+                label="Local Offset"
+                tooltip={INSPECTOR_TOOLTIPS['particles.localOffset']}
+                value={pc.localOffset || [0, 0]}
+                step={0.1}
+                onChange={(localOffset) => updateComp('particles', { localOffset }, `pt_off_${entityIdx}`)}
+              />
+              <NumField
+                label="Spawn Radius"
+                tooltip={INSPECTOR_TOOLTIPS['particles.spawnRadius']}
+                value={pc.spawnRadius ?? 0.12}
+                step={0.05}
+                min={0}
+                onChange={(spawnRadius) => updateComp('particles', { spawnRadius: Math.max(0, spawnRadius) }, `pt_rad_${entityIdx}`)}
+              />
+
+              <p className="ed-help-text">
+                Call <code>entity.burst_particles()</code> or <code>shawnty.emit_particles(pos)</code> from Python.
               </p>
             </Section>
           );

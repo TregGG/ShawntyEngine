@@ -6,6 +6,7 @@
 #include "../assets/assetmanager.h"
 #include "../services/contentsync.h"
 #include "../services/audioservice.h"
+#include "../services/particlesystem.h"
 #include "clientlauncher.h"
 
 #include <unordered_map>
@@ -68,8 +69,9 @@ private:
     void SwitchProject(const std::string& root, const std::string& scenePath);
     void StartSceneAudioSources(Scene* scene);
 
-    // Audio playback (client-only; no-op in headless mode)
+    // Audio playback & 0ms client-side particle simulation
     AudioService m_Audio;
+    ParticleSystem m_Particles;
 
     // Networking UI state
     ClientLaunchOptions m_LaunchOptions;

@@ -1,7 +1,9 @@
 #pragma once
 
 #include <glm/glm.hpp>
+#include <vector>
 #include "../assets/assetdatastruct.h"
+#include "../services/particlesystem.h"
 
 
 class SpriteRendererClass
@@ -16,6 +18,7 @@ public:
 
     void DrawDebugRect(const glm::mat4& mvp, const glm::vec3& color);
     void DrawDebugLine(const glm::mat4& mvp, const glm::vec3& color);
+    void DrawParticles(const glm::mat4& vp, const std::vector<ParticleVertex>& vertices, bool additive);
 
 private:
     void SetupQuad();
@@ -23,6 +26,7 @@ private:
     void SetupDebugQuad();
     void SetupDebugLine();
     void SetupDebugShader();
+    void SetupParticles();
 
 private:
     unsigned int m_VAO = 0;
@@ -36,6 +40,10 @@ private:
 
     unsigned int m_DebugLineVAO = 0;
     unsigned int m_DebugLineVBO = 0;
+
+    unsigned int m_ParticleVAO = 0;
+    unsigned int m_ParticleVBO = 0;
+    unsigned int m_ParticleShader = 0;
 
     bool m_Initialized = false;
 

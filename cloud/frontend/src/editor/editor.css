@@ -898,6 +898,22 @@
   gap: 5px;
 }
 
+.ed-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ed-color-input {
+  width: 34px;
+  height: 24px;
+  padding: 1px;
+  border-radius: var(--ed-radius-sm);
+  border: 1px solid var(--ed-border);
+  background: var(--ed-bg-input);
+  cursor: pointer;
+}
+
 .ed-cat-chip {
   display: inline-flex;
   align-items: center;

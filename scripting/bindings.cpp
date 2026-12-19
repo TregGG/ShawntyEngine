@@ -13,6 +13,7 @@
 #include "../objects/components/effectorcomponent.h"
 #include "../objects/components/movercomponent.h"
 #include "../objects/components/audiosourcecomponent.h"
+#include "../objects/components/particlecomponent.h"
 #include "../objects/components/animator.h"
 #include "../core/input.h"
 #include "../services/networkservice.h"
@@ -983,6 +984,59 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             if (e.registry && e.registry->IsAlive(e.entityId) && e.registry->HasComponent<AudioSourceComponent>(e.entityId))
                 e.registry->RemoveComponent<AudioSourceComponent>(e.entityId);
         })
+        .def("get_particles", [](const EntityHandle& e) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId) || !e.registry->HasComponent<ParticleComponent>(e.entityId))
+                return py::none();
+            return py::cast(ParticleProxy{e.registry, e.entityId});
+        })
+        .def("add_particles", [](EntityHandle& e, float emitRate, int burstCount, const std::string& shape, bool additive, bool emitting) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId))
+                throw std::runtime_error("cannot add particles to an invalid entity");
+            ParticleComponent pc;
+            pc.emitRate = std::clamp(Finite(emitRate), 0.0f, 240.0f);
+            pc.burstCount = std::clamp(burstCount, 1, 256);
+            pc.shape = ParticleComponent::ShapeFromString(shape);
+            pc.additive = additive;
+            pc.emitting = emitting;
+            e.registry->AddComponent<ParticleComponent>(e.entityId, pc);
+            return py::cast(ParticleProxy{e.registry, e.entityId});
+        }, py::arg("emit_rate") = 22.0f, py::arg("burst_count") = 16,
+           py::arg("shape") = "circle", py::arg("additive") = true, py::arg("emitting") = true)
+        .def("remove_particles", [](EntityHandle& e) {
+            if (e.registry && e.registry->IsAlive(e.entityId) && e.registry->HasComponent<ParticleComponent>(e.entityId))
+                e.registry->RemoveComponent<ParticleComponent>(e.entityId);
+        })
+        .def("burst_particles", [](const EntityHandle& e, int count, const py::object& player) {
+            if (!s_NetControl || !e.registry || !e.registry->IsAlive(e.entityId)) return;
+            glm::vec2 pos(0.0f);
+            if (e.registry->HasComponent<TransformComponent>(e.entityId))
+                pos = e.registry->GetComponent<TransformComponent>(e.entityId).GetWorldPosition();
+            ParticleComponent pc;
+            if (e.registry->HasComponent<ParticleComponent>(e.entityId))
+                pc = e.registry->GetComponent<ParticleComponent>(e.entityId);
+            ParticleBurstPacket pkt{};
+            pkt.x = pos.x + pc.localOffset.x;
+            pkt.y = pos.y + pc.localOffset.y;
+            pkt.count = static_cast<uint16_t>(std::clamp(count > 0 ? count : pc.burstCount, 1, 256));
+            pkt.shape = static_cast<uint8_t>(pc.shape);
+            pkt.flags = pc.additive ? ParticleBurstPacket::kFlagAdditive : 0;
+            pkt.speed = (pc.speedMin + pc.speedMax) * 0.5f;
+            pkt.angleDeg = pc.angleDeg;
+            pkt.spreadDeg = pc.spreadDeg;
+            pkt.gravity = pc.gravity;
+            pkt.sizeStart = pc.sizeStart;
+            pkt.sizeEnd = pc.sizeEnd;
+            pkt.lifetime = (pc.lifetimeMin + pc.lifetimeMax) * 0.5f;
+            pkt.r0 = static_cast<uint8_t>(std::clamp(pc.colorStart.r, 0.0f, 1.0f) * 255.0f);
+            pkt.g0 = static_cast<uint8_t>(std::clamp(pc.colorStart.g, 0.0f, 1.0f) * 255.0f);
+            pkt.b0 = static_cast<uint8_t>(std::clamp(pc.colorStart.b, 0.0f, 1.0f) * 255.0f);
+            pkt.a0 = static_cast<uint8_t>(std::clamp(pc.colorStart.a, 0.0f, 1.0f) * 255.0f);
+            pkt.r1 = static_cast<uint8_t>(std::clamp(pc.colorEnd.r, 0.0f, 1.0f) * 255.0f);
+            pkt.g1 = static_cast<uint8_t>(std::clamp(pc.colorEnd.g, 0.0f, 1.0f) * 255.0f);
+            pkt.b1 = static_cast<uint8_t>(std::clamp(pc.colorEnd.b, 0.0f, 1.0f) * 255.0f);
+            pkt.a1 = static_cast<uint8_t>(std::clamp(pc.colorEnd.a, 0.0f, 1.0f) * 255.0f);
+            s_NetControl->EmitParticleBurst(pkt, IdOrZero(player));
+        }, py::arg("count") = 0, py::arg("player") = py::none())
         .def("get_raycast", [](const EntityHandle& e, const py::object& nameOrRef) -> py::object {
             if (py::isinstance<RaycastProxy>(nameOrRef)) return nameOrRef;
             if (!e.registry || !e.registry->IsAlive(e.entityId) || !e.registry->HasComponent<RaycastComponent>(e.entityId))
@@ -1409,4 +1463,179 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
                                          0.0f, 0.0f, false, false, 24.0f, IdOrZero(player));
         }
     }, py::arg("player") = py::none());
+
+    // ========================================
+    // ParticleEmitter proxy & shawnty.emit_particles()
+    // ========================================
+    auto parseRgbaTuple = [](const py::object& obj, const glm::vec4& fallback) -> glm::vec4 {
+        if (obj.is_none()) return fallback;
+        py::sequence seq = obj.cast<py::sequence>();
+        if (seq.size() < 3) throw py::value_error("color must be an (r, g, b) or (r, g, b, a) tuple in 0..1");
+        float r = std::clamp(Finite(seq[0].cast<float>()), 0.0f, 1.0f);
+        float g = std::clamp(Finite(seq[1].cast<float>()), 0.0f, 1.0f);
+        float b = std::clamp(Finite(seq[2].cast<float>()), 0.0f, 1.0f);
+        float a = seq.size() >= 4 ? std::clamp(Finite(seq[3].cast<float>()), 0.0f, 1.0f) : fallback.a;
+        return {r, g, b, a};
+    };
+
+    py::class_<ParticleProxy>(m, "ParticleEmitter")
+        .def_property("enabled",
+            [](const ParticleProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId)
+                    && p.registry->GetComponent<ParticleComponent>(p.entityId).enabled;
+            },
+            [](ParticleProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    p.registry->GetComponent<ParticleComponent>(p.entityId).enabled = v;
+            })
+        .def_property("emitting",
+            [](const ParticleProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId)
+                    && p.registry->GetComponent<ParticleComponent>(p.entityId).emitting;
+            },
+            [](ParticleProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    p.registry->GetComponent<ParticleComponent>(p.entityId).emitting = v;
+            })
+        .def_property("emit_rate",
+            [](const ParticleProxy& p) -> float {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    ? p.registry->GetComponent<ParticleComponent>(p.entityId).emitRate : 0.0f;
+            },
+            [](ParticleProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    p.registry->GetComponent<ParticleComponent>(p.entityId).emitRate = std::clamp(Finite(v), 0.0f, 240.0f);
+            })
+        .def_property("burst_count",
+            [](const ParticleProxy& p) -> int {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    ? p.registry->GetComponent<ParticleComponent>(p.entityId).burstCount : 0;
+            },
+            [](ParticleProxy& p, int v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    p.registry->GetComponent<ParticleComponent>(p.entityId).burstCount = std::clamp(v, 1, 256);
+            })
+        .def_property("gravity",
+            [](const ParticleProxy& p) -> float {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    ? p.registry->GetComponent<ParticleComponent>(p.entityId).gravity : 0.0f;
+            },
+            [](ParticleProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    p.registry->GetComponent<ParticleComponent>(p.entityId).gravity = std::clamp(Finite(v), -60.0f, 60.0f);
+            })
+        .def_property("angle",
+            [](const ParticleProxy& p) -> float {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    ? p.registry->GetComponent<ParticleComponent>(p.entityId).angleDeg : 90.0f;
+            },
+            [](ParticleProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    p.registry->GetComponent<ParticleComponent>(p.entityId).angleDeg = Finite(v);
+            })
+        .def_property("spread",
+            [](const ParticleProxy& p) -> float {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    ? p.registry->GetComponent<ParticleComponent>(p.entityId).spreadDeg : 60.0f;
+            },
+            [](ParticleProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    p.registry->GetComponent<ParticleComponent>(p.entityId).spreadDeg = std::clamp(Finite(v), 0.0f, 360.0f);
+            })
+        .def_property("shape",
+            [](const ParticleProxy& p) -> std::string {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    return "circle";
+                return ParticleComponent::ShapeToString(p.registry->GetComponent<ParticleComponent>(p.entityId).shape);
+            },
+            [](ParticleProxy& p, const std::string& v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    p.registry->GetComponent<ParticleComponent>(p.entityId).shape = ParticleComponent::ShapeFromString(v);
+            })
+        .def_property("additive",
+            [](const ParticleProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId)
+                    && p.registry->GetComponent<ParticleComponent>(p.entityId).additive;
+            },
+            [](ParticleProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParticleComponent>(p.entityId))
+                    p.registry->GetComponent<ParticleComponent>(p.entityId).additive = v;
+            })
+        .def("burst", [](const ParticleProxy& p, int count, const py::object& player) {
+            if (!s_NetControl || !p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<ParticleComponent>(p.entityId))
+                return;
+            const auto& pc = p.registry->GetComponent<ParticleComponent>(p.entityId);
+            glm::vec2 pos(0.0f);
+            if (p.registry->HasComponent<TransformComponent>(p.entityId))
+                pos = p.registry->GetComponent<TransformComponent>(p.entityId).GetWorldPosition();
+            ParticleBurstPacket pkt{};
+            pkt.x = pos.x + pc.localOffset.x;
+            pkt.y = pos.y + pc.localOffset.y;
+            pkt.count = static_cast<uint16_t>(std::clamp(count > 0 ? count : pc.burstCount, 1, 256));
+            pkt.shape = static_cast<uint8_t>(pc.shape);
+            pkt.flags = pc.additive ? ParticleBurstPacket::kFlagAdditive : 0;
+            pkt.speed = (pc.speedMin + pc.speedMax) * 0.5f;
+            pkt.angleDeg = pc.angleDeg;
+            pkt.spreadDeg = pc.spreadDeg;
+            pkt.gravity = pc.gravity;
+            pkt.sizeStart = pc.sizeStart;
+            pkt.sizeEnd = pc.sizeEnd;
+            pkt.lifetime = (pc.lifetimeMin + pc.lifetimeMax) * 0.5f;
+            pkt.r0 = static_cast<uint8_t>(std::clamp(pc.colorStart.r, 0.0f, 1.0f) * 255.0f);
+            pkt.g0 = static_cast<uint8_t>(std::clamp(pc.colorStart.g, 0.0f, 1.0f) * 255.0f);
+            pkt.b0 = static_cast<uint8_t>(std::clamp(pc.colorStart.b, 0.0f, 1.0f) * 255.0f);
+            pkt.a0 = static_cast<uint8_t>(std::clamp(pc.colorStart.a, 0.0f, 1.0f) * 255.0f);
+            pkt.r1 = static_cast<uint8_t>(std::clamp(pc.colorEnd.r, 0.0f, 1.0f) * 255.0f);
+            pkt.g1 = static_cast<uint8_t>(std::clamp(pc.colorEnd.g, 0.0f, 1.0f) * 255.0f);
+            pkt.b1 = static_cast<uint8_t>(std::clamp(pc.colorEnd.b, 0.0f, 1.0f) * 255.0f);
+            pkt.a1 = static_cast<uint8_t>(std::clamp(pc.colorEnd.a, 0.0f, 1.0f) * 255.0f);
+            s_NetControl->EmitParticleBurst(pkt, IdOrZero(player));
+        }, py::arg("count") = 0, py::arg("player") = py::none());
+
+    m.def("emit_particles", [parseRgbaTuple](const glm::vec2& position,
+                                             int count,
+                                             const py::object& color,
+                                             const py::object& colorEnd,
+                                             float speed,
+                                             float spread,
+                                             float angle,
+                                             float gravity,
+                                             float size,
+                                             float sizeEnd,
+                                             float lifetime,
+                                             const std::string& shape,
+                                             bool additive,
+                                             const py::object& player) {
+        if (!s_NetControl) return;
+        const glm::vec2 pos = Finite(position);
+        const glm::vec4 c0 = parseRgbaTuple(color, {1.0f, 0.85f, 0.3f, 1.0f});
+        const glm::vec4 c1 = parseRgbaTuple(colorEnd, {c0.r, c0.g * 0.45f, c0.b * 0.25f, 0.0f});
+        ParticleBurstPacket pkt{};
+        pkt.x = pos.x;
+        pkt.y = pos.y;
+        pkt.count = static_cast<uint16_t>(std::clamp(count, 1, 256));
+        pkt.shape = static_cast<uint8_t>(ParticleComponent::ShapeFromString(shape));
+        pkt.flags = additive ? ParticleBurstPacket::kFlagAdditive : 0;
+        pkt.speed = Finite(speed);
+        pkt.angleDeg = Finite(angle);
+        pkt.spreadDeg = Finite(spread);
+        pkt.gravity = Finite(gravity);
+        pkt.sizeStart = Finite(size);
+        pkt.sizeEnd = Finite(sizeEnd);
+        pkt.lifetime = Finite(lifetime);
+        pkt.r0 = static_cast<uint8_t>(c0.r * 255.0f);
+        pkt.g0 = static_cast<uint8_t>(c0.g * 255.0f);
+        pkt.b0 = static_cast<uint8_t>(c0.b * 255.0f);
+        pkt.a0 = static_cast<uint8_t>(c0.a * 255.0f);
+        pkt.r1 = static_cast<uint8_t>(c1.r * 255.0f);
+        pkt.g1 = static_cast<uint8_t>(c1.g * 255.0f);
+        pkt.b1 = static_cast<uint8_t>(c1.b * 255.0f);
+        pkt.a1 = static_cast<uint8_t>(c1.a * 255.0f);
+        s_NetControl->EmitParticleBurst(pkt, IdOrZero(player));
+    }, py::arg("position"), py::arg("count") = 16,
+       py::arg("color") = py::none(), py::arg("color_end") = py::none(),
+       py::arg("speed") = 4.0f, py::arg("spread") = 360.0f, py::arg("angle") = 90.0f,
+       py::arg("gravity") = -6.0f, py::arg("size") = 0.22f, py::arg("size_end") = 0.03f,
+       py::arg("lifetime") = 0.45f, py::arg("shape") = "circle", py::arg("additive") = true,
+       py::arg("player") = py::none());
 }

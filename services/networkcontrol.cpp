@@ -374,6 +374,38 @@ void NetworkControl::PlayAudioEvent(AudioEventAction action, const std::string& 
     }
 }
 
+void NetworkControl::EmitParticleBurst(const ParticleBurstPacket& rawPkt, EntityID targetPlayer) {
+    ParticleBurstPacket pkt = rawPkt;
+    pkt.header.type = PacketType::ParticleBurst;
+    pkt.header.tick = m_ServerTick;
+    pkt.count = static_cast<uint16_t>(std::clamp<int>(pkt.count, 1, 256));
+    pkt.shape = std::min<uint8_t>(pkt.shape, 2);
+    if (!std::isfinite(pkt.x)) pkt.x = 0.0f;
+    if (!std::isfinite(pkt.y)) pkt.y = 0.0f;
+    pkt.speed = std::clamp(std::isfinite(pkt.speed) ? pkt.speed : 3.5f, 0.0f, 80.0f);
+    pkt.angleDeg = std::isfinite(pkt.angleDeg) ? pkt.angleDeg : 90.0f;
+    pkt.spreadDeg = std::clamp(std::isfinite(pkt.spreadDeg) ? pkt.spreadDeg : 360.0f, 0.0f, 360.0f);
+    pkt.gravity = std::clamp(std::isfinite(pkt.gravity) ? pkt.gravity : -6.0f, -60.0f, 60.0f);
+    pkt.sizeStart = std::clamp(std::isfinite(pkt.sizeStart) ? pkt.sizeStart : 0.22f, 0.01f, 8.0f);
+    pkt.sizeEnd = std::clamp(std::isfinite(pkt.sizeEnd) ? pkt.sizeEnd : 0.03f, 0.0f, 8.0f);
+    pkt.lifetime = std::clamp(std::isfinite(pkt.lifetime) ? pkt.lifetime : 0.45f, 0.05f, 10.0f);
+
+    if (m_NetService && m_NetService->GetMode() == NetworkMode::Server) {
+        if (targetPlayer == 0) {
+            SendToPlayers(&pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+        } else {
+            for (const auto& [peer, entID] : m_PeerToEntity) {
+                if (entID == targetPlayer) {
+                    m_NetService->SendPacket(peer, 0, &pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+                    break;
+                }
+            }
+        }
+    } else if (!m_NetService || m_NetService->GetMode() == NetworkMode::Offline) {
+        if (OnParticleBurstCallback) OnParticleBurstCallback(pkt);
+    }
+}
+
 void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
     if (!m_NetService || !data || size < sizeof(PacketHeader)) return;
     PacketHeader header;
@@ -536,6 +568,18 @@ void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
                         (audioPkt.flags & AudioEventPacket::kFlagLoop) != 0,
                         (audioPkt.flags & AudioEventPacket::kFlagSpatial) != 0,
                         audioPkt.maxDistance);
+                }
+            }
+        } else if (header.type == PacketType::ParticleBurst && size >= sizeof(ParticleBurstPacket)) {
+            ParticleBurstPacket pPkt;
+            std::memcpy(&pPkt, data, sizeof(ParticleBurstPacket));
+            if (std::isfinite(pPkt.x) && std::isfinite(pPkt.y) &&
+                std::isfinite(pPkt.speed) && std::isfinite(pPkt.angleDeg) &&
+                std::isfinite(pPkt.spreadDeg) && std::isfinite(pPkt.gravity) &&
+                std::isfinite(pPkt.sizeStart) && std::isfinite(pPkt.sizeEnd) &&
+                std::isfinite(pPkt.lifetime) && pPkt.shape <= 2) {
+                if (OnParticleBurstCallback) {
+                    OnParticleBurstCallback(pPkt);
                 }
             }
         } else if (header.type == PacketType::TickSync) {

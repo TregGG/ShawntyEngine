@@ -5,6 +5,7 @@
 
 class Scene;
 class Camera;
+class ParticleSystem;
 #include "spriterendererclass.h"
 
 #include "../core/entityid.h"
@@ -18,6 +19,7 @@ public:
 
     // called only by Game::SetScene
     void BindScene(Scene* scene);
+    void SetParticleSystem(ParticleSystem* particles) { m_Particles = particles; }
 
     // frame lifecycle
     void BeginFrame();
@@ -31,14 +33,18 @@ private:
     void CollectRenderables();
     void CollectDebugRenderables();
     void SubmitRenderables();
+    void SubmitParticles();
     void SubmitDebugRenderables();
     void RenderUI();
 
 private:
     Scene*  m_Scene  = nullptr;   // non-owning
     Camera* m_Camera = nullptr;   // non-owning
+    ParticleSystem* m_Particles = nullptr; // non-owning
 
     SpriteRendererClass m_SpriteRenderer;
+    std::vector<ParticleVertex> m_ParticleAlpha;
+    std::vector<ParticleVertex> m_ParticleAdditive;
 
     struct RenderEntry
     {

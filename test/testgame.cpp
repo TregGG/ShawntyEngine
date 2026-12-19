@@ -251,6 +251,7 @@ void TestGame::DisconnectToLauncher(const std::string& banner)
     }
     m_IntentionalDisconnect = false;
     m_Audio.StopAll();
+    m_Particles.Clear();
     m_Launcher.NotifyDisconnected(banner);
 }
 
@@ -322,6 +323,7 @@ void TestGame::SwitchProject(const std::string& root, const std::string& scenePa
 
     ProjectPaths::SetRoot(root);
     m_Audio.SetProjectRoot(root);
+    m_Particles.Clear();
     m_AssetManager.Reload(root);
     m_Launcher.SetGameKeybinds(LoadProjectKeybinds(root));
     DataDrivenScene* scene = GetOrCreateScene(scenePath);
@@ -410,6 +412,7 @@ void TestGame::HandleSceneReloaded(const std::string& path, DataDrivenScene* sce
     ENGINE_LOG("Client: Scene '%s' reloaded locally!", path.c_str());
     m_Launcher.SetGameKeybinds(LoadProjectKeybinds(ProjectPaths::Root()));
     m_Audio.StopAll();
+    m_Particles.Clear();
     StartSceneAudioSources(scene);
     if (m_NetControl && m_SceneManager.GetActiveScene() == scene) {
         m_NetControl->OnSceneChanged();
@@ -440,6 +443,7 @@ bool TestGame::OnInit()
         ENGINE_ERROR("RenderManager failed to initialize");
         return false;
     }
+    m_RenderManager.SetParticleSystem(&m_Particles);
 
     ENGINE_LOG("RenderManager initialized, creating FontEngine");
     m_FontEngine.Init();
@@ -584,6 +588,24 @@ bool TestGame::OnInit()
             } else if (action == AudioEventAction::StopMusic) {
                 m_Audio.StopMusic();
             }
+        };
+        m_NetControl->OnParticleBurstCallback = [this](const ParticleBurstPacket& pkt) {
+            const glm::vec4 c0(pkt.r0 / 255.0f, pkt.g0 / 255.0f, pkt.b0 / 255.0f, pkt.a0 / 255.0f);
+            const glm::vec4 c1(pkt.r1 / 255.0f, pkt.g1 / 255.0f, pkt.b1 / 255.0f, pkt.a1 / 255.0f);
+            m_Particles.SpawnQuickBurst(
+                glm::vec2(pkt.x, pkt.y),
+                static_cast<int>(pkt.count),
+                pkt.speed,
+                pkt.angleDeg,
+                pkt.spreadDeg,
+                pkt.gravity,
+                pkt.sizeStart,
+                pkt.sizeEnd,
+                pkt.lifetime,
+                c0,
+                c1,
+                static_cast<ParticleComponent::Shape>(pkt.shape),
+                (pkt.flags & ParticleBurstPacket::kFlagAdditive) != 0);
         };
         if (std::getenv("ENGINE_BOT") && m_AutoConnect.empty()) {
             ENGINE_LOG("Bot mode: Auto-connecting to local server");
@@ -753,8 +775,9 @@ void TestGame::OnUpdate(float deltaTime)
 
     m_SceneManager.Update(deltaTime);
 
-    // Update audio listener & reap finished one-shot voices
+    // Step 0ms client-side particles & audio listener
     if (Scene* activeScene = m_SceneManager.GetActiveScene()) {
+        m_Particles.Update(activeScene, deltaTime);
         const glm::vec2 cam = activeScene->GetCamera().GetCameraPosition();
         m_Audio.Update(cam.x, cam.y);
     } else {
@@ -835,6 +858,7 @@ void TestGame::OnRender()
 // ============================================================
 void TestGame::OnShutdown()
 {
+    m_Particles.Clear();
     m_Audio.Shutdown();
     m_Launcher.Shutdown();
     m_RenderManager.Shutdown();

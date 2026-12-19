@@ -211,9 +211,14 @@ export default function SceneViewport({
     return ids;
   };
 
-  // Lightweight Viewport Animation Preview loop when gizmos.animate is enabled
+  const hasActiveParticles = useMemo(
+    () => !uiMode && (entities || []).some((e) => e?.components?.particles && e.components.particles.enabled !== false && e.components.particles.emitting !== false),
+    [entities, uiMode]
+  );
+
+  // Lightweight Viewport Animation & Particle Preview loop
   useEffect(() => {
-    if (!gizmos?.animate || uiMode) return;
+    if ((!gizmos?.animate && !hasActiveParticles) || uiMode) return;
     let rafId = 0;
     const t0 = performance.now();
     let lastDraw = t0;
@@ -226,7 +231,7 @@ export default function SceneViewport({
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [gizmos?.animate, uiMode]);
+  }, [gizmos?.animate, hasActiveParticles, uiMode]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -800,6 +805,101 @@ export default function SceneViewport({
         }
         ctx.setLineDash([]);
         ctx.restore();
+      }
+
+      // Live 2D Particle Emitter preview & emission cone gizmo
+      if (!uiMode && entity.components?.particles && entity.components.particles.enabled !== false) {
+        const pc = entity.components.particles;
+        const ePos = t.position || [0, 0];
+        const eRot = t.rotation || 0;
+        const [ox, oy] = rotate2D(pc.localOffset?.[0] || 0, pc.localOffset?.[1] || 0, eRot);
+        const origW = [ePos[0] + ox, ePos[1] + oy];
+        const rate = Math.max(0, Math.min(80, Number(pc.emitRate ?? 22)));
+        const ltMin = Math.max(0.08, Number(pc.lifetimeMin ?? 0.25));
+        const ltMax = Math.max(ltMin, Number(pc.lifetimeMax ?? 0.65));
+        const spMin = Math.max(0, Number(pc.speedMin ?? 1.5));
+        const spMax = Math.max(spMin, Number(pc.speedMax ?? 4.5));
+        const ang0 = Number(pc.angleDeg ?? 90);
+        const spr = Math.max(0, Math.min(360, Number(pc.spreadDeg ?? 60)));
+        const grav = Number(pc.gravity ?? -6);
+        const drag = Math.max(0, Number(pc.drag ?? 1.2));
+        const sz0 = Math.max(0.02, Number(pc.sizeStart ?? 0.24));
+        const sz1 = Math.max(0, Number(pc.sizeEnd ?? 0.04));
+        const c0 = Array.isArray(pc.colorStart) ? pc.colorStart : [1, 0.85, 0.3, 1];
+        const c1 = Array.isArray(pc.colorEnd) ? pc.colorEnd : [1, 0.32, 0.2, 0];
+        const shape = pc.shape || 'circle';
+        const rad = Math.max(0, Number(pc.spawnRadius ?? 0.12));
+
+        if (pc.emitting !== false && rate > 0) {
+          const sampleCount = Math.max(6, Math.min(36, Math.round(rate * ((ltMin + ltMax) * 0.5))));
+          const hash01 = (n) => {
+            const x = Math.sin(n * 127.1 + idx * 311.7) * 43758.5453;
+            return x - Math.floor(x);
+          };
+          ctx.save();
+          if (pc.additive !== false) ctx.globalCompositeOperation = 'lighter';
+          for (let k = 0; k < sampleCount; k++) {
+            const life = ltMin + (ltMax - ltMin) * hash01(k * 3 + 1);
+            const age = ((animTime + hash01(k * 7 + 2) * life) % life);
+            const u = age / life;
+            const deg = ang0 + (hash01(k * 5 + 3) - 0.5) * spr;
+            const rRad = (deg * Math.PI) / 180;
+            const spd = spMin + (spMax - spMin) * hash01(k * 11 + 4);
+            const jAng = hash01(k * 13 + 5) * Math.PI * 2;
+            const jRad = Math.sqrt(hash01(k * 17 + 6)) * rad;
+            const damp = drag > 0.01 ? (1 - Math.exp(-drag * age)) / drag : age;
+            const px = origW[0] + Math.cos(jAng) * jRad + Math.cos(rRad) * spd * damp;
+            const py = origW[1] + Math.sin(jAng) * jRad + Math.sin(rRad) * spd * damp + 0.5 * grav * age * age;
+            const scr = worldToScreen(px, py, w, h);
+            const pxSize = Math.max(1.5, (sz0 + (sz1 - sz0) * u) * zoom);
+            const rr = Math.round(((c0[0] ?? 1) + ((c1[0] ?? 1) - (c0[0] ?? 1)) * u) * 255);
+            const gg = Math.round(((c0[1] ?? 0.85) + ((c1[1] ?? 0.32) - (c0[1] ?? 0.85)) * u) * 255);
+            const bb = Math.round(((c0[2] ?? 0.3) + ((c1[2] ?? 0.2) - (c0[2] ?? 0.3)) * u) * 255);
+            const aa = Math.max(0, Math.min(1, (c0[3] ?? 1) + ((c1[3] ?? 0) - (c0[3] ?? 1)) * u));
+            if (aa <= 0.01) continue;
+            ctx.fillStyle = `rgba(${rr},${gg},${bb},${aa.toFixed(3)})`;
+            const half = pxSize * 0.5;
+            if (shape === 'square') {
+              ctx.fillRect(scr.x - half, scr.y - half, pxSize, pxSize);
+            } else if (shape === 'spark') {
+              ctx.beginPath();
+              ctx.moveTo(scr.x, scr.y - half);
+              ctx.lineTo(scr.x + half, scr.y);
+              ctx.lineTo(scr.x, scr.y + half);
+              ctx.lineTo(scr.x - half, scr.y);
+              ctx.closePath();
+              ctx.fill();
+            } else {
+              ctx.beginPath();
+              ctx.arc(scr.x, scr.y, half, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+        }
+
+        if (isSelected && gizmos.colliders) {
+          const oScr = worldToScreen(origW[0], origW[1], w, h);
+          ctx.save();
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.7)';
+          ctx.lineWidth = 1.25;
+          ctx.setLineDash([4, 3]);
+          if (rad > 0.02) {
+            ctx.beginPath();
+            ctx.arc(oScr.x, oScr.y, rad * zoom, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          const coneLen = Math.min(80, Math.max(24, ((spMin + spMax) * 0.3) * zoom));
+          const a1 = -((ang0 - spr * 0.5) * Math.PI) / 180;
+          const a2 = -((ang0 + spr * 0.5) * Math.PI) / 180;
+          ctx.beginPath();
+          ctx.moveTo(oScr.x, oScr.y);
+          ctx.lineTo(oScr.x + Math.cos(a1) * coneLen, oScr.y + Math.sin(a1) * coneLen);
+          ctx.moveTo(oScr.x, oScr.y);
+          ctx.lineTo(oScr.x + Math.cos(a2) * coneLen, oScr.y + Math.sin(a2) * coneLen);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
       if (!uiMode && gizmos.colliders) {

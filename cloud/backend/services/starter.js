@@ -187,6 +187,14 @@ function platformerScene() {
           sprite: { objectId: 'goal_flag', frameIndex: 0, layer: 'Foreground' },
           animator: makeAnim('goal_flag', 1.0),
           collider: { autoBounds: true, isTrigger: true },
+          particles: {
+            enabled: true, emitting: true, emitRate: 12, burstCount: 28, burstOnStart: false,
+            lifetimeMin: 0.4, lifetimeMax: 0.9, speedMin: 0.5, speedMax: 1.8,
+            angleDeg: 90, spreadDeg: 110, gravity: 0.6, drag: 1.2,
+            sizeStart: 0.2, sizeEnd: 0.02,
+            colorStart: [0.45, 0.95, 0.72, 0.95], colorEnd: [1.0, 0.9, 0.35, 0],
+            shape: 'spark', additive: true, localOffset: [0, 0.3], spawnRadius: 0.4,
+          },
           script: { path: 'scripts/goal.py', class: 'GoalFlag', properties: { bonus: 50 } },
         },
       },
@@ -546,6 +554,7 @@ class Coin:
         if p and hasattr(p, "add_score"):
             p.add_score(other, self.value)
         shawnty.play_sound("coin", volume=0.75, entity=entity)
+        shawnty.emit_particles(entity.position, count=14, color=(1.0, 0.92, 0.35, 1.0), color_end=(1.0, 0.45, 0.1, 0.0), speed=3.6, spread=360.0, shape="spark")
         entity.position = shawnty.Vec2(self.home.x, 9999.0)
         shawnty.after(self.respawn_time, lambda: self._respawn(entity))
 
@@ -597,6 +606,7 @@ class GoalFlag:
         if p and hasattr(p, "add_score"):
             p.add_score(other, self.bonus)
         shawnty.play_sound("win", volume=0.85, player=other)
+        entity.burst_particles(32)
         shawnty.set_hud("alert", f"Summit Reached! +{self.bonus}", x=24, y=56, color=(0.45, 0.95, 0.72), player=other)
         shawnty.after(2.5, lambda: shawnty.clear_hud("alert", player=other))
 `;
@@ -613,6 +623,7 @@ class NitroBoost:
     def OnUpdate(self, entity, dt, input):
         if input.is_key_pressed(shawnty.KEY_SPACE):
             shawnty.play_sound("boost", volume=0.7, player=entity)
+            shawnty.emit_particles(entity.position, count=14, color=(0.35, 0.85, 1.0, 1.0), color_end=(0.2, 0.35, 1.0, 0.0), speed=3.2, spread=120.0, gravity=0.0, shape="circle")
         ctrl = entity.get_controller()
         boosting = input.is_key_down(shawnty.KEY_SPACE)
         if ctrl:
@@ -740,7 +751,9 @@ class TargetDrone:
         other.destroy()
         self.current_hp -= 1
         shawnty.play_sound("hit", volume=0.75, entity=entity)
+        shawnty.emit_particles(entity.position, count=12, color=(0.48, 0.85, 1.0, 1.0), color_end=(1.0, 0.35, 0.25, 0.0), speed=4.2, spread=360.0, gravity=0.0, shape="spark")
         if self.current_hp <= 0:
+            shawnty.emit_particles(entity.position, count=28, color=(1.0, 0.75, 0.25, 1.0), color_end=(1.0, 0.2, 0.1, 0.0), speed=6.0, spread=360.0, gravity=0.0, size=0.3, lifetime=0.6, shape="circle")
             self.dead = True
             entity.position = shawnty.Vec2(self.center.x, 9999.0)
             for pl in shawnty.get_players():
@@ -1012,6 +1025,14 @@ function spacePlayerPrefab() {
           acceleration: 18,
           damping: 1.6,
           turnSpeed: 4.2,
+        },
+        particles: {
+          enabled: true, emitting: true, emitRate: 28, burstCount: 16, burstOnStart: false,
+          lifetimeMin: 0.14, lifetimeMax: 0.32, speedMin: 1.4, speedMax: 3.0,
+          angleDeg: 270, spreadDeg: 35, gravity: 0, drag: 2.2,
+          sizeStart: 0.24, sizeEnd: 0.04,
+          colorStart: [0.35, 0.85, 1.0, 0.95], colorEnd: [0.15, 0.35, 1.0, 0],
+          shape: 'circle', additive: true, localOffset: [0, -0.45], spawnRadius: 0.08,
         },
         scripts: [
           { path: 'scripts/starfighter.py', class: 'Starfighter' },

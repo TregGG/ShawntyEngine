@@ -1340,10 +1340,12 @@ shawnty.emit_particles(entity.position, count=18, color=(1.0, 0.9, 0.35), shape=
       {
         name: 'camera_shake',
         sig: 'shawnty.camera_shake(intensity=0.45, duration=0.25, frequency=28.0, player=None) -> None',
-        desc: 'Trigger a smooth trauma-damped screen shake (position jitter + subtle roll) on all clients or a single target player without disturbing aim or camera bounds.',
-        example: `# Punchy explosion shake for everyone, or hit shake for one player
-shawnty.camera_shake(0.55, 0.3)
-shawnty.camera_shake(0.35, 0.2, player=other)`,
+        desc: 'Trigger a smooth trauma-damped screen shake (position jitter + subtle roll). Passing player=None broadcasts to ALL connected clients; pass player=entity or player=shooter to shake ONLY that single client.',
+        example: `# Shake ONLY the player who fired or took a hit (recommended in multiplayer)
+shawnty.camera_shake(0.35, 0.2, player=entity)
+
+# Broadcast an earthquake / boss slam to every connected client
+shawnty.camera_shake(0.55, 0.3)`,
       },
       {
         name: 'set_camera_zoom',

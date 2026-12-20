@@ -71,6 +71,8 @@ shawnty.set_camera_bounds(Vec2(6.0, -6.0), Vec2(30.0, 12.0), enabled=True, playe
 shawnty.reset_camera(player=other)
 ```
 
+> **Multiplayer Tip (Projectiles & Per-Player Shake):** Leaving `player=None` broadcasts the camera effect to **every** connected client (great for earthquakes or arena-wide boss slams). For weapon recoil, pickups, or projectile hits, always pass `player=entity` (inside a player script) or track the projectile's owner (`self.active_orbs.add(orb.get_id())`) and pass `player=shooter` so only the player who fired feels the shake.
+
 ---
 
 ## 4. Web Editor Workflow

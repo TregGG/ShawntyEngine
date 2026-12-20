@@ -1,4 +1,4 @@
-import { useRef, useEffect, useCallback, useState } from 'react';
+import { useRef, useEffect, useCallback, useState, useMemo } from 'react';
 import { Crosshair, RotateCcw, ZoomIn, ZoomOut, Box, Square, Zap, ClipboardPaste, MapPin } from 'lucide-react';
 import { getSelectedIndices, makeEntitySelection, flattenUiTree, pathsEqual, getUiAbsOffset, computeMergedTilemapRects } from './sceneUtils';
 
@@ -977,7 +977,7 @@ export default function SceneViewport({
         if (pc.emitting !== false && rate > 0) {
           const sampleCount = Math.max(6, Math.min(36, Math.round(rate * ((ltMin + ltMax) * 0.5))));
           const hash01 = (n) => {
-            const x = Math.sin(n * 127.1 + idx * 311.7) * 43758.5453;
+            const x = Math.sin(n * 127.1 + index * 311.7) * 43758.5453;
             return x - Math.floor(x);
           };
           ctx.save();

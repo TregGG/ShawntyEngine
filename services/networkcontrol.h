@@ -148,6 +148,12 @@ protected:
     ReplicationClient m_Replication;
     uint16_t m_PendingEpoch = 0;
     uint32_t m_PendingSceneCount = 0;
+    struct RemoteSample
+    {
+        uint32_t tick = 0;
+        glm::vec2 position{0.0f};
+        float rotation = 0.0f;
+    };
     struct RemoteEntity
     {
         EntityID entity = 0;
@@ -156,8 +162,12 @@ protected:
         glm::vec2 velocity{0.0f};      // otherwise this does
         uint8_t animCommand = 0;
         bool gravity = false;          // own player only: to restore after scripted movement
+        std::deque<RemoteSample> samples; // authoritative server snapshots for remote-player interpolation
     };
     std::unordered_map<uint32_t, RemoteEntity> m_Remote; // by network ID
+    double m_RemoteInterpTick = 0.0;
+    uint32_t m_LatestServerSnapTick = 0;
+    bool m_HasRemoteInterpTick = false;
     void BeginClientScene();
     bool OwnIsPredicted() const;
     void ApplyOwnController();

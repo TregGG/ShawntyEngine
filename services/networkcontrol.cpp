@@ -43,6 +43,26 @@ void NetworkControl::SetNetworkService(NetworkService* netService) {
 
 void NetworkControl::Update(float dt) {
     if (m_NetService && m_NetService->GetMode() == NetworkMode::Client && m_Scene) {
+        // Advance smooth remote-player interpolation clock (~4 ticks / ~67ms behind estimated server tick)
+        if (m_InGame && m_Clock.GetTick() > 0) {
+            constexpr double kInterpDelayTicks = 4.0;
+            const double estServerTick = static_cast<double>(m_Clock.GetTick()) - static_cast<double>(m_Clock.GetLead());
+            const double targetTick = estServerTick - kInterpDelayTicks;
+            if (!m_HasRemoteInterpTick) {
+                m_RemoteInterpTick = targetTick;
+                m_HasRemoteInterpTick = true;
+            } else {
+                m_RemoteInterpTick += static_cast<double>(dt) * 60.0;
+                const double drift = targetTick - m_RemoteInterpTick;
+                if (std::abs(drift) > 15.0) {
+                    m_RemoteInterpTick = targetTick;
+                } else if (std::abs(drift) > 0.25) {
+                    // Gently slew clock to stay centered in the interpolation buffer without visibly speeding up players
+                    m_RemoteInterpTick += drift * std::min(1.0, static_cast<double>(dt) * 3.0);
+                }
+            }
+        }
+
         for (auto& [netId, remote] : m_Remote) {
             if (!m_Scene->registry.HasComponent<TransformComponent>(remote.entity)) continue;
             auto& trans = m_Scene->registry.GetComponent<TransformComponent>(remote.entity);
@@ -51,6 +71,40 @@ void NetworkControl::Update(float dt) {
                 m_Scene->registry.GetComponent<MoverComponent>(remote.entity).enabled) {
                 continue;
             }
+
+            // Remote players: pure snapshot interpolation between real server positions (exact 1.0x speed, 0 overshoot!)
+            if (remote.player && remote.entity != m_MyLocalPlayerID) {
+                if (remote.samples.empty()) continue;
+                while (remote.samples.size() > 2 &&
+                       static_cast<double>(remote.samples[1].tick) <= m_RemoteInterpTick) {
+                    remote.samples.pop_front();
+                }
+                glm::vec2& position = trans.parentTransform ? trans.localPosition : trans.position;
+                if (remote.samples.size() == 1 || m_RemoteInterpTick <= static_cast<double>(remote.samples[0].tick)) {
+                    position = remote.samples[0].position;
+                    trans.rotation = remote.samples[0].rotation;
+                } else {
+                    const RemoteSample& a = remote.samples[0];
+                    const RemoteSample& b = remote.samples[1];
+                    const double span = static_cast<double>(b.tick - a.tick);
+                    const float t = (span > 0.0001)
+                        ? static_cast<float>(std::clamp((m_RemoteInterpTick - static_cast<double>(a.tick)) / span, 0.0, 1.0))
+                        : 1.0f;
+                    if (glm::distance(a.position, b.position) > 3.0f) {
+                        // Teleport / respawn: snap cleanly instead of sliding across the map
+                        position = b.position;
+                        trans.rotation = b.rotation;
+                    } else {
+                        position = glm::mix(a.position, b.position, t);
+                        float dRot = b.rotation - a.rotation;
+                        while (dRot > 3.14159265f) dRot -= 6.2831853f;
+                        while (dRot < -3.14159265f) dRot += 6.2831853f;
+                        trans.rotation = a.rotation + dRot * t;
+                    }
+                }
+                continue;
+            }
+
             glm::vec2& position = trans.parentTransform ? trans.localPosition : trans.position;
             if (!remote.body) position += remote.velocity * dt;
 
@@ -59,8 +113,8 @@ void NetworkControl::Update(float dt) {
                 // Apply the correction velocity to the physical position
                 position += it->second * dt;
 
-                // Decay the correction cleanly (faster for solid platforms/obstacles)
-                const float decay = remote.player ? 5.0f : 12.0f;
+                // Decay the correction cleanly (matches OnNetMotion gain so integral == exact error)
+                const float decay = 12.0f;
                 it->second *= std::exp(-decay * dt);
                 if (glm::length(it->second) < 0.01f) m_VelocityCorrections.erase(it);
             }
@@ -936,30 +990,71 @@ void NetworkControl::OnNetMotion(uint32_t netId, const NetMotion& motion, uint32
     glm::vec2& position = trans.parentTransform ? trans.localPosition : trans.position;
     const glm::vec2 velocity = motion.Velocity();
 
+    // Remote players use pure authoritative snapshot interpolation (no future extrapolation, no client physics drift)
+    if (remote.player && !own) {
+        remote.velocity = velocity;
+        if (registry.HasComponent<RigidBodyComponent>(remote.entity)) {
+            registry.GetComponent<RigidBodyComponent>(remote.entity).SetVelocity(glm::vec2(0.0f));
+        }
+        m_VelocityCorrections.erase(remote.entity);
+
+        if (!m_HasRemoteInterpTick || static_cast<int32_t>(tick - m_LatestServerSnapTick) > 0) {
+            m_LatestServerSnapTick = tick;
+            if (!m_HasRemoteInterpTick) {
+                m_RemoteInterpTick = static_cast<double>(tick) - 3.5;
+                m_HasRemoteInterpTick = true;
+            }
+        }
+        const RemoteSample sample{ tick, motion.Position(), motion.Rotation() };
+        if (remote.samples.empty()) {
+            remote.samples.push_back(sample);
+            position = sample.position;
+            trans.rotation = sample.rotation;
+        } else if (static_cast<int32_t>(tick - remote.samples.back().tick) > 0) {
+            const RemoteSample prev = remote.samples.back();
+            if (glm::distance(prev.position, sample.position) > 3.0f) {
+                remote.samples.clear();
+                position = sample.position;
+                trans.rotation = sample.rotation;
+            } else if (tick - prev.tick > 6) {
+                // Player was idle before starting to move: back-date idle anchor by actual travel ticks
+                const float dist = glm::distance(prev.position, sample.position);
+                const float spd = glm::length(velocity);
+                uint32_t anchorDelta = 1;
+                if (spd > 0.1f && dist > 0.001f) {
+                    anchorDelta = static_cast<uint32_t>(std::clamp(static_cast<int>(std::lround((dist / spd) * 60.0f)), 1, 6));
+                }
+                const uint32_t anchorTick = (tick > anchorDelta) ? (tick - anchorDelta) : prev.tick;
+                if (anchorTick > prev.tick) {
+                    remote.samples.push_back({ anchorTick, prev.position, prev.rotation });
+                }
+            }
+            remote.samples.push_back(sample);
+            while (remote.samples.size() > 16) remote.samples.pop_front();
+        } else if (tick == remote.samples.back().tick) {
+            remote.samples.back() = sample;
+        }
+        return;
+    }
+
     trans.rotation = motion.Rotation();
     remote.velocity = velocity;
     if (remote.body && registry.HasComponent<RigidBodyComponent>(remote.entity))
         registry.GetComponent<RigidBodyComponent>(remote.entity).SetVelocity(velocity);
 
-    // Project server position to current client tick
-    // Bounded, so a bad tick can't fling entities away
+    // Non-player entities (projectiles, scripted platforms) project to client tick
     const int ticksAhead = std::clamp(static_cast<int32_t>(GetClientTick() - tick), -120, 120);
-    const glm::vec2 projected = motion.Position() + velocity * (static_cast<float>(ticksAhead) / 60.0f);
-    const glm::vec2 error = projected - position;
+    const glm::vec2 target = motion.Position() + velocity * (static_cast<float>(ticksAhead) / 60.0f);
+    const glm::vec2 error = target - position;
     const float dist = glm::length(error);
 
-    const float snapDist = remote.player ? 2.0f : 0.8f;
-    if (dist > snapDist) {
-        // Completely desynced or first spawn: snap
-        position = projected;
+    if (dist > 0.8f) {
+        position = target;
         m_VelocityCorrections.erase(remote.entity);
-    } else if (remote.player && glm::length(velocity) < 0.1f && dist < 0.5f) {
-        // If a player stopped and the error is just a small latency overshoot,
-        // DO NOT moonwalk them backward. Hide the error until they start moving again!
+    } else if (dist < 0.002f) {
         m_VelocityCorrections.erase(remote.entity);
     } else {
-        // Close gap quickly for solid moving platforms/obstacles, smoothly for remote players
-        m_VelocityCorrections[remote.entity] = error * (remote.player ? 5.0f : 12.0f);
+        m_VelocityCorrections[remote.entity] = error * 12.0f;
     }
 }
 
@@ -1162,6 +1257,9 @@ void NetworkControl::OnSceneChanged() {
     // m_MyServerPlayerID stays: the scene is often reloaded between the welcome and the spawn
     m_PeerToEntity.clear();
     m_Remote.clear();
+    m_RemoteInterpTick = 0.0;
+    m_LatestServerSnapTick = 0;
+    m_HasRemoteInterpTick = false;
     m_BufferedPeerInputs.clear();
     m_LastExecutedInputs.clear();
     m_ClientStateHistory.clear();

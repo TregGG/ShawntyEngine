@@ -602,6 +602,101 @@ static void TestFuzz(int port, int rounds)
             sr.Destroy(moverPlat);
             for (int i = 0; i < 60 && find("SyncPlat") != 0; ++i) run(1);
         }
+
+        // Remote player smoothness & zero-overshoot test:
+        // Connect a second client so Client 1 observes Player 2 via NetSpawn::kPlayer + OnNetMotion.
+        // Verify Player 2 moves at ~1.0x actual speed, never overshoots past where it stopped,
+        // and converges cleanly to the exact server stop position (no permanent offset / rubberband).
+        {
+            NetworkService client2Net;
+            client2Net.Init();
+            ContentClient content2(root + "/cache2");
+            bool p2Ready = false;
+            client2Net.OnConnected = [&] { content2.OnConnected(client2Net); };
+            content2.OnContent = [&](const std::string&) { content2.SendReady(client2Net); p2Ready = true; };
+            client2Net.SetPacketCallback([&](ENetPeer*, void* d, size_t n) {
+                content2.OnPacket(client2Net, d, n);
+            });
+            client2Net.Connect("127.0.0.1", port);
+
+            uint32_t p2InputMask = 0;
+            const auto stepWithP2 = [&](int ticks) {
+                for (int i = 0; i < ticks; ++i) {
+                    client2Net.Update(0);
+                    if (p2Ready && client2Net.GetServerPeer()) {
+                        ClientInputPacket inp{};
+                        inp.header.type = PacketType::ClientInput;
+                        inp.header.tick = serverControl.GetServerTick() + 3;
+                        for (int k = 0; k < ClientInputPacket::kInputs; ++k) inp.inputMasks[k] = p2InputMask;
+                        client2Net.SendPacket(client2Net.GetServerPeer(), 0, &inp, sizeof(inp), 0);
+                        client2Net.Flush();
+                    }
+                    run(1);
+                }
+            };
+
+            const EntityID serverP1 = serverControl.GetActivePlayerEntities().empty() ? 0 : serverControl.GetActivePlayerEntities()[0];
+            const EntityID clientP1 = clientControl.GetLocalPlayerID();
+            EntityID sP2 = 0, cP2 = 0;
+            for (int i = 0; i < 200 && (sP2 == 0 || cP2 == 0); ++i) {
+                stepWithP2(5);
+                if (sP2 == 0) {
+                    sr.ForEachAlive([&](EntityID e) {
+                        if (sr.GetCategory(e) == EntityCategory::Player && e != serverP1) sP2 = e;
+                    });
+                }
+                if (cP2 == 0) {
+                    cr.ForEachAlive([&](EntityID e) {
+                        if (cr.GetCategory(e) == EntityCategory::Player && e != clientP1) cP2 = e;
+                    });
+                }
+            }
+            CHECK(sP2 != 0 && cP2 != 0, "second player did not replicate to client 1 (sP2=%lu cP2=%lu)",
+                  static_cast<unsigned long>(sP2), static_cast<unsigned long>(cP2));
+            if (sP2 != 0 && cP2 != 0) {
+                auto& s2tr = sr.GetComponent<TransformComponent>(sP2);
+                auto& s2rb = sr.GetComponent<RigidBodyComponent>(sP2);
+                auto& c2tr = cr.GetComponent<TransformComponent>(cP2);
+                s2rb.SetUseGravity(false);
+                s2rb.SetDrag(0.0f);
+                s2tr.position = {-6.0f, 3.0f};
+                s2rb.SetVelocity({0.0f, 0.0f});
+                stepWithP2(20);
+
+                // Hold D on Client 2 for 30 ticks (~0.5s), then release D for 30 ticks.
+                const float startX = s2tr.position.x;
+                float truePeakSpeed = 0.0f;
+                float peakSpeed = 0.0f;
+                float maxSeenX = c2tr.position.x;
+                float prevX = c2tr.position.x;
+                p2InputMask = 8; // D (Move right)
+                for (int i = 0; i < 30; ++i) {
+                    stepWithP2(1);
+                    truePeakSpeed = std::max(truePeakSpeed, std::abs(s2rb.GetVelocity().x));
+                    const float instSpeed = (c2tr.position.x - prevX) * 60.0f;
+                    if (i >= 2) peakSpeed = std::max(peakSpeed, instSpeed);
+                    maxSeenX = std::max(maxSeenX, c2tr.position.x);
+                    prevX = c2tr.position.x;
+                }
+                p2InputMask = 0;
+                for (int i = 0; i < 30; ++i) {
+                    stepWithP2(1);
+                    maxSeenX = std::max(maxSeenX, c2tr.position.x);
+                }
+                const float stopX = s2tr.position.x;
+                const float movedDist = stopX - startX;
+                const float overshoot = std::max(0.0f, maxSeenX - stopX);
+                const float finalErr = std::abs(c2tr.position.x - stopX);
+                std::printf("remote player sync: moved=%.2f u, peakSpeed=%.2f u/s (true %.2f), overshoot=%.3f u, settledErr=%.3f u\n",
+                            movedDist, peakSpeed, truePeakSpeed, overshoot, finalErr);
+                CHECK(movedDist > 1.5f, "player 2 did not move on server (moved=%.2f)", movedDist);
+                CHECK(peakSpeed < truePeakSpeed * 1.15f + 0.35f, "remote player sped up too fast (%.2f u/s vs %.2f)", peakSpeed, truePeakSpeed);
+                CHECK(overshoot < 0.02f, "remote player overshot stop position by %.3f units", overshoot);
+                CHECK(finalErr < 0.02f, "remote player failed to settle at stop position (err=%.3f)", finalErr);
+            }
+            client2Net.Shutdown();
+            stepWithP2(15);
+        }
     }
     run(60);
     record = false;

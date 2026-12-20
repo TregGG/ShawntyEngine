@@ -630,8 +630,11 @@ void ReplicationServer::Sample(Entry& e, uint32_t tick)
     const float tolerance = moving ? 0.025f : 0.004f;
     // Keep scripted-entity velocity responsive so reversals replicate quickly
     const float velocityTolerance = (now.look.flags & NetLook::kBody) ? 0.05f : 0.15f;
+    // Emit a steady ~20Hz stream for moving players so other clients can interpolate smoothly without extrapolating
+    const bool playerInterpSample = e.player && moving && (tick - e.publishedTick >= 3);
     if (std::abs(error.x) > tolerance || std::abs(error.y) > tolerance || now.motion.rotation != old.rotation
-        || std::abs(velocityChange.x) > velocityTolerance || std::abs(velocityChange.y) > velocityTolerance || stopped) {
+        || std::abs(velocityChange.x) > velocityTolerance || std::abs(velocityChange.y) > velocityTolerance
+        || stopped || playerInterpSample) {
         e.published.motion = now.motion;
         e.publishedTick = tick;
         ++e.motionVersion;

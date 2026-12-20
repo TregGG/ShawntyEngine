@@ -18,6 +18,7 @@ import {
   ExternalLink,
   Trash2,
   Pencil,
+  Palette,
   Layers,
   Check,
   MoreVertical,
@@ -1110,6 +1111,7 @@ export default function ComponentInspector({
   onApplyPrefab,
   onUnpackPrefab,
   onEditSprite,
+  onOpenPixelEditor,
   onUploadSprite,
   tilemapPaint,
   onTilemapPaintChange,
@@ -2035,6 +2037,20 @@ export default function ComponentInspector({
                     >
                       <Pencil size={12} />
                       <span>Edit Sheet</span>
+                    </button>
+                  )}
+                  {onOpenPixelEditor && (
+                    <button
+                      type="button"
+                      className="ed-btn ed-btn-ghost ed-btn-xs"
+                      onClick={() => onOpenPixelEditor({
+                        objectId: comps.sprite.objectId || '',
+                        onSavedAssign: (savedName) => updateComp('sprite', { objectId: savedName, frameIndex: 0 }),
+                      })}
+                      title={comps.sprite.objectId ? `Paint pixels of '${comps.sprite.objectId}'` : 'Draw a new pixel sprite and assign it'}
+                    >
+                      <Palette size={12} />
+                      <span>{comps.sprite.objectId ? 'Paint' : 'Draw'}</span>
                     </button>
                   )}
                 </div>

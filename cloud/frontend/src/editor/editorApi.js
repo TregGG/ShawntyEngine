@@ -256,6 +256,21 @@ export const editorApi = {
       body: fd,
     });
   },
+  savePixelSprite: (projectId, { file, name, frameWidth, frameHeight, frameCount, fps = 8, clipName = 'idle', overwrite = false }) => {
+    const fd = new FormData();
+    fd.append('file', file, `${name}.png`);
+    fd.append('name', name);
+    fd.append('frameWidth', String(frameWidth));
+    fd.append('frameHeight', String(frameHeight));
+    fd.append('frameCount', String(frameCount));
+    fd.append('fps', String(fps));
+    fd.append('clipName', clipName);
+    fd.append('overwrite', overwrite ? 'true' : 'false');
+    return request(`/api/projects/${projectId}/sprites/pixel-save`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
   fetchTextureBlobUrl: async (projectId, textureName) => {
     const token = getToken();
     const res = await fetch(

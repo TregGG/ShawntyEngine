@@ -13,6 +13,7 @@ import {
   AlertCircle,
   ChevronLeft,
   ChevronRight,
+  Palette,
 } from 'lucide-react';
 import { editorApi, parseSpritesheet } from './editorApi';
 
@@ -43,6 +44,7 @@ export default function SpriteAnimModal({
   projectId,
   onClose,
   onSaved,
+  onEditPixels,
 }) {
   const [tab, setTab] = useState(initialTab);
   const [loading, setLoading] = useState(false);
@@ -312,6 +314,17 @@ export default function SpriteAnimModal({
                 <span>Clips ({clips.length})</span>
               </button>
             </div>
+            {onEditPixels && (
+              <button
+                type="button"
+                className="ed-btn ed-btn-secondary ed-btn-xs"
+                onClick={() => onEditPixels(objectId)}
+                title="Open this sprite in Pixel Sprite Studio to paint pixels or frames"
+              >
+                <Palette size={12} />
+                <span>Edit Pixels</span>
+              </button>
+            )}
             <button type="button" className="ed-btn ed-btn-ghost ed-btn-icon" onClick={onClose} aria-label="Close">
               <X size={16} />
             </button>

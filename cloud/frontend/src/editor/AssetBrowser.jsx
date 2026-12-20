@@ -29,6 +29,7 @@ import {
   Volume2,
   Play,
   Square as StopIcon,
+  Palette,
 } from 'lucide-react';
 import { editorApi } from './editorApi';
 
@@ -111,6 +112,7 @@ export default function AssetBrowser({
   onCreateScript,
   onPlaceSprite,
   onEditSprite,
+  onOpenPixelEditor,
   onUploadImages,
   onUploadAudio,
   onCreateSpriteFromTexture,
@@ -587,6 +589,15 @@ export default function AssetBrowser({
               <Plus size={12} />
               <span>Script</span>
             </button>
+            <button
+              type="button"
+              className="ed-btn ed-btn-secondary ed-btn-xs"
+              onClick={() => onOpenPixelEditor?.({})}
+              title="Open Pixel Sprite Studio to draw a new sprite or animation"
+            >
+              <Palette size={12} />
+              <span>Draw Sprite</span>
+            </button>
             <input
               ref={fileRef}
               type="file"
@@ -898,6 +909,9 @@ export default function AssetBrowser({
                       )}
                       {item.kind === 'objects' && (
                         <>
+                          <button type="button" className="ed-mini-btn" onClick={() => onOpenPixelEditor?.({ objectId: item.name })} title="Paint or animate pixels in Pixel Sprite Studio">
+                            <Palette size={11} /><span>Paint</span>
+                          </button>
                           <button type="button" className="ed-mini-btn" onClick={() => onEditSprite?.(item.name)} title="Edit spritesheet frames & animation clips">
                             <Pencil size={11} /><span>Edit</span>
                           </button>
@@ -1025,6 +1039,24 @@ export default function AssetBrowser({
           role="menu"
           onMouseDown={(e) => e.stopPropagation()}
         >
+          {(assetMenu.kind === 'objects' || assetMenu.kind === 'textures') && onOpenPixelEditor && (
+            <button
+              type="button"
+              className="ed-menu-item"
+              role="menuitem"
+              onClick={() => {
+                onOpenPixelEditor(
+                  assetMenu.kind === 'objects'
+                    ? { objectId: assetMenu.name }
+                    : { textureName: assetMenu.name }
+                );
+                setAssetMenu(null);
+              }}
+            >
+              <Palette size={13} />
+              <span>Edit Pixels</span>
+            </button>
+          )}
           {(assetMenu.kind === 'folder' || assetMenu.canRename) && (
             <button
               type="button"

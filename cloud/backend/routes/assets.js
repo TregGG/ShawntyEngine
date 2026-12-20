@@ -945,4 +945,125 @@ router.post('/:projectId/spritesheets/:name/append', checkProjectOwnership, uplo
     }
 });
 
+// Phase 6: Atomic save from the embedded Visual Sprite / Pixel Art Mini-Editor
+// Accepts a horizontal PNG strip + frame metadata, writes both .png and uncompressed 32-bit .tga,
+// and creates or updates spritesheet, animation, and object assets in one reload.
+router.post('/:projectId/sprites/pixel-save', checkProjectOwnership, upload.single('file'), async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: "No image file uploaded" });
+
+    const { projectId } = req.params;
+    const tempPath = req.file.path;
+    const body = req.body || {};
+
+    try {
+        const rawName = String(body.name || path.parse(req.file.originalname || 'sprite').name)
+            .trim()
+            .replace(/[^A-Za-z0-9_-]+/g, '_')
+            .replace(/^-+/, '')
+            .slice(0, 80);
+        if (!rawName || !isSafeName(rawName)) {
+            return res.status(400).json({ error: "Invalid sprite name (use letters, numbers, _ or -)" });
+        }
+
+        const overwrite = body.overwrite === 'true' || body.overwrite === true;
+        const existingObj = db.prepare(
+            "SELECT name FROM assets_text WHERE project_id = ? AND type = 'objects' AND name = ?"
+        ).get(projectId, rawName);
+        if (existingObj && !overwrite) {
+            return res.status(409).json({ error: `Sprite '${rawName}' already exists` });
+        }
+
+        const { stdout } = await imageMagick('identify', [...LIMITS, '-format', '%w %h', inputImage(tempPath)]);
+        const [imgW, imgH] = stdout.trim().split(' ').map(Number);
+        if (!Number.isInteger(imgW) || !Number.isInteger(imgH) || imgW <= 0 || imgH <= 0) {
+            return res.status(422).json({ error: "Invalid image dimensions" });
+        }
+
+        const frameCount = Math.max(1, Math.min(64, parseInt(body.frameCount, 10) || 1));
+        const frameWidth = Math.max(1, Math.min(imgW, parseInt(body.frameWidth, 10) || Math.floor(imgW / frameCount)));
+        const frameHeight = Math.max(1, Math.min(imgH, parseInt(body.frameHeight, 10) || imgH));
+        if (frameWidth * frameCount > imgW || frameHeight > imgH) {
+            return res.status(400).json({ error: "Frame dimensions exceed uploaded image bounds" });
+        }
+
+        const fpsNum = Number(body.fps);
+        const fps = Number.isFinite(fpsNum) ? Math.max(1, Math.min(60, fpsNum)) : 8;
+        const frameDuration = Number((1 / fps).toFixed(4));
+        const clipNameRaw = String(body.clipName || 'idle').trim();
+        const clipName = isSafeLine(clipNameRaw) && clipNameRaw ? clipNameRaw : 'idle';
+
+        // 1. Write PNG (browser preview) + uncompressed bottom-up 32-bit TGA (C++ engine)
+        const dir = texturesDirFor(projectId);
+        fs.mkdirSync(dir, { recursive: true });
+        await writeImage([tempPath], path.join(dir, `${rawName}.png`));
+        await writeImage([tempPath], path.join(dir, `${rawName}.tga`), ['-compress', 'none', '-type', 'TrueColorAlpha']);
+
+        // 2. Build horizontal strip spritesheet
+        const sheetContent = gridSheet({
+            texture: rawName,
+            width: frameWidth,
+            height: frameHeight,
+            cols: frameCount,
+            rows: 1,
+        }, rawName);
+        if (!sheetContent) {
+            return res.status(400).json({ error: "Invalid spritesheet grid" });
+        }
+
+        // 3. Build animation clip (preserve extra custom clips if updating an existing animation)
+        let extraClipsLines = [];
+        const existingAnim = db.prepare(
+            "SELECT content FROM assets_text WHERE project_id = ? AND type = 'animations' AND name = ?"
+        ).get(projectId, rawName);
+        if (existingAnim && overwrite) {
+            let keep = false;
+            for (const rawLine of existingAnim.content.split('\n')) {
+                const line = rawLine.trim();
+                if (!line) continue;
+                if (line.startsWith('clip:')) {
+                    const cName = line.slice(5).trim();
+                    keep = cName !== clipName;
+                }
+                if (keep) extraClipsLines.push(line);
+            }
+        }
+        const animLines = [`clip:${clipName}`];
+        for (let i = 0; i < frameCount; i++) {
+            animLines.push(`${i}: frame=${i} duration=${frameCount === 1 ? 1.0 : frameDuration}`);
+        }
+        if (extraClipsLines.length > 0) animLines.push(...extraClipsLines);
+        const animContent = animLines.join('\n') + '\n';
+
+        const objContent = `spritesheet:${rawName}\nanimations:${rawName}\n`;
+
+        // 4. Upsert all three text assets atomically
+        const upsert = db.prepare(`
+            INSERT INTO assets_text (project_id, type, name, content)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(project_id, type, name) DO UPDATE SET content = excluded.content
+        `);
+        upsert.run(projectId, 'spritesheets', rawName, sheetContent);
+        upsert.run(projectId, 'animations', rawName, animContent);
+        upsert.run(projectId, 'objects', rawName, objContent);
+
+        serverManager.reloadServer(projectId);
+        res.json({
+            status: "ok",
+            name: rawName,
+            width: imgW,
+            height: imgH,
+            frameWidth,
+            frameHeight,
+            frameCount,
+            fps,
+            clipName,
+        });
+    } catch (err) {
+        console.error('Pixel sprite save failed:', err.message);
+        res.status(500).json({ error: "Failed to save pixel sprite" });
+    } finally {
+        fs.rmSync(tempPath, { force: true });
+    }
+});
+
 module.exports = router;

@@ -1589,3 +1589,111 @@ class TilemapTester:
     await api('POST', `/projects/${proj.id}/server/stop`, { token: alice });
   }
 });
+
+test('Phase 6 Pixel Art Mini-Editor: atomic pixel-save PNG/TGA/spritesheet/animation, clip preservation, and server load', { skip: !hasMagick }, async () => {
+  const proj = (await api('POST', '/projects', { token: alice, body: { name: 'PixelArtGame', template: 'platformer' } })).json;
+  const stripPath = path.join(dataDir, 'pixel_strip_32x16.png');
+  spawnSync(magickBin, ['-size', '32x16', 'xc:#FF5451', stripPath]);
+  const stripBytes = fs.readFileSync(stripPath);
+
+  const makeForm = (opts = {}) => {
+    const fd = new FormData();
+    fd.append('file', new Blob([stripBytes], { type: 'image/png' }), `${opts.name || 'hero_pixel'}.png`);
+    fd.append('name', opts.name || 'hero_pixel');
+    fd.append('frameWidth', String(opts.frameWidth ?? 16));
+    fd.append('frameHeight', String(opts.frameHeight ?? 16));
+    fd.append('frameCount', String(opts.frameCount ?? 2));
+    fd.append('fps', String(opts.fps ?? 10));
+    fd.append('clipName', opts.clipName || 'idle');
+    fd.append('overwrite', opts.overwrite ? 'true' : 'false');
+    return fd;
+  };
+
+  // 1. Create new 2-frame pixel sprite atomically
+  const created = await api('POST', `/projects/${proj.id}/sprites/pixel-save`, { token: alice, body: makeForm() });
+  assert.equal(created.status, 200);
+  assert.equal(created.json.name, 'hero_pixel');
+  assert.equal(created.json.frameWidth, 16);
+  assert.equal(created.json.frameHeight, 16);
+  assert.equal(created.json.frameCount, 2);
+
+  // Verify PNG + uncompressed 32-bit TGA written
+  const texImg = await api('GET', `/projects/${proj.id}/textures/hero_pixel/image`, { token: alice });
+  assert.equal(texImg.status, 200);
+  const tga = fs.readFileSync(path.join(dataDir, 'uploads', proj.id, 'textures', 'hero_pixel.tga'));
+  assert.equal(tga[2], 2);  // uncompressed TrueColor
+  assert.equal(tga[16], 32); // 32-bit RGBA
+
+  // Verify spritesheet, animations, and object assets
+  const sheet = (await api('GET', `/projects/${proj.id}/spritesheets/hero_pixel`, { token: alice })).json;
+  assert.match(sheet.content, /texture:hero_pixel/);
+  assert.match(sheet.content, /0: x=0 y=0 w=16 h=16/);
+  assert.match(sheet.content, /1: x=16 y=0 w=16 h=16/);
+
+  const anim = (await api('GET', `/projects/${proj.id}/animations/hero_pixel`, { token: alice })).json;
+  assert.equal(anim.clips.length, 1);
+  assert.equal(anim.clips[0].name, 'idle');
+  assert.equal(anim.clips[0].frames.length, 2);
+  assert.equal(anim.clips[0].frames[0].duration, 0.1);
+
+  const obj = (await api('GET', `/projects/${proj.id}/objects/hero_pixel`, { token: alice })).json;
+  assert.equal(obj.spritesheet, 'hero_pixel');
+  assert.equal(obj.animations, 'hero_pixel');
+
+  // 2. Duplicate guard when overwrite=false
+  const conflict = await api('POST', `/projects/${proj.id}/sprites/pixel-save`, { token: alice, body: makeForm({ overwrite: false }) });
+  assert.equal(conflict.status, 409);
+
+  // 3. Preserve custom animation clips when overwriting pixels
+  await api('PUT', `/projects/${proj.id}/animations/hero_pixel`, {
+    token: alice,
+    body: {
+      clips: [
+        { name: 'idle', frames: [{ frame: 0, duration: 0.2 }] },
+        { name: 'run', frames: [{ frame: 0, duration: 0.08 }, { frame: 1, duration: 0.08 }] },
+      ],
+    },
+  });
+  const updated = await api('POST', `/projects/${proj.id}/sprites/pixel-save`, { token: alice, body: makeForm({ fps: 8, overwrite: true }) });
+  assert.equal(updated.status, 200);
+  const animAfter = (await api('GET', `/projects/${proj.id}/animations/hero_pixel`, { token: alice })).json;
+  assert.ok(animAfter.clips.some((c) => c.name === 'idle' && c.frames.length === 2), 'idle clip updated');
+  assert.ok(animAfter.clips.some((c) => c.name === 'run' && c.frames.length === 2), 'custom run clip preserved');
+
+  // 4. Verify real C++ game server loads the painted sprite & animator cleanly
+  if (!canHost) return;
+  const sc = (await api('GET', `/projects/${proj.id}/scenes/main`, { token: alice })).json.scene;
+  const checkScript = `import shawnty
+
+class PixelCheck:
+    def OnStart(self, entity, input):
+        print("PIXEL_SPRITE_OK", flush=True)
+`;
+  await api('POST', `/projects/${proj.id}/scripts`, { token: alice, body: { name: 'pixel_check.py', content: checkScript } });
+  sc.entities.push({
+    editorId: 'ent_pixel_hero',
+    name: 'PixelHero',
+    category: 'Environment',
+    components: {
+      transform: { position: [0, 3], size: [1, 1], rotation: 0 },
+      sprite: { objectId: 'hero_pixel', frameIndex: 0, layer: 'Objects' },
+      animator: { objectId: 'hero_pixel', clip: 'run', speed: 1.0, loop: true },
+      script: { path: 'scripts/pixel_check.py', class: 'PixelCheck' },
+    },
+  });
+  const logs = [];
+  const sock = connect(url, { forceNew: true });
+  sockets.push(sock);
+  try {
+    await new Promise((resolve) => {
+      sock.once('joined', resolve);
+      sock.on('connect', () => sock.emit('join_project', proj.id, alice));
+    });
+    sock.on('console_output', (msg) => logs.push(msg.data || ''));
+    await api('PUT', `/projects/${proj.id}/scenes/main`, { token: alice, body: { scene: sc } });
+    await waitForLog(logs, 'PIXEL_SPRITE_OK', 8000);
+  } finally {
+    sock.close();
+    await api('POST', `/projects/${proj.id}/server/stop`, { token: alice });
+  }
+});

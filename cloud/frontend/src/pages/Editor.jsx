@@ -32,6 +32,7 @@ import SettingsModal from '../editor/SettingsModal';
 import CreateAssetModal from '../editor/CreateAssetModal';
 import ShortcutsModal from '../editor/ShortcutsModal';
 import SpriteAnimModal from '../editor/SpriteAnimModal';
+import PixelEditorModal from '../editor/PixelEditorModal';
 import ConfirmModal from '../editor/ConfirmModal';
 import CommandPalette from '../editor/CommandPalette';
 import DocsDrawer from '../editor/DocsDrawer';
@@ -136,6 +137,7 @@ export default function Editor() {
   const insertCodeRef = useRef(null);
   const [createModal, setCreateModal] = useState(null); // { mode, defaultName, entityIndex? }
   const [spriteModal, setSpriteModal] = useState(null); // { objectId, tab }
+  const [pixelModal, setPixelModal] = useState(null); // { objectId?, textureName?, onSavedAssign? }
   const [confirmModal, setConfirmModal] = useState(null);
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
@@ -1403,7 +1405,7 @@ export default function Editor() {
       }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        if (!scriptEditorOpen) {
+        if (!scriptEditorOpen && !pixelModal) {
           e.preventDefault();
           handleSave();
         }
@@ -1411,6 +1413,7 @@ export default function Editor() {
       }
 
       if (e.key === 'Escape') {
+        if (pixelModal) return;
         if (paletteOpen) setPaletteOpen(false);
         else if (docsOpen) setDocsOpen(false);
         else if (confirmModal) setConfirmModal(null);
@@ -1424,7 +1427,7 @@ export default function Editor() {
         return;
       }
 
-      if (inInput || scriptEditorOpen || paletteOpen || confirmModal || createModal || spriteModal || settingsModal) return;
+      if (inInput || scriptEditorOpen || paletteOpen || confirmModal || createModal || spriteModal || pixelModal || settingsModal) return;
 
       const key = e.key.toLowerCase();
 
@@ -1531,7 +1534,7 @@ export default function Editor() {
   }, [
     handleSave, history, selected, selectedIndices, duplicateEntities, deleteEntities,
     handleCopySelected, handlePaste, mutateDoc, doc, scriptEditorOpen, paletteOpen, docsOpen, createModal,
-    shortcutsOpen, settingsModal, confirmModal, spriteModal, editCollider, tool,
+    shortcutsOpen, settingsModal, confirmModal, spriteModal, pixelModal, editCollider, tool,
     editingPrefab, uiMode, snapEnabled, gridStep,
   ]);
 
@@ -1544,6 +1547,7 @@ export default function Editor() {
       { id: 'act:srv_restart', group: 'Action', label: 'Restart Game Server', run: () => handleServerAction('restart') },
       { id: 'act:srv_toggle', group: 'Action', label: serverStatus?.running ? 'Stop Game Server' : 'Start Game Server', run: () => handleServerAction(serverStatus?.running ? 'stop' : 'start') },
       { id: 'act:scripts', group: 'Action', label: 'Open Python Script Editor', run: () => setScriptEditorOpen(true) },
+      { id: 'act:pixel', group: 'Action', label: 'Draw New Pixel Sprite (Pixel Studio)', detail: 'Create or animate pixel art sprites', run: () => setPixelModal({}) },
       { id: 'act:settings', group: 'Action', label: 'Open Project Settings & Physics Layers', run: () => openSettings('general') },
       { id: 'act:share', group: 'Action', label: 'Share Project, Join Link & Collaborators', run: () => openSettings('share') },
       { id: 'act:pkg_export', group: 'Action', label: 'Export Shareable .spack Package...', run: () => openSettings('packages', 'export') },
@@ -1998,6 +2002,7 @@ export default function Editor() {
         onApplyPrefab={applyPrefabInstance}
         onUnpackPrefab={unpackPrefabInstance}
         onEditSprite={(objectId, tab = 'sheet') => setSpriteModal({ objectId, tab })}
+        onOpenPixelEditor={(opts) => setPixelModal(opts || {})}
         onUploadSprite={(file) => uploadAndCreateSprite(file)}
       />
 
@@ -2040,6 +2045,7 @@ export default function Editor() {
         onCreateScript={() => setCreateModal({ mode: 'script', defaultName: '' })}
         onPlaceSprite={(name) => placeSpriteInScene(name, [Math.round(camera.x), Math.round(camera.y)])}
         onEditSprite={(name) => setSpriteModal({ objectId: name, tab: 'sheet' })}
+        onOpenPixelEditor={(opts) => setPixelModal(opts || {})}
         onUploadImages={uploadBatchSprites}
         onUploadAudio={async (files) => {
           let okCount = 0;
@@ -2254,9 +2260,29 @@ export default function Editor() {
         initialTab={spriteModal?.tab || 'sheet'}
         projectId={projectId}
         onClose={() => setSpriteModal(null)}
+        onEditPixels={(objId) => {
+          setSpriteModal(null);
+          setPixelModal({ objectId: objId });
+        }}
         onSaved={async () => {
           await refreshWorkspace(false);
           await spriteCache.refresh();
+        }}
+      />
+
+      <PixelEditorModal
+        open={Boolean(pixelModal)}
+        projectId={projectId}
+        initialObjectId={pixelModal?.objectId || ''}
+        initialTextureName={pixelModal?.textureName || ''}
+        onClose={() => setPixelModal(null)}
+        onSaved={async (savedName) => {
+          placeAssetInCurrentFolder('objects', savedName);
+          await refreshWorkspace(false);
+          await spriteCache.refresh();
+          pixelModal?.onSavedAssign?.(savedName);
+          addLog(`Saved pixel sprite '${savedName}'`, 'info');
+          showToast(`Saved sprite '${savedName}'`);
         }}
       />
 

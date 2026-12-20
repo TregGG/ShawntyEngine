@@ -2610,6 +2610,37 @@ class BreakableWall:
       },
     ],
   },
+  {
+    id: 'guide-pixel-art',
+    category: 'guide',
+    title: 'Recipe: Paint & Animate Sprites in Pixel Sprite Studio',
+    subtitle: 'Built-in pixel art editor with multi-frame onion skinning, palettes & instant TGA/PNG sync',
+    summary: 'Open Pixel Sprite Studio from the Asset Browser ("Draw Sprite"), any Sprite card ("Paint"), the Sprite Inspector ("Draw" / "Paint"), the Sprite & Animation modal ("Edit Pixels"), or Ctrl+K. Paint single tiles or multi-frame animations right in the browser with Pencil (B), Eraser (E), Fill (G), Eyedropper (I), Line (L), Rect (R), Circle (C), Mirror X/Y (M), Onion Skin (O), and 40-step Undo/Redo — then press Ctrl+S to atomically save PNG, uncompressed 32-bit TGA, spritesheet frames, and animation clips straight into your live game server.',
+    seeAlso: ['comp-sprite', 'comp-animator', 'comp-tilemap'],
+    properties: [
+      { name: 'Drawing Tools', py: 'B / E / G / I / L / R / C', type: 'Shortcuts', desc: 'Pencil (B), Eraser (E or right-click), Paint Bucket Fill (G), Eyedropper (I or Alt+Click), Line (L), Rectangle (R, outline or filled), and Circle/Ellipse (C).' },
+      { name: 'Symmetry & Transforms', py: 'M · Flip · Rotate · Nudge', type: 'Tools', desc: 'Toggle Mirror X (M) or Mirror Y for symmetrical characters/ships; flip horizontally/vertically, rotate 90°, or nudge pixels 1px at a time with full Undo support.' },
+      { name: 'Frame Timeline & Onion Skin', py: '[ / ] · O · 1–24 FPS', type: 'Animation', desc: 'Add, duplicate, reorder, or delete up to 32 frames, toggle Onion Skin (O) to trace the previous frame, and preview your loop live on dark, grid, or light backdrops.' },
+      { name: 'Instant Engine Sync', py: 'Ctrl+S (Save to Project)', type: 'Pipeline', desc: 'Exports a horizontal PNG strip, converts to uncompressed bottom-up 32-bit TGA for C++ clients, updates spritesheet frame rects and the idle animation clip (preserving extra clips like run/jump), and hot-reloads the server.' },
+    ],
+    examples: [
+      {
+        title: 'Animate your painted sprite in Python',
+        code: `# 1. Click "Draw Sprite" in the Asset Browser and paint a 4-frame character named "slime".
+# 2. Save to Project (Ctrl+S) — ShawntyEngine creates texture, spritesheet, animations & sprite asset automatically.
+# 3. Add Sprite + Animator components to an entity (or switch clips from Python):
+import shawnty
+
+class SlimeAnim:
+    def OnUpdate(self, entity, dt, input):
+        anim = entity.get_animator()
+        rb = entity.get_rigidbody()
+        if anim and rb:
+            moving = abs(rb.velocity.x) > 0.2
+            anim.speed = 1.4 if moving else 0.7`,
+      },
+    ],
+  },
 ];
 
 export const DOCS_BY_ID = Object.fromEntries(DOCS_ENTRIES.map((e) => [e.id, e]));

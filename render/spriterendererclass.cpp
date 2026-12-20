@@ -108,6 +108,9 @@ void SpriteRendererClass::DrawSprite(const TextureGPU& texture,
 
     glUseProgram(m_Shader);
 
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
     glUniformMatrix4fv(m_LocMVP, 1, GL_FALSE, &mvp[0][0]);
     glUniformMatrix4fv(m_LocModel, 1, GL_FALSE, &model[0][0]);
 

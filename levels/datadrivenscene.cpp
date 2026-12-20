@@ -265,6 +265,20 @@ void DataDrivenScene::BuildDebugRenderables(std::vector<DebugRect>& outDebugRect
         glm::vec3 cColor = col.IsTrigger() ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
         outDebugRects.push_back({pos, size, cColor});
     }
+    registry.ForEachAlive([&](EntityID e) {
+        if (!registry.HasComponent<TilemapComponent>(e) || !registry.HasComponent<TransformComponent>(e)) return;
+        const auto& tm = registry.GetComponent<TilemapComponent>(e);
+        if (!tm.enabled || !tm.generateColliders) return;
+        tm.RebuildMergedColliders();
+        const glm::vec2 origin = registry.GetComponent<TransformComponent>(e).GetWorldPosition();
+        for (const auto& rect : tm.mergedColliders) {
+            outDebugRects.push_back({
+                glm::vec3(origin.x + rect.center.x, origin.y + rect.center.y, 0.0f),
+                rect.size,
+                glm::vec3(0.2f, 0.95f, 0.7f)
+            });
+        }
+    });
 #else
     (void)outDebugRects;
 #endif

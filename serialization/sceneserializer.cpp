@@ -402,6 +402,40 @@ void LoadComponents(const json& compJson, EntityID entityId,
         l.localOffset = ReadVec2(lj, "localOffset", {0.0f, 0.0f});
         registry.AddComponent<Light2DComponent>(entityId, l);
     }
+
+    // 2D Tilemap with Auto-Merged Colliders
+    if (compJson.contains("tilemap") && compJson["tilemap"].is_object()) {
+        const auto& tj = compJson["tilemap"];
+        TilemapComponent tm;
+        tm.enabled = tj.value("enabled", true);
+        tm.objectId = tj.value("objectId", std::string(""));
+        tm.layer = ParseLayer(tj.value("layer", std::string("Background")));
+        tm.tileSize = std::clamp(tj.value("tileSize", 1.0f), 0.25f, 8.0f);
+        tm.width = std::clamp(tj.value("width", 24), 1, 256);
+        tm.height = std::clamp(tj.value("height", 12), 1, 256);
+        tm.generateColliders = tj.value("generateColliders", true);
+        tm.physicsLayer = static_cast<uint8_t>(std::clamp(tj.value("physicsLayer", 1), 0, 31));
+        tm.layerMask = tj.value("layerMask", 0xFFFFFFFFu);
+        tm.sortOrder = std::clamp(tj.value("sortOrder", -5), -1000, 1000);
+        tm.EnsureStorage();
+        if (tj.contains("tiles") && tj["tiles"].is_array()) {
+            const auto& arr = tj["tiles"];
+            const size_t n = std::min(arr.size(), tm.tiles.size());
+            for (size_t i = 0; i < n; ++i) {
+                tm.tiles[i] = arr[i].is_number_integer() ? std::max(-1, arr[i].get<int>()) : -1;
+            }
+        }
+        if (assets && !tm.objectId.empty()) {
+            try {
+                tm.spriteSheet = assets->GetSpriteSheet(tm.objectId);
+            } catch (const std::out_of_range&) {
+                ENGINE_WARN("Tilemap references unknown sprite '%s'", tm.objectId.c_str());
+            }
+        }
+        tm.collidersDirty = true;
+        tm.RebuildMergedColliders();
+        registry.AddComponent<TilemapComponent>(entityId, tm);
+    }
 }
 
 // Load a single entity from JSON, return its EntityID
@@ -954,6 +988,24 @@ bool SceneSerializer::SaveScene(const std::string& filepath, const Scene* scene)
                 jl["glow"] = l.glow;
                 jl["localOffset"] = {l.localOffset.x, l.localOffset.y};
                 comps["light2d"] = jl;
+            }
+
+            // 2D Tilemap
+            if (scene->registry.HasComponent<TilemapComponent>(eid)) {
+                const auto& tm = scene->registry.GetComponent<TilemapComponent>(eid);
+                json jtm;
+                jtm["enabled"] = tm.enabled;
+                jtm["objectId"] = tm.objectId;
+                jtm["layer"] = LayerToString(tm.layer);
+                jtm["tileSize"] = tm.tileSize;
+                jtm["width"] = tm.width;
+                jtm["height"] = tm.height;
+                jtm["tiles"] = tm.tiles;
+                jtm["generateColliders"] = tm.generateColliders;
+                jtm["physicsLayer"] = tm.physicsLayer;
+                jtm["layerMask"] = tm.layerMask;
+                jtm["sortOrder"] = tm.sortOrder;
+                comps["tilemap"] = jtm;
             }
 
             entityJson["components"] = comps;

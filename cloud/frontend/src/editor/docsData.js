@@ -654,6 +654,36 @@ light = entity.add_light(
     ],
   },
   {
+    id: 'comp-tilemap',
+    category: 'component',
+    title: 'Tilemap (Auto-Merged Colliders)',
+    subtitle: 'Grid-based level terrain with frustum-culled rendering and greedy rectangle collision merging',
+    summary: 'Paint crisp, non-stretched 2D tile grids directly in the viewport. When Auto-Merged Colliders is enabled, ShawntyEngine automatically merges adjacent solid tiles into minimal seamless AABB collision rectangles (zero floor-seam snagging, full raycast & 0ms client-side prediction support).',
+    seeAlso: ['api-tilemap', 'comp-collider', 'comp-sprite'],
+    properties: [
+      { name: 'Tileset Sprite', py: 'tm.object_id', type: 'str', desc: 'Sprite sheet asset used to render tiles; each painted cell stores a frame index (>= 0) or -1 for empty.' },
+      { name: 'Tile Size', py: 'tm.tile_size', type: 'float (0.25..8)', desc: 'World-unit width and height of every square tile cell.' },
+      { name: 'Columns / Rows', py: 'tm.width / tm.height', type: 'int (1..256)', desc: 'Grid dimensions anchored at Transform.position as the bottom-left origin.' },
+      { name: 'Auto-Merged Colliders', py: 'tm.generate_colliders', type: 'bool', desc: 'Merges neighboring solid tiles via greedy 2D rectangle merging into minimal seam-free solid colliders.' },
+      { name: 'Physics Layer', py: 'tm.physics_layer', type: 'int (0..31)', desc: 'Physics collision layer occupied by the auto-merged colliders (default 1 = Ground).' },
+      { name: 'Render Layer / Sort Order', py: 'layer / sortOrder', type: 'Layer / int', desc: 'Sprite render layer and depth tie-breaker; tiles automatically receive Phase 4 GPU 2D lighting.' },
+    ],
+    examples: [
+      {
+        title: 'Build or break destructible tiles at runtime in Python',
+        code: `tm = entity.get_tilemap()
+if tm:
+    # Fill a 6x1 ground bridge (auto-merges into 1 single collider!)
+    tm.fill_rect(0, 0, 6, 1, 0)
+    print("Merged colliders:", tm.merged_collider_count)
+
+    # Break the tile at a world impact coordinate
+    col, row = tm.world_to_cell(hit_pos)
+    tm.set_tile(col, row, -1)`,
+      },
+    ],
+  },
+  {
     id: 'comp-controller',
     category: 'component',
     title: 'Controller',
@@ -1425,6 +1455,9 @@ entity.position = Vec2(x + 2.0, y)`,
       { name: 'get_light', sig: 'entity.get_light() -> Light2D | None', desc: 'Get the Light2D component attached to this entity.' },
       { name: 'add_light', sig: 'entity.add_light(color=(1.0, 0.85, 0.55), intensity=1.4, radius=6.0, falloff=1.6, outer_angle=360.0, inner_angle=360.0, flicker=0.0, glow=0.22) -> Light2D', desc: 'Attach a 2D point or spotlight component to this entity.' },
       { name: 'remove_light', sig: 'entity.remove_light() -> None', desc: 'Remove the Light2D component from this entity.' },
+      { name: 'get_tilemap', sig: 'entity.get_tilemap() -> Tilemap | None', desc: 'Get the 2D Tilemap component attached to this entity.' },
+      { name: 'add_tilemap', sig: 'entity.add_tilemap(object_id="", width=24, height=12, tile_size=1.0, generate_colliders=True, layer="Background", physics_layer=1) -> Tilemap', desc: 'Attach a 2D Tilemap with auto-merged colliders to this entity.' },
+      { name: 'remove_tilemap', sig: 'entity.remove_tilemap() -> None', desc: 'Remove the Tilemap component from this entity.' },
       {
         name: 'get_script',
         sig: 'entity.get_script(class_name="") -> Any | None',
@@ -1719,6 +1752,31 @@ if pt:
       { name: 'outer_angle', py: 'light.outer_angle', type: 'float', desc: 'Spotlight outer cone cutoff in degrees (360 = point light).' },
       { name: 'flicker', py: 'light.flicker', type: 'float', desc: 'Organic intensity flicker amplitude (0..0.6).' },
       { name: 'glow', py: 'light.glow', type: 'float', desc: 'Volumetric additive bloom halo strength (0..1).' },
+    ],
+  },
+  {
+    id: 'api-tilemap',
+    category: 'class',
+    title: 'Tilemap',
+    subtitle: 'Live proxy to a 2D Tilemap component with greedy auto-merged colliders',
+    summary: 'Returned by entity.get_tilemap() or entity.add_tilemap(...). Read, paint, fill, or erase individual grid cells at runtime with automatic collider re-merging.',
+    seeAlso: ['comp-tilemap', 'api-entity'],
+    properties: [
+      { name: 'enabled', py: 'tm.enabled', type: 'bool', desc: 'Master enable toggle for tile rendering and collision.' },
+      { name: 'object_id', py: 'tm.object_id', type: 'str', desc: 'Sprite sheet asset used to render tiles.' },
+      { name: 'tile_size', py: 'tm.tile_size', type: 'float', desc: 'World-unit size of each grid cell (0.25..8.0).' },
+      { name: 'width / height', py: 'tm.width / tm.height', type: 'int (read-only)', desc: 'Grid dimensions in columns and rows.' },
+      { name: 'generate_colliders', py: 'tm.generate_colliders', type: 'bool', desc: 'Whether solid tiles automatically generate merged AABB colliders.' },
+      { name: 'physics_layer', py: 'tm.physics_layer', type: 'int', desc: 'Physics layer index (0..31) for merged colliders.' },
+      { name: 'merged_collider_count', py: 'tm.merged_collider_count', type: 'int (read-only)', desc: 'Current number of greedy-merged AABB rectangles generated from painted tiles.' },
+    ],
+    methods: [
+      { name: 'get_tile', sig: 'tm.get_tile(col: int, row: int) -> int', desc: 'Returns the tile frame index at (col, row), or -1 if empty or out of bounds.' },
+      { name: 'set_tile', sig: 'tm.set_tile(col: int, row: int, tile_id: int) -> None', desc: 'Sets cell (col, row) to tile_id (>=0) or clears it (-1) and marks colliders for automatic re-merge.' },
+      { name: 'fill_rect', sig: 'tm.fill_rect(col: int, row: int, width: int, height: int, tile_id: int) -> None', desc: 'Fills a rectangular grid region with tile_id (or -1 to carve).' },
+      { name: 'clear', sig: 'tm.clear() -> None', desc: 'Clears all tiles in the grid to -1.' },
+      { name: 'world_to_cell', sig: 'tm.world_to_cell(position: Vec2) -> tuple[int, int]', desc: 'Converts a world-space Vec2 to grid (col, row).' },
+      { name: 'cell_to_world', sig: 'tm.cell_to_world(col: int, row: int) -> Vec2', desc: 'Returns the world-space center Vec2 of cell (col, row).' },
     ],
   },
   {
@@ -2564,6 +2622,8 @@ const PREFIX_TO_DOC = {
   parallax: 'api-parallax',
   light: 'api-light2d',
   light2d: 'api-light2d',
+  tm: 'api-tilemap',
+  tilemap: 'api-tilemap',
   hit: 'api-raycasthit',
   Vec2: 'api-vec2',
 };
@@ -2579,6 +2639,7 @@ const DIRECT_SYMBOLS = {
   ParticleEmitter: 'api-particles',
   Parallax: 'api-parallax',
   Light2D: 'api-light2d',
+  Tilemap: 'api-tilemap',
   Transform: 'api-transform',
   RigidBody: 'api-rigidbody',
   Collider: 'api-collider',
@@ -2719,4 +2780,12 @@ export const INSPECTOR_TOOLTIPS = {
   'light2d.flicker': 'Organic animated intensity flicker for torches and neon signs (0..0.6) (Python: light.flicker)',
   'light2d.glow': 'Soft volumetric additive halo rendered over the scene (0..1) (Python: light.glow)',
   'light2d.localOffset': 'Offset relative to entity Transform center',
+  'tilemap.objectId': 'Sprite sheet asset used to render every painted tile cell (Python: tm.object_id)',
+  'tilemap.brushFrame': 'Sprite sheet frame index painted by left-click/drag (0 for single-frame sprites)',
+  'tilemap.tileSize': 'World-unit width & height of each square tile cell (0.25..8) (Python: tm.tile_size)',
+  'tilemap.dimensions': 'Grid width (columns) and height (rows) anchored at Transform.position as bottom-left origin',
+  'tilemap.layer': 'Sprite render layer for this tilemap (Background, Foreground, Player, UI)',
+  'tilemap.sortOrder': 'Depth tie-breaker within the render layer (lower draws further behind)',
+  'tilemap.generateColliders': 'Automatically merge adjacent solid tiles into minimal seamless AABB colliders (Python: tm.generate_colliders)',
+  'tilemap.physicsLayer': 'Physics layer assigned to the auto-merged tilemap colliders (default 1 = Ground) (Python: tm.physics_layer)',
 };

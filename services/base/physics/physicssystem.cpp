@@ -13,6 +13,65 @@
 
 namespace {
 
+static bool IntersectAABBManifold(const ColliderComponent::AABB& boundsA,
+                                  const ColliderComponent::AABB& boundsB,
+                                  glm::vec2& outNormal,
+                                  float& outDepth) {
+    const float overlapX = std::min(boundsA.maxX - boundsB.minX, boundsB.maxX - boundsA.minX);
+    if (overlapX <= 0.0f) return false;
+    const float overlapY = std::min(boundsA.maxY - boundsB.minY, boundsB.maxY - boundsA.minY);
+    if (overlapY <= 0.0f) return false;
+    if (overlapX < overlapY) {
+        outDepth = overlapX;
+        outNormal = (boundsA.minX < boundsB.minX) ? glm::vec2(-1.0f, 0.0f) : glm::vec2(1.0f, 0.0f);
+    } else {
+        outDepth = overlapY;
+        outNormal = (boundsA.minY < boundsB.minY) ? glm::vec2(0.0f, -1.0f) : glm::vec2(0.0f, 1.0f);
+    }
+    return true;
+}
+
+static void ResolveBodyAgainstTilemaps(EntityRegistryService& reg, EntityID entity) {
+    if (!reg.IsAlive(entity) || !reg.HasComponent<ColliderComponent>(entity) ||
+        !reg.HasComponent<TransformComponent>(entity) || !reg.HasComponent<RigidBodyComponent>(entity)) return;
+    const auto& colA = reg.GetComponent<ColliderComponent>(entity);
+    if (colA.IsTrigger()) return;
+    auto& rb = reg.GetComponent<RigidBodyComponent>(entity);
+    if (rb.GetType() == BodyType::Static) return;
+    auto& transA = reg.GetComponent<TransformComponent>(entity);
+    const uint32_t layerBitA = 1u << (colA.GetLayer() & 31);
+
+    reg.ForEachAlive([&](EntityID tmEnt) {
+        if (tmEnt == entity) return;
+        if (!reg.HasComponent<TilemapComponent>(tmEnt) || !reg.HasComponent<TransformComponent>(tmEnt)) return;
+        const auto& tm = reg.GetComponent<TilemapComponent>(tmEnt);
+        if (!tm.enabled || !tm.generateColliders) return;
+
+        const uint32_t tmLayerBit = 1u << (tm.physicsLayer & 31);
+        if ((colA.GetLayerMask() & tmLayerBit) == 0 || (tm.layerMask & layerBitA) == 0) return;
+
+        tm.RebuildMergedColliders();
+        const glm::vec2 origin = reg.GetComponent<TransformComponent>(tmEnt).GetWorldPosition();
+        for (const auto& rect : tm.mergedColliders) {
+            const auto boundsA = colA.GetBounds(transA);
+            const auto boundsB = TilemapComponent::RectToWorldAABB(rect, origin);
+            glm::vec2 normal;
+            float depth;
+            if (!IntersectAABBManifold(boundsA, boundsB, normal, depth)) continue;
+
+            transA.position += normal * depth;
+            if (rb.GetType() == BodyType::Dynamic) {
+                const glm::vec2 vA = rb.GetVelocity();
+                const float vDot = glm::dot(vA, normal);
+                if (vDot < 0.0f) {
+                    const float e = rb.GetElasticity();
+                    rb.SetVelocity(vA - (1.0f + e) * vDot * normal);
+                }
+            }
+        }
+    });
+}
+
 void ApplyEffectorToBody(EntityRegistryService& reg, EntityID effEnt, EntityID bodyEnt, float dt) {
     if (!reg.HasComponent<EffectorComponent>(effEnt) || !reg.HasComponent<RigidBodyComponent>(bodyEnt)) return;
     const auto& eff = reg.GetComponent<EffectorComponent>(effEnt);
@@ -355,6 +414,11 @@ void PhysicsSystem::Update(float dt) {
         if (aMovable) rbA->SetVelocity(velA + impulse * invMassA);
         if (bMovable) rbB->SetVelocity(velB - impulse * invMassB);
     }
+
+    // 4. Resolve Dynamic/Kinematic bodies against Auto-Merged Tilemap Colliders
+    for (EntityID e : m_Registry->ViewPhysicsObjects()) {
+        ResolveBodyAgainstTilemaps(*m_Registry, e);
+    }
 }
 
 void PhysicsSystem::UpdateMovers(uint32_t tick, bool carryDynamicBodies, EntityID onlyCarryEntity) {
@@ -515,6 +579,9 @@ void PhysicsSystem::StepBody(EntityID entity, float dt) {
             }
         }
     }
+
+    // Resolve against Auto-Merged Tilemap Colliders (0ms client-side prediction parity!)
+    ResolveBodyAgainstTilemaps(*m_Registry, entity);
 }
 
 void PhysicsSystem::Shutdown() {
@@ -776,6 +843,39 @@ bool PhysicsSystem::Raycast(const glm::vec2& start, const glm::vec2& dir, float 
         }
     }
 
+    // Raycast against Auto-Merged Tilemap Colliders
+    m_Registry->ForEachAlive([&](EntityID e) {
+        if (e == ignoreEntity) return;
+        if (!m_Registry->HasComponent<TilemapComponent>(e) || !m_Registry->HasComponent<TransformComponent>(e)) return;
+        const auto& tm = m_Registry->GetComponent<TilemapComponent>(e);
+        if (!tm.enabled || !tm.generateColliders) return;
+
+        if (allowedCategories && !allowedCategories->empty()) {
+            const std::string& catName = m_Registry->GetCategoryName(e);
+            if (std::find(allowedCategories->begin(), allowedCategories->end(), catName) == allowedCategories->end()) {
+                return;
+            }
+        }
+        const uint32_t tmLayerBit = 1u << (tm.physicsLayer & 31);
+        if ((layerMask & tmLayerBit) == 0) return;
+
+        tm.RebuildMergedColliders();
+        const glm::vec2 origin = m_Registry->GetComponent<TransformComponent>(e).GetWorldPosition();
+        for (const auto& rect : tm.mergedColliders) {
+            float t;
+            glm::vec2 nRaw;
+            if (RayIntersectAABB(start, ndir, length, TilemapComponent::RectToWorldAABB(rect, origin), t, nRaw)) {
+                if (t < outHit.distance) {
+                    outHit.hit = true;
+                    outHit.distance = t;
+                    outHit.point = start + ndir * t;
+                    outHit.normal = nRaw;
+                    outHit.entity = e;
+                }
+            }
+        }
+    });
+
     return outHit.hit;
 }
 
@@ -832,6 +932,45 @@ bool PhysicsSystem::BoxCast(const glm::vec2& start, const glm::vec2& end, const 
             }
         }
     }
+
+    // BoxCast against Auto-Merged Tilemap Colliders
+    m_Registry->ForEachAlive([&](EntityID e) {
+        if (e == ignoreEntity) return;
+        if (!m_Registry->HasComponent<TilemapComponent>(e) || !m_Registry->HasComponent<TransformComponent>(e)) return;
+        const auto& tm = m_Registry->GetComponent<TilemapComponent>(e);
+        if (!tm.enabled || !tm.generateColliders) return;
+        const uint32_t tmLayerBit = 1u << (tm.physicsLayer & 31);
+        if ((layerMask & tmLayerBit) == 0) return;
+
+        tm.RebuildMergedColliders();
+        const glm::vec2 origin = m_Registry->GetComponent<TransformComponent>(e).GetWorldPosition();
+        for (const auto& rect : tm.mergedColliders) {
+            ColliderComponent::AABB bounds = TilemapComponent::RectToWorldAABB(rect, origin);
+            bounds.minX -= size.x * 0.5f;
+            bounds.maxX += size.x * 0.5f;
+            bounds.minY -= size.y * 0.5f;
+            bounds.maxY += size.y * 0.5f;
+            if (start.x >= bounds.minX && start.x <= bounds.maxX &&
+                start.y >= bounds.minY && start.y <= bounds.maxY) {
+                outHit.hit = true;
+                outHit.distance = 0.0f;
+                outHit.point = start;
+                outHit.normal = glm::vec2(0.0f, 1.0f);
+                outHit.entity = e;
+                continue;
+            }
+            float t;
+            glm::vec2 nRaw;
+            if (RayIntersectAABB(start, ndir, length, bounds, t, nRaw) && t < outHit.distance) {
+                outHit.hit = true;
+                outHit.distance = t;
+                glm::vec2 boxCenter = start + ndir * t;
+                outHit.point = boxCenter - glm::vec2(nRaw.x * size.x * 0.5f, nRaw.y * size.y * 0.5f);
+                outHit.normal = nRaw;
+                outHit.entity = e;
+            }
+        }
+    });
     return outHit.hit;
 }
 

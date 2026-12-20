@@ -112,6 +112,7 @@ export default function Editor() {
   const [tool, setTool] = useState('move'); // 'hand' | 'move' | 'rotate' | 'scale' | 'brush'
   const [brushAsset, setBrushAsset] = useState(null); // { kind: 'sprite'|'prefab', name }
   const [editCollider, setEditCollider] = useState(false);
+  const [tilemapPaint, setTilemapPaint] = useState({ active: false, tileId: 0 });
   const [renameTrigger, setRenameTrigger] = useState(0);
 
   // Persisted workspace preferences
@@ -203,6 +204,7 @@ export default function Editor() {
   const primarySelectedIndex = selectedIndices.length === 1 ? selectedIndices[0] : -1;
   useEffect(() => {
     setEditCollider(false);
+    setTilemapPaint((prev) => (prev.active ? { ...prev, active: false } : prev));
   }, [primarySelectedIndex, selected?.type]);
 
   // Default brush asset once assets load
@@ -1878,6 +1880,28 @@ export default function Editor() {
           tool={tool}
           brushAsset={brushAsset}
           editCollider={editCollider}
+          tilemapPaint={tilemapPaint}
+          onTilemapPaintCell={(entityIndex, col, row, tileId) => {
+            mutateDocLive((d) => {
+              const ent = d.entities[entityIndex];
+              const tm = ent?.components?.tilemap;
+              if (!tm) return d;
+              const width = Math.max(1, Math.min(256, Math.round(Number(tm.width) || 24)));
+              const height = Math.max(1, Math.min(256, Math.round(Number(tm.height) || 12)));
+              if (col < 0 || row < 0 || col >= width || row >= height) return d;
+              if (!Array.isArray(tm.tiles) || tm.tiles.length !== width * height) {
+                const next = new Array(width * height).fill(-1);
+                if (Array.isArray(tm.tiles)) {
+                  for (let i = 0; i < Math.min(tm.tiles.length, next.length); i++) next[i] = tm.tiles[i];
+                }
+                tm.tiles = next;
+              }
+              const idx = row * width + col;
+              if (tm.tiles[idx] === tileId) return d;
+              tm.tiles[idx] = tileId;
+              return d;
+            });
+          }}
           snapEnabled={snapEnabled}
           gridStep={gridStep}
           gizmos={gizmos}
@@ -1918,6 +1942,8 @@ export default function Editor() {
         editingPrefab={editingPrefab}
         editCollider={editCollider}
         onToggleEditCollider={() => setEditCollider((v) => !v)}
+        tilemapPaint={tilemapPaint}
+        onTilemapPaintChange={setTilemapPaint}
         onUpdateSceneMeta={(patch, coalesceKey = null) => mutateDoc((d) => ({ ...d, ...patch }), coalesceKey)}
         onUpdateEntity={(index, nextEntity, coalesceKey = null) => {
           mutateDoc((d) => {

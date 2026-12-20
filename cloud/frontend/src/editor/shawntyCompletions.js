@@ -85,6 +85,9 @@ const ENTITY_MEMBERS = [
   { label: 'get_light', type: 'method', detail: '() -> Light2D | None' },
   { label: 'add_light', type: 'method', detail: '(color=(1,0.85,0.55), intensity=1.4, radius=6.0, falloff=1.6, outer_angle=360, inner_angle=360, flicker=0, glow=0.22) -> Light2D' },
   { label: 'remove_light', type: 'method', detail: '() -> None' },
+  { label: 'get_tilemap', type: 'method', detail: '() -> Tilemap | None' },
+  { label: 'add_tilemap', type: 'method', detail: '(object_id="", width=24, height=12, tile_size=1.0, generate_colliders=True, layer="Background", physics_layer=1) -> Tilemap' },
+  { label: 'remove_tilemap', type: 'method', detail: '() -> None' },
   { label: 'get_script', type: 'method', detail: '(class_name="") -> Any' },
   { label: 'get_scripts', type: 'method', detail: '() -> list[Any]' },
   { label: 'get_input', type: 'method', detail: '() -> Input' },
@@ -245,6 +248,23 @@ const LIGHT2D_MEMBERS = [
   { label: 'glow', type: 'property', detail: 'float (0..1)' },
 ];
 
+const TILEMAP_MEMBERS = [
+  { label: 'enabled', type: 'property', detail: 'bool' },
+  { label: 'object_id', type: 'property', detail: 'str' },
+  { label: 'tile_size', type: 'property', detail: 'float' },
+  { label: 'width', type: 'property', detail: 'int (read-only)' },
+  { label: 'height', type: 'property', detail: 'int (read-only)' },
+  { label: 'generate_colliders', type: 'property', detail: 'bool' },
+  { label: 'physics_layer', type: 'property', detail: 'int (0..31)' },
+  { label: 'merged_collider_count', type: 'property', detail: 'int (read-only)' },
+  { label: 'get_tile', type: 'method', detail: '(col, row) -> int' },
+  { label: 'set_tile', type: 'method', detail: '(col, row, tile_id) -> None' },
+  { label: 'fill_rect', type: 'method', detail: '(col, row, width, height, tile_id) -> None' },
+  { label: 'clear', type: 'method', detail: '() -> None' },
+  { label: 'world_to_cell', type: 'method', detail: '(position: Vec2) -> tuple[int, int]' },
+  { label: 'cell_to_world', type: 'method', detail: '(col, row) -> Vec2' },
+];
+
 const LIFECYCLE_AND_GLOBALS = [
   { label: 'shawnty', type: 'namespace', detail: 'engine module' },
   { label: 'Vec2', type: 'class', detail: '(x, y)' },
@@ -318,6 +338,7 @@ export function createShawntyCompletionSource({ prefabs = [], scenes = [], sprit
       if (low === 'pt' || low === 'particles' || low === 'emitter' || low === 'vfx') return { from, options: PARTICLE_MEMBERS };
       if (low === 'px' || low === 'parallax') return { from, options: PARALLAX_MEMBERS };
       if (low === 'light' || low === 'light2d' || low === 'lamp') return { from, options: LIGHT2D_MEMBERS };
+      if (low === 'tm' || low === 'tilemap' || low === 'grid') return { from, options: TILEMAP_MEMBERS };
       return null;
     }
 

@@ -508,3 +508,72 @@ export function pathsEqual(a, b) {
   if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
   return a.every((v, i) => v === b[i]);
 }
+
+// Greedy 2D rectangle merge matching C++ TilemapComponent::RebuildMergedColliders()
+export function computeMergedTilemapRects(tm) {
+  if (!tm || tm.enabled === false) return { tileCount: 0, rects: [] };
+  const width = Math.max(1, Math.min(256, Math.round(Number(tm.width) || 24)));
+  const height = Math.max(1, Math.min(256, Math.round(Number(tm.height) || 12)));
+  const tileSize = Math.max(0.25, Math.min(8, Number(tm.tileSize) || 1));
+  const tiles = Array.isArray(tm.tiles) ? tm.tiles : [];
+  let tileCount = 0;
+  for (let i = 0; i < width * height && i < tiles.length; i++) {
+    if (tiles[i] >= 0) tileCount++;
+  }
+  if (tm.generateColliders === false || tileCount === 0) return { tileCount, rects: [] };
+
+  const visited = new Uint8Array(width * height);
+  const isSolid = (c, r) => {
+    const idx = r * width + c;
+    return idx < tiles.length && tiles[idx] >= 0 && !visited[idx];
+  };
+  const rects = [];
+  for (let r = 0; r < height; r++) {
+    for (let c = 0; c < width; c++) {
+      if (!isSolid(c, r)) continue;
+      let rw = 1;
+      while (c + rw < width && isSolid(c + rw, r)) rw++;
+      let rh = 1;
+      while (r + rh < height) {
+        let ok = true;
+        for (let dc = 0; dc < rw; dc++) {
+          if (!isSolid(c + dc, r + rh)) { ok = false; break; }
+        }
+        if (!ok) break;
+        rh++;
+      }
+      for (let dr = 0; dr < rh; dr++) {
+        for (let dc = 0; dc < rw; dc++) {
+          visited[(r + dr) * width + (c + dc)] = 1;
+        }
+      }
+      rects.push({
+        col: c,
+        row: r,
+        cols: rw,
+        rows: rh,
+        center: [(c + rw * 0.5) * tileSize, (r + rh * 0.5) * tileSize],
+        size: [rw * tileSize, rh * tileSize],
+      });
+    }
+  }
+  return { tileCount, rects };
+}
+
+export function resizeTilemapGrid(tm, nextW, nextH) {
+  const oldW = Math.max(1, Math.min(256, Math.round(Number(tm?.width) || 24)));
+  const oldH = Math.max(1, Math.min(256, Math.round(Number(tm?.height) || 12)));
+  const width = Math.max(1, Math.min(256, Math.round(Number(nextW) || oldW)));
+  const height = Math.max(1, Math.min(256, Math.round(Number(nextH) || oldH)));
+  const src = Array.isArray(tm?.tiles) ? tm.tiles : [];
+  const tiles = new Array(width * height).fill(-1);
+  const copyW = Math.min(oldW, width);
+  const copyH = Math.min(oldH, height);
+  for (let r = 0; r < copyH; r++) {
+    for (let c = 0; c < copyW; c++) {
+      const si = r * oldW + c;
+      if (si < src.length) tiles[r * width + c] = src[si];
+    }
+  }
+  return { ...tm, width, height, tiles };
+}

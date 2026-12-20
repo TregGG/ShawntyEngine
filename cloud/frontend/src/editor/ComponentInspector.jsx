@@ -45,9 +45,11 @@ import {
   Play,
   Sparkles,
   Sun,
+  Grid3X3,
+  Paintbrush,
 } from 'lucide-react';
 import { editorApi } from './editorApi';
-import { getSelectedIndices, getUiAtPath, radToDeg, degToRad } from './sceneUtils';
+import { getSelectedIndices, getUiAtPath, radToDeg, degToRad, computeMergedTilemapRects, resizeTilemapGrid } from './sceneUtils';
 import { INSPECTOR_TOOLTIPS } from './docsData';
 
 const LAYERS = ['Background', 'Foreground', 'Player', 'UI'];
@@ -998,8 +1000,8 @@ function AddComponentMenu({ singularComponents, scripts, onAddBuiltin, onAttachS
     { key: 'raycast', label: 'Raycast Sensor', icon: Crosshair },
     ...singularComponents.map((k) => ({
       key: k,
-      label: k === 'rigidbody' ? 'RigidBody' : k === 'effector' ? 'Physics Effector' : k === 'mover' ? 'Path Mover' : k === 'audioSource' ? 'Audio Source' : k === 'particles' ? 'Particle Emitter' : k === 'parallax' ? 'Parallax Background' : k === 'light2d' ? 'Light 2D' : k.charAt(0).toUpperCase() + k.slice(1),
-      icon: k === 'sprite' ? ImageIcon : k === 'collider' ? Box : k === 'rigidbody' ? Gauge : k === 'controller' ? Gamepad2 : k === 'effector' ? Zap : k === 'mover' ? ArrowLeftRight : k === 'audioSource' ? Volume2 : k === 'particles' ? Sparkles : k === 'parallax' ? Layers : k === 'light2d' ? Sun : Film,
+      label: k === 'rigidbody' ? 'RigidBody' : k === 'effector' ? 'Physics Effector' : k === 'mover' ? 'Path Mover' : k === 'audioSource' ? 'Audio Source' : k === 'particles' ? 'Particle Emitter' : k === 'parallax' ? 'Parallax Background' : k === 'light2d' ? 'Light 2D' : k === 'tilemap' ? 'Tilemap' : k.charAt(0).toUpperCase() + k.slice(1),
+      icon: k === 'sprite' ? ImageIcon : k === 'collider' ? Box : k === 'rigidbody' ? Gauge : k === 'controller' ? Gamepad2 : k === 'effector' ? Zap : k === 'mover' ? ArrowLeftRight : k === 'audioSource' ? Volume2 : k === 'particles' ? Sparkles : k === 'parallax' ? Layers : k === 'light2d' ? Sun : k === 'tilemap' ? Grid3X3 : Film,
     })),
   ].filter((b) => !lower || b.label.toLowerCase().includes(lower));
 
@@ -1109,6 +1111,8 @@ export default function ComponentInspector({
   onUnpackPrefab,
   onEditSprite,
   onUploadSprite,
+  tilemapPaint,
+  onTilemapPaintChange,
 }) {
   const [animClips, setAnimClips] = useState([]);
   const [uploadingSprite, setUploadingSprite] = useState(false);
@@ -1669,6 +1673,11 @@ export default function ComponentInspector({
       enabled: true, color: [1.0, 0.85, 0.55], intensity: 1.4, radius: 6.0, falloff: 1.6,
       innerAngleDeg: 360, outerAngleDeg: 360, flicker: 0.0, glow: 0.22, localOffset: [0, 0],
     },
+    tilemap: {
+      enabled: true, objectId: assets.objects?.[0] || '', layer: 'Background',
+      tileSize: 1.0, width: 16, height: 8, tiles: new Array(16 * 8).fill(-1),
+      generateColliders: true, physicsLayer: 1, layerMask: 0xFFFFFFFF, sortOrder: -5,
+    },
   };
 
   const updateEntity = (patch, ck = null) => onUpdateEntity(entityIdx, { ...entity, ...patch }, ck);
@@ -1753,7 +1762,7 @@ export default function ComponentInspector({
     }
   };
 
-  const singularComponents = ['sprite', 'collider', 'rigidbody', 'controller', 'effector', 'mover', 'audioSource', 'particles', 'parallax', 'light2d', 'animator'].filter((k) => !comps[k]);
+  const singularComponents = ['sprite', 'collider', 'rigidbody', 'controller', 'effector', 'mover', 'audioSource', 'particles', 'parallax', 'light2d', 'tilemap', 'animator'].filter((k) => !comps[k]);
   const spritePreview = comps.sprite?.objectId
     ? spriteCache.resolveSprite(comps.sprite.objectId, comps.sprite.frameIndex || 0)
     : null;
@@ -3336,6 +3345,140 @@ export default function ComponentInspector({
               />
               <p className="ed-help-text">
                 Enable 2D Lighting under Main Camera to shade sprites with ambient light.
+              </p>
+            </Section>
+          );
+        })()}
+
+        {/* 2D Tilemap with Auto-Merged Colliders */}
+        {comps.tilemap && (() => {
+          const tm = comps.tilemap;
+          const stats = computeMergedTilemapRects(tm);
+          const isPainting = !!tilemapPaint?.active;
+          const activeTileId = tilemapPaint?.tileId ?? 0;
+          return (
+            <Section
+              title="Tilemap"
+              icon={Grid3X3}
+              enabled={tm.enabled !== false}
+              onToggleEnabled={(enabled) => updateComp('tilemap', { enabled })}
+              onHelp={onOpenDocs ? () => onOpenDocs('comp-tilemap') : undefined}
+              {...makeCompMenuProps('tilemap')}
+            >
+              <label className="ed-field">
+                <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['tilemap.objectId']}>Tileset Sprite</span>
+                <select
+                  className="ed-select"
+                  value={tm.objectId || ''}
+                  onChange={(e) => updateComp('tilemap', { objectId: e.target.value })}
+                >
+                  <option value="">None</option>
+                  {(assets.objects || []).map((obj) => (
+                    <option key={obj} value={obj}>{obj}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="ed-script-actions">
+                <button
+                  type="button"
+                  className={`ed-btn ed-btn-xs ${isPainting ? 'ed-btn-primary' : 'ed-btn-secondary'}`}
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  onClick={() => onTilemapPaintChange?.({ active: !isPainting, tileId: activeTileId })}
+                >
+                  <Paintbrush size={12} />
+                  <span>{isPainting ? 'Done Painting' : 'Paint Tiles'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ed-btn ed-btn-secondary ed-btn-xs"
+                  onClick={() => {
+                    const w = Math.max(1, Math.min(256, Math.round(Number(tm.width) || 16)));
+                    const h = Math.max(1, Math.min(256, Math.round(Number(tm.height) || 8)));
+                    updateComp('tilemap', { tiles: new Array(w * h).fill(-1) });
+                  }}
+                >
+                  Clear Grid
+                </button>
+              </div>
+              {isPainting && (
+                <NumField
+                  label="Brush Frame"
+                  tooltip={INSPECTOR_TOOLTIPS['tilemap.brushFrame']}
+                  value={activeTileId}
+                  step={1}
+                  min={0}
+                  max={255}
+                  onChange={(v) => onTilemapPaintChange?.({ active: true, tileId: Math.max(0, Math.round(v)) })}
+                />
+              )}
+              <NumField
+                label="Tile Size"
+                tooltip={INSPECTOR_TOOLTIPS['tilemap.tileSize']}
+                value={tm.tileSize ?? 1.0}
+                step={0.25}
+                min={0.25}
+                max={8}
+                onChange={(tileSize) => updateComp('tilemap', { tileSize: Math.max(0.25, Math.min(8, tileSize)) }, `tm_sz_${entityIdx}`)}
+              />
+              <NumField
+                label="Columns"
+                tooltip={INSPECTOR_TOOLTIPS['tilemap.dimensions']}
+                value={tm.width ?? 16}
+                step={1}
+                min={1}
+                max={256}
+                onChange={(w) => replaceComp('tilemap', resizeTilemapGrid(tm, w, tm.height ?? 8))}
+              />
+              <NumField
+                label="Rows"
+                tooltip={INSPECTOR_TOOLTIPS['tilemap.dimensions']}
+                value={tm.height ?? 8}
+                step={1}
+                min={1}
+                max={256}
+                onChange={(h) => replaceComp('tilemap', resizeTilemapGrid(tm, tm.width ?? 16, h))}
+              />
+              <label className="ed-field">
+                <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['tilemap.layer']}>Render Layer</span>
+                <select
+                  className="ed-select"
+                  value={tm.layer || 'Background'}
+                  onChange={(e) => updateComp('tilemap', { layer: e.target.value })}
+                >
+                  {LAYERS.map((l) => <option key={l} value={l}>{l}</option>)}
+                </select>
+              </label>
+              <NumField
+                label="Sort Order"
+                tooltip={INSPECTOR_TOOLTIPS['tilemap.sortOrder']}
+                value={tm.sortOrder ?? -5}
+                step={1}
+                min={-1000}
+                max={1000}
+                onChange={(sortOrder) => updateComp('tilemap', { sortOrder: Math.round(sortOrder) }, `tm_ord_${entityIdx}`)}
+              />
+              <CheckField
+                label="Auto-Merged Colliders"
+                tooltip={INSPECTOR_TOOLTIPS['tilemap.generateColliders']}
+                checked={tm.generateColliders !== false}
+                onChange={(generateColliders) => updateComp('tilemap', { generateColliders })}
+              />
+              {tm.generateColliders !== false && (
+                <label className="ed-field">
+                  <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['tilemap.physicsLayer']}>Physics Layer</span>
+                  <select
+                    className="ed-select"
+                    value={tm.physicsLayer ?? 1}
+                    onChange={(e) => updateComp('tilemap', { physicsLayer: Number(e.target.value) })}
+                  >
+                    {layerNames.map((name, idx) => (
+                      <option key={idx} value={idx}>{idx}: {name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <p className="ed-help-text">
+                {stats.tileCount} painted tiles → {stats.rects.length} auto-merged colliders. Left-drag paints; right-drag erases.
               </p>
             </Section>
           );

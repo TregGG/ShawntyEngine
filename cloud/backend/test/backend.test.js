@@ -1514,3 +1514,78 @@ class LightParallaxTester:
     await api('POST', `/projects/${proj.id}/server/stop`, { token: alice });
   }
 });
+
+test('Phase 5 Tilemap Component + Auto-Merged Colliders: starter tilemap, greedy merge, raycast, and Python API', async () => {
+  const proj = (await api('POST', '/projects', { token: alice, body: { name: 'TilemapGame', template: 'platformer' } })).json;
+  const sc = (await api('GET', `/projects/${proj.id}/scenes/main`, { token: alice })).json.scene;
+  const bridge = sc.entities.find((e) => e.name === 'Tiled Sky Bridge');
+  assert.ok(bridge?.components?.tilemap, 'Platformer should include Tiled Sky Bridge tilemap');
+  assert.equal(bridge.components.tilemap.generateColliders, true);
+
+  if (!canHost) return;
+  const tmScript = `import shawnty
+from shawnty import Vec2
+
+class TilemapTester:
+    def OnStart(self, entity, input):
+        tm = entity.get_tilemap()
+        assert tm is not None and tm.width == 6 and tm.height == 2, f"bad tilemap: {tm}"
+        # 6x1 solid row must greedy-merge into 1 single AABB collider
+        assert tm.merged_collider_count == 1, f"expected 1 merged collider, got {tm.merged_collider_count}"
+        # Raycast down onto row 0 (origin at (10, 5), tileSize 1 -> solid Y in [5, 6], X in [10, 16])
+        hit = shawnty.raycast(Vec2(12.5, 8.0), Vec2(0.0, -1.0), 5.0)
+        assert hit is not None and hit.entity.get_name() == "TilemapTester", f"raycast missed tilemap: {hit}"
+        # Carve out cell (2, 0) -> must split into 2 merged colliders, and raycast through (12.5, 8.0) must miss!
+        tm.set_tile(2, 0, -1)
+        assert tm.get_tile(2, 0) == -1
+        assert tm.merged_collider_count == 2, f"expected 2 split colliders, got {tm.merged_collider_count}"
+        miss = shawnty.raycast(Vec2(12.5, 8.0), Vec2(0.0, -1.0), 5.0)
+        assert miss is None or miss.entity.get_name() != "TilemapTester", f"raycast hit carved hole: {miss}"
+        # Refill a 6x2 block -> merges back into 1 single AABB!
+        tm.fill_rect(0, 0, 6, 2, 0)
+        assert tm.merged_collider_count == 1
+        col, row = tm.world_to_cell(Vec2(12.5, 5.5))
+        assert col == 2 and row == 0, f"bad world_to_cell: {(col, row)}"
+        tm.clear()
+        assert tm.merged_collider_count == 0
+        print("TILEMAP_API ok", flush=True)
+`;
+  await api('POST', `/projects/${proj.id}/scripts`, { token: alice, body: { name: 'tilemap_test.py', content: tmScript } });
+  sc.entities.push({
+    editorId: 'ent_tilemap_test',
+    name: 'TilemapTester',
+    category: 'Ground',
+    components: {
+      transform: { position: [10, 5], size: [1, 1], rotation: 0 },
+      tilemap: {
+        enabled: true,
+        objectId: 'grass_tile',
+        layer: 'Background',
+        tileSize: 1.0,
+        width: 6,
+        height: 2,
+        tiles: [0, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1],
+        generateColliders: true,
+        physicsLayer: 1,
+        layerMask: 0xFFFFFFFF,
+        sortOrder: -5,
+      },
+      script: { path: 'scripts/tilemap_test.py', class: 'TilemapTester' },
+    },
+  });
+  const logs = [];
+  const sock = connect(url, { forceNew: true });
+  sockets.push(sock);
+  try {
+    await new Promise((resolve) => {
+      sock.once('joined', resolve);
+      sock.on('connect', () => sock.emit('join_project', proj.id, alice));
+    });
+    sock.on('console_output', (msg) => logs.push(msg.data || ''));
+    await api('PUT', `/projects/${proj.id}/scenes/main`, { token: alice, body: { scene: sc } });
+    await waitForLog(logs, 'TILEMAP_API ok', 8000);
+  } finally {
+    sock.close();
+    await api('POST', `/projects/${proj.id}/server/stop`, { token: alice });
+  }
+});

@@ -1,6 +1,6 @@
 import { useRef, useEffect, useCallback, useState } from 'react';
 import { Crosshair, RotateCcw, ZoomIn, ZoomOut, Box, Square, Zap, ClipboardPaste, MapPin } from 'lucide-react';
-import { getSelectedIndices, makeEntitySelection, flattenUiTree, pathsEqual, getUiAbsOffset } from './sceneUtils';
+import { getSelectedIndices, makeEntitySelection, flattenUiTree, pathsEqual, getUiAbsOffset, computeMergedTilemapRects } from './sceneUtils';
 
 const CATEGORY_COLORS = {
   Environment: '#64748b',
@@ -119,6 +119,8 @@ export default function SceneViewport({
   tool = 'move',
   brushAsset,
   editCollider,
+  tilemapPaint,
+  onTilemapPaintCell,
   snapEnabled,
   gridStep = 0.5,
   gizmos = { grid: true, colliders: true, camera: true, names: true, spawn: true, animate: false },
@@ -654,6 +656,77 @@ export default function SceneViewport({
         ctx.strokeStyle = color;
         ctx.lineWidth = 1.5;
         ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
+      }
+
+      // 2D Tilemap cells, grid outline & auto-merged colliders preview
+      if (!uiMode && entity.components?.tilemap && entity.components.tilemap.enabled !== false) {
+        const tm = entity.components.tilemap;
+        const origin = t.position || [0, 0];
+        const ts = Math.max(0.25, Math.min(8, Number(tm.tileSize) || 1));
+        const tmW = Math.max(1, Math.min(256, Math.round(Number(tm.width) || 16)));
+        const tmH = Math.max(1, Math.min(256, Math.round(Number(tm.height) || 8)));
+        const tiles = Array.isArray(tm.tiles) ? tm.tiles : [];
+        const cellPx = ts * zoom;
+
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        for (let r = 0; r < tmH; r++) {
+          for (let c = 0; c < tmW; c++) {
+            const tid = tiles[r * tmW + c];
+            if (tid === undefined || tid < 0) continue;
+            const tl = worldToScreen(origin[0] + c * ts, origin[1] + (r + 1) * ts, w, h);
+            if (tl.x + cellPx < 0 || tl.x > w || tl.y + cellPx < 0 || tl.y > h) continue;
+            const res = tm.objectId ? spriteCache.resolveSprite(tm.objectId, tid) : null;
+            if (res) {
+              const { image, frame } = res;
+              const fsx = Math.max(0, Math.min(frame.x || 0, image.naturalWidth - 1));
+              const fsy = Math.max(0, Math.min(frame.y || 0, image.naturalHeight - 1));
+              const fsw = Math.max(1, Math.min(frame.w || image.naturalWidth, image.naturalWidth - fsx));
+              const fsh = Math.max(1, Math.min(frame.h || image.naturalHeight, image.naturalHeight - fsy));
+              ctx.drawImage(image, fsx, fsy, fsw, fsh, tl.x, tl.y, cellPx, cellPx);
+            } else {
+              ctx.fillStyle = 'rgba(52, 211, 153, 0.35)';
+              ctx.fillRect(tl.x, tl.y, cellPx, cellPx);
+            }
+          }
+        }
+
+        // Auto-merged collider wireframe outlines
+        if (gizmos.colliders && tm.generateColliders !== false) {
+          const { rects } = computeMergedTilemapRects(tm);
+          ctx.strokeStyle = isSelected ? '#34d399' : 'rgba(52, 211, 153, 0.55)';
+          ctx.lineWidth = isSelected ? 2 : 1;
+          for (const mr of rects) {
+            const tl = worldToScreen(origin[0] + mr.center[0] - mr.size[0] * 0.5, origin[1] + mr.center[1] + mr.size[1] * 0.5, w, h);
+            ctx.strokeRect(tl.x, tl.y, mr.size[0] * zoom, mr.size[1] * zoom);
+          }
+        }
+
+        // Grid frame & paint hover preview when selected
+        if (isSelected) {
+          const gtl = worldToScreen(origin[0], origin[1] + tmH * ts, w, h);
+          const gw = tmW * ts * zoom;
+          const gh = tmH * ts * zoom;
+          ctx.strokeStyle = tilemapPaint?.active ? 'rgba(123, 208, 255, 0.85)' : 'rgba(148, 163, 184, 0.45)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.strokeRect(gtl.x, gtl.y, gw, gh);
+          ctx.setLineDash([]);
+
+          if (tilemapPaint?.active && cursorWorld) {
+            const hc = Math.floor((cursorWorld.x - origin[0]) / ts);
+            const hr = Math.floor((cursorWorld.y - origin[1]) / ts);
+            if (hc >= 0 && hc < tmW && hr >= 0 && hr < tmH) {
+              const htl = worldToScreen(origin[0] + hc * ts, origin[1] + (hr + 1) * ts, w, h);
+              ctx.fillStyle = 'rgba(123, 208, 255, 0.25)';
+              ctx.fillRect(htl.x, htl.y, cellPx, cellPx);
+              ctx.strokeStyle = '#7BD0FF';
+              ctx.lineWidth = 2;
+              ctx.strokeRect(htl.x, htl.y, cellPx, cellPx);
+            }
+          }
+        }
+        ctx.restore();
       }
 
       // Collider overlay
@@ -1438,7 +1511,7 @@ export default function SceneViewport({
     }
   }, [
     entities, uiElements, sceneCamera, sceneLighting, spawnPosition, selected, camera, uiMode,
-    tool, brushAsset, editCollider, gridStep, gizmos, liveWatch, liveSnapshot,
+    tool, brushAsset, editCollider, tilemapPaint, gridStep, gizmos, liveWatch, liveSnapshot,
     animTime, editingPrefab, rotatingDeg,
     marquee, guides, cursorWorld, worldToScreen, screenToWorld, entityRectToScreen,
     colliderRectToScreen, cameraRectToScreen, cameraBoundsRectToScreen, uiRectToScreen, getSelectionCentroid,
@@ -1481,6 +1554,27 @@ export default function SceneViewport({
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     const world = screenToWorld(sx, sy, w, h);
+
+    // Interactive Tilemap Paint / Erase mode when active on single selected Tilemap entity
+    if (!readOnly && !uiMode && tilemapPaint?.active && !spaceDownRef.current && selIndices.length === 1) {
+      const idx = selIndices[0];
+      const ent = entities[idx];
+      const tm = ent?.components?.tilemap;
+      if (tm && !ent._locked) {
+        const origin = ent.components?.transform?.position || [0, 0];
+        const ts = Math.max(0.25, Math.min(8, Number(tm.tileSize) || 1));
+        const col = Math.floor((world.x - origin[0]) / ts);
+        const row = Math.floor((world.y - origin[1]) / ts);
+        if (e.button === 0 || e.button === 2) {
+          if (e.button === 2) e.preventDefault();
+          const paintId = (e.button === 2 || e.altKey) ? -1 : (tilemapPaint.tileId ?? 0);
+          onCaptureUndo?.();
+          onTilemapPaintCell?.(idx, col, row, paintId);
+          interactionRef.current = { kind: 'tilemap-paint', index: idx, tileId: paintId };
+          return;
+        }
+      }
+    }
 
     // Tile Paint Brush mode
     if (!readOnly && !uiMode && !editingPrefab && tool === 'brush' && !spaceDownRef.current) {
@@ -1855,6 +1949,19 @@ export default function SceneViewport({
 
     const act = interactionRef.current;
     if (!act) return;
+
+    if (act.kind === 'tilemap-paint') {
+      const ent = entities[act.index];
+      const tm = ent?.components?.tilemap;
+      if (tm) {
+        const origin = ent.components?.transform?.position || [0, 0];
+        const ts = Math.max(0.25, Math.min(8, Number(tm.tileSize) || 1));
+        const col = Math.floor((world.x - origin[0]) / ts);
+        const row = Math.floor((world.y - origin[1]) / ts);
+        onTilemapPaintCell?.(act.index, col, row, act.tileId);
+      }
+      return;
+    }
 
     if (act.kind === 'brush-paint') {
       onPaintAt?.([snap(world.x), snap(world.y)]);

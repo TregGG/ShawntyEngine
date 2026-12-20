@@ -157,6 +157,41 @@ void RenderManager::CollectRenderables()
         pushSprite(basePos, transform.rotation, transform.size,
                    sprite.spriteSheet, frameIndex, sprite.layer, 0);
     }
+
+    // Frustum-culled 2D Tilemap rendering (inherits full Phase 4 GPU 2D lighting!)
+    const float viewMinX = camPos.x - viewSize.x * 0.5f;
+    const float viewMaxX = camPos.x + viewSize.x * 0.5f;
+    const float viewMinY = camPos.y - viewSize.y * 0.5f;
+    const float viewMaxY = camPos.y + viewSize.y * 0.5f;
+
+    m_Scene->registry.ForEachAlive([&](EntityID e) {
+        if (!m_Scene->registry.HasComponent<TilemapComponent>(e) ||
+            !m_Scene->registry.HasComponent<TransformComponent>(e)) return;
+        const auto& tm = m_Scene->registry.GetComponent<TilemapComponent>(e);
+        if (!tm.enabled || !tm.spriteSheet || !tm.spriteSheet->texture || tm.spriteSheet->frames.empty()) return;
+        if (tm.width <= 0 || tm.height <= 0 || tm.tiles.empty()) return;
+
+        const glm::vec2 origin = m_Scene->registry.GetComponent<TransformComponent>(e).GetWorldPosition();
+        const float ts = std::clamp(tm.tileSize, 0.25f, 8.0f);
+        const int numFrames = static_cast<int>(tm.spriteSheet->frames.size());
+
+        const int c0 = std::max(0, static_cast<int>(std::floor((viewMinX - origin.x) / ts)) - 1);
+        const int c1 = std::min(tm.width - 1, static_cast<int>(std::ceil((viewMaxX - origin.x) / ts)) + 1);
+        const int r0 = std::max(0, static_cast<int>(std::floor((viewMinY - origin.y) / ts)) - 1);
+        const int r1 = std::min(tm.height - 1, static_cast<int>(std::ceil((viewMaxY - origin.y) / ts)) + 1);
+        if (c0 > c1 || r0 > r1) return;
+
+        const glm::vec2 cellSize(ts, ts);
+        for (int r = r0; r <= r1; ++r) {
+            for (int c = c0; c <= c1; ++c) {
+                const int tid = tm.GetTile(c, r);
+                if (tid < 0) continue;
+                const int frameIdx = tid % numFrames;
+                pushSprite(tm.CellToWorld(c, r, origin), 0.0f, cellSize,
+                           tm.spriteSheet, frameIdx, tm.layer, tm.sortOrder);
+            }
+        }
+    });
 }
 
 void RenderManager::CollectLights()

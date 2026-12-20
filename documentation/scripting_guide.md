@@ -463,6 +463,21 @@ light = entity.add_light(
 
 ---
 
+### 2D Tilemaps (`Tilemap`)
+
+Paint or break tiles dynamically at runtime with automatic greedy collider merging. See [`tilemaps.md`](./tilemaps.md) for full details.
+
+```python
+tm = entity.get_tilemap() or entity.add_tilemap(
+    object_id="grass_tile", width=24, height=12, tile_size=1.0, generate_colliders=True
+)
+tm.fill_rect(0, 0, 8, 1, 0)          # Auto-merges into 1 solid collider!
+col, row = tm.world_to_cell(hit_pos)
+tm.set_tile(col, row, -1)            # Carve a tile; colliders re-merge automatically
+```
+
+---
+
 ### `shawnty.Input`
 
 Read-only access to keyboard and mouse state. Passed as the `input` argument to script methods.

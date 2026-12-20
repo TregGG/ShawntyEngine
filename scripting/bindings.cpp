@@ -1096,6 +1096,37 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             if (e.registry && e.registry->IsAlive(e.entityId) && e.registry->HasComponent<Light2DComponent>(e.entityId))
                 e.registry->RemoveComponent<Light2DComponent>(e.entityId);
         })
+        .def("get_tilemap", [](const EntityHandle& e) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId) || !e.registry->HasComponent<TilemapComponent>(e.entityId))
+                return py::none();
+            return py::cast(TilemapProxy{e.registry, e.entityId});
+        })
+        .def("add_tilemap", [](EntityHandle& e, const std::string& objectId, int width, int height,
+                               float tileSize, bool generateColliders, const std::string& layer, int physicsLayer) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId))
+                throw std::runtime_error("cannot add tilemap to an invalid entity");
+            TilemapComponent tm;
+            tm.objectId = objectId;
+            tm.width = std::clamp(width, 1, 256);
+            tm.height = std::clamp(height, 1, 256);
+            tm.tileSize = std::clamp(Finite(tileSize), 0.25f, 8.0f);
+            tm.generateColliders = generateColliders;
+            tm.layer = LayerFrom(layer);
+            tm.physicsLayer = static_cast<uint8_t>(std::clamp(physicsLayer, 0, 31));
+            tm.EnsureStorage();
+            if (!objectId.empty() && s_Scene && s_Scene->GetAssets()) {
+                try { tm.spriteSheet = s_Scene->GetAssets()->GetSpriteSheet(objectId); }
+                catch (const std::out_of_range&) {}
+            }
+            e.registry->AddComponent<TilemapComponent>(e.entityId, tm);
+            return py::cast(TilemapProxy{e.registry, e.entityId});
+        }, py::arg("object_id") = "", py::arg("width") = 24, py::arg("height") = 12,
+           py::arg("tile_size") = 1.0f, py::arg("generate_colliders") = true,
+           py::arg("layer") = "Background", py::arg("physics_layer") = 1)
+        .def("remove_tilemap", [](EntityHandle& e) {
+            if (e.registry && e.registry->IsAlive(e.entityId) && e.registry->HasComponent<TilemapComponent>(e.entityId))
+                e.registry->RemoveComponent<TilemapComponent>(e.entityId);
+        })
         .def("get_raycast", [](const EntityHandle& e, const py::object& nameOrRef) -> py::object {
             if (py::isinstance<RaycastProxy>(nameOrRef)) return nameOrRef;
             if (!e.registry || !e.registry->IsAlive(e.entityId) || !e.registry->HasComponent<RaycastComponent>(e.entityId))
@@ -1934,4 +1965,117 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         }
     }, py::arg("color") = py::none(), py::arg("intensity") = 0.4f,
        py::arg("enabled") = true, py::arg("player") = py::none());
+
+    // ========================================
+    // 2D Tilemap with Auto-Merged Colliders
+    // ========================================
+    py::class_<TilemapProxy>(m, "Tilemap")
+        .def_property("enabled",
+            [](const TilemapProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<TilemapComponent>(p.entityId)
+                    && p.registry->GetComponent<TilemapComponent>(p.entityId).enabled;
+            },
+            [](TilemapProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<TilemapComponent>(p.entityId)) {
+                    auto& tm = p.registry->GetComponent<TilemapComponent>(p.entityId);
+                    tm.enabled = v;
+                    tm.collidersDirty = true;
+                }
+            })
+        .def_property("object_id",
+            [](const TilemapProxy& p) -> std::string {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<TilemapComponent>(p.entityId))
+                    ? p.registry->GetComponent<TilemapComponent>(p.entityId).objectId : std::string("");
+            },
+            [](TilemapProxy& p, const std::string& v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<TilemapComponent>(p.entityId)) {
+                    auto& tm = p.registry->GetComponent<TilemapComponent>(p.entityId);
+                    tm.objectId = v;
+                    tm.spriteSheet = nullptr;
+                    if (!v.empty() && s_Scene && s_Scene->GetAssets()) {
+                        try { tm.spriteSheet = s_Scene->GetAssets()->GetSpriteSheet(v); }
+                        catch (const std::out_of_range&) {}
+                    }
+                }
+            })
+        .def_property("tile_size",
+            [](const TilemapProxy& p) -> float {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<TilemapComponent>(p.entityId))
+                    ? p.registry->GetComponent<TilemapComponent>(p.entityId).tileSize : 1.0f;
+            },
+            [](TilemapProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<TilemapComponent>(p.entityId)) {
+                    auto& tm = p.registry->GetComponent<TilemapComponent>(p.entityId);
+                    tm.tileSize = std::clamp(Finite(v), 0.25f, 8.0f);
+                    tm.collidersDirty = true;
+                }
+            })
+        .def_property_readonly("width", [](const TilemapProxy& p) -> int {
+            return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<TilemapComponent>(p.entityId))
+                ? p.registry->GetComponent<TilemapComponent>(p.entityId).width : 0;
+        })
+        .def_property_readonly("height", [](const TilemapProxy& p) -> int {
+            return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<TilemapComponent>(p.entityId))
+                ? p.registry->GetComponent<TilemapComponent>(p.entityId).height : 0;
+        })
+        .def_property("generate_colliders",
+            [](const TilemapProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<TilemapComponent>(p.entityId)
+                    && p.registry->GetComponent<TilemapComponent>(p.entityId).generateColliders;
+            },
+            [](TilemapProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<TilemapComponent>(p.entityId)) {
+                    auto& tm = p.registry->GetComponent<TilemapComponent>(p.entityId);
+                    tm.generateColliders = v;
+                    tm.collidersDirty = true;
+                }
+            })
+        .def_property("physics_layer",
+            [](const TilemapProxy& p) -> int {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<TilemapComponent>(p.entityId))
+                    ? static_cast<int>(p.registry->GetComponent<TilemapComponent>(p.entityId).physicsLayer) : 1;
+            },
+            [](TilemapProxy& p, int v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<TilemapComponent>(p.entityId))
+                    p.registry->GetComponent<TilemapComponent>(p.entityId).physicsLayer = static_cast<uint8_t>(std::clamp(v, 0, 31));
+            })
+        .def_property_readonly("merged_collider_count", [](const TilemapProxy& p) -> int {
+            if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<TilemapComponent>(p.entityId)) return 0;
+            const auto& tm = p.registry->GetComponent<TilemapComponent>(p.entityId);
+            tm.RebuildMergedColliders();
+            return static_cast<int>(tm.mergedColliders.size());
+        })
+        .def("get_tile", [](const TilemapProxy& p, int col, int row) -> int {
+            if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<TilemapComponent>(p.entityId)) return -1;
+            return p.registry->GetComponent<TilemapComponent>(p.entityId).GetTile(col, row);
+        }, py::arg("col"), py::arg("row"))
+        .def("set_tile", [](TilemapProxy& p, int col, int row, int tileId) {
+            if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<TilemapComponent>(p.entityId)) return;
+            p.registry->GetComponent<TilemapComponent>(p.entityId).SetTile(col, row, tileId);
+        }, py::arg("col"), py::arg("row"), py::arg("tile_id"))
+        .def("fill_rect", [](TilemapProxy& p, int col, int row, int width, int height, int tileId) {
+            if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<TilemapComponent>(p.entityId)) return;
+            p.registry->GetComponent<TilemapComponent>(p.entityId).FillRect(col, row, width, height, tileId);
+        }, py::arg("col"), py::arg("row"), py::arg("width"), py::arg("height"), py::arg("tile_id"))
+        .def("clear", [](TilemapProxy& p) {
+            if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<TilemapComponent>(p.entityId)) return;
+            p.registry->GetComponent<TilemapComponent>(p.entityId).Clear();
+        })
+        .def("world_to_cell", [](const TilemapProxy& p, const glm::vec2& worldPos) -> py::tuple {
+            if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<TilemapComponent>(p.entityId))
+                return py::make_tuple(0, 0);
+            glm::vec2 origin(0.0f);
+            if (p.registry->HasComponent<TransformComponent>(p.entityId))
+                origin = p.registry->GetComponent<TransformComponent>(p.entityId).GetWorldPosition();
+            const glm::ivec2 c = p.registry->GetComponent<TilemapComponent>(p.entityId).WorldToCell(Finite(worldPos), origin);
+            return py::make_tuple(c.x, c.y);
+        }, py::arg("position"))
+        .def("cell_to_world", [](const TilemapProxy& p, int col, int row) -> glm::vec2 {
+            if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<TilemapComponent>(p.entityId))
+                return glm::vec2(0.0f);
+            glm::vec2 origin(0.0f);
+            if (p.registry->HasComponent<TransformComponent>(p.entityId))
+                origin = p.registry->GetComponent<TransformComponent>(p.entityId).GetWorldPosition();
+            return p.registry->GetComponent<TilemapComponent>(p.entityId).CellToWorld(col, row, origin);
+        }, py::arg("col"), py::arg("row"));
 }

@@ -166,6 +166,28 @@ function platformerScene() {
       makeSolidTile('ledge_left', 'Left Ledge', [-5.4, -0.4], [3.2, 0.8], 'grass_tile', 'Ground', 'Background'),
       makeSolidTile('ledge_right', 'Right Ledge', [8, 1.2], [4.5, 0.9], 'grass_tile', 'Ground', 'Background'),
       makeSolidTile('ledge_summit', 'Summit Ledge', [1.5, 4.2], [5.5, 0.9], 'grass_tile', 'Ground', 'Background'),
+      // Crisp Tilemap showcase platform (auto-merges 4 tiles into 1 solid Ground collider with zero seams)
+      {
+        editorId: 'tiled_alcove',
+        name: 'Tiled Sky Bridge',
+        category: 'Ground',
+        components: {
+          transform: { position: [-7.0, 2.2], size: [1, 1], rotation: 0 },
+          tilemap: {
+            enabled: true,
+            objectId: 'grass_tile',
+            layer: 'Background',
+            tileSize: 1.0,
+            width: 4,
+            height: 2,
+            tiles: [0, 0, 0, 0, -1, -1, -1, -1],
+            generateColliders: true,
+            physicsLayer: 1,
+            layerMask: 0xFFFFFFFF,
+            sortOrder: -5,
+          },
+        },
+      },
       // Spring bounce pads
       makeBounce('bounce_left', [-2.6, -2.2], 21.0),
       makeBounce('bounce_right', [9.2, 1.9], 20.0),

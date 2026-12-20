@@ -233,8 +233,8 @@ def encode_png_rgba(width, height, rgba_bytes):
     "components": {
       "transform": { "position": [0, 0], "size": [1.0, 1.0], "rotation": 0 },
       "sprite": { "objectId": "hero", "frameIndex": 0, "layer": "Player" },
-      "animator": { "objectId": "hero", "clip": "idle", "speed": 1.0, "loop": true },
-      "collider": { "autoBounds": true, "isTrigger": false, "layer": 2, "mask": 4294967295 },
+      "animator": { "objectId": "hero", "defaultClip": "idle", "speed": 1.0, "loop": true },
+      "collider": { "autoBounds": true, "localSize": [1.0, 1.0], "localOffset": [0, 0], "isTrigger": false, "layer": 2, "layerMask": 4294967295 },
       "rigidbody": { "bodyType": "Dynamic", "drag": 2.0, "useGravity": true, "gravityScale": 2.0 },
       "controller": { "type": "platformer", "speed": 6.0, "jump": 18.0, "groundCategories": ["Ground", "Environment"] },
       "script": { "path": "scripts/player.py", "class": "Player" }
@@ -247,24 +247,24 @@ def encode_png_rgba(width, height, rgba_bytes):
 
 ## 5. Complete Component JSON Reference
 
-Every component goes inside `entity.components`:
+Every component goes inside `entity.components` (exact field names verified against `serialization/sceneserializer.cpp`):
 
 | Component Key | Exact JSON Fields | Notes |
 |---|---|---|
-| `transform` | `{ "position": [x, y], "size": [w, h], "rotation": rad }` | Required on every entity. |
-| `sprite` | `{ "objectId": "hero", "frameIndex": 0, "layer": "Background" \| "Objects" \| "Player" \| "Foreground", "flipX": false, "flipY": false, "tint": [r,g,b,a] }` | `objectId` matches `objects/<id>.objasset`. |
-| `animator` | `{ "objectId": "hero", "clip": "idle", "speed": 1.0, "loop": true }` | Plays clips from `animations/<id>.anim`. |
-| `collider` | `{ "autoBounds": true, "size": [w, h], "offset": [ox, oy], "isTrigger": false, "layer": 0, "mask": 4294967295 }` | Default physics layers: `0=Default, 1=Ground, 2=Player, 3=Enemy, 4=Projectile, 5=Trigger, 6=FX, 7=Water`. |
+| `transform` | `{ "position": [x, y], "localPosition": [x, y], "size": [w, h], "rotation": rad }` | Required on every entity. |
+| `sprite` | `{ "objectId": "hero", "frameIndex": 0, "layer": "Background" \| "Foreground" \| "Player" \| "UI" }` | `objectId` matches `objects/<id>.objasset`. Default layer is `"Foreground"`. |
+| `animator` | `{ "objectId": "hero", "defaultClip": "idle", "speed": 1.0, "loop": true }` | Plays `defaultClip` from `animations/<id>.anim`. |
+| `collider` | `{ "enabled": true, "autoBounds": true, "localSize": [w, h], "localOffset": [ox, oy], "isTrigger": false, "layer": 0, "layerMask": 4294967295 }` | Default physics layers: `0=Default, 1=Ground, 2=Player, 3=Enemy, 4=Projectile, 5=Trigger, 6=FX, 7=Water`. |
 | `rigidbody` | `{ "bodyType": "Static" \| "Kinematic" \| "Dynamic", "mass": 1.0, "drag": 2.0, "elasticity": 0.0, "useGravity": true, "gravityScale": 1.0 }` | Players & movable objects use `"Dynamic"`; bullets/platforms use `"Kinematic"`. |
-| `controller` | **Platformer:** `{ "type": "platformer", "speed": 6.5, "jump": 18.0, "fallGravity": 1.6, "coyoteTime": 0.08, "airControl": 0.85, "groundCategories": ["Ground", "Environment"] }`<br>**Top-Down:** `{ "type": "topdown", "speed": 7.5, "acceleration": 35.0, "drag": 10.0 }`<br>**Car:** `{ "type": "car", "speed": 12.0, "acceleration": 18.0, "turnSpeed": 3.2, "drift": 0.92 }`<br>**Space:** `{ "type": "space", "thrust": 16.0, "maxSpeed": 12.0, "turnSpeed": 3.8, "drag": 0.6 }` | Predicted at 0 ms on the client! |
-| `effector` | `{ "enabled": true, "mode": "bounce" \| "impulse" \| "force" \| "radial" \| "drag", "direction": [0, 1], "strength": 21.0, "preservePerpendicular": true }` | Attach alongside `collider: { isTrigger: true }`. **0 ms predicted** on client + server! Use for trampolines, nitro pads, wind tunnels, gravity wells (negative `radial` strength), mud/ice. |
-| `mover` | `{ "enabled": true, "mode": "pingpong" \| "loop" \| "once", "speed": 2.5, "pauseDuration": 0.2, "waypoints": [[0,0], [4,0]] }` | Waypoints are **relative offsets** from initial `transform.position`. Attach to `Kinematic` rigidbody platforms for **0 ms predicted** carry physics! |
+| `controller` | **Platformer:** `{ "type": "platformer", "speed": 6.5, "jump": 18.0, "fallGravity": 1.6, "maxFallSpeed": 28.0, "coyoteTime": 0.08, "airControl": 0.85, "groundCheckDist": 0.12, "groundCategories": ["Ground", "Environment"] }`<br>**Top-Down:** `{ "type": "topdown", "speed": 7.5, "acceleration": 35.0, "damping": 10.0 }`<br>**Car:** `{ "type": "car", "speed": 12.0, "acceleration": 18.0, "damping": 5.0, "turnSpeed": 3.2, "grip": 6.0, "brakeForce": 20.0, "reverseFactor": 0.5, "minSteerSpeed": 0.5 }`<br>**Spaceship:** `{ "type": "spaceship", "speed": 12.0, "acceleration": 16.0, "damping": 0.6, "turnSpeed": 3.8 }` | Predicted at 0 ms on the client! (`"spaceship"`, not `"space"`). |
+| `effector` | `{ "enabled": true, "mode": "bounce" \| "impulse" \| "force" \| "radial" \| "surface", "direction": [0, 1], "strength": 21.0, "preservePerpendicular": true, "layerMask": 4294967295 }` | Attach alongside `collider: { isTrigger: true }`. **0 ms predicted** on client + server! Use `"bounce"` for trampolines, `"impulse"` for nitro pads, `"force"` for wind tunnels, `"radial"` for shockwaves/gravity wells (negative strength pulls), `"surface"` for ice/mud drag. |
+| `mover` | `{ "enabled": true, "mode": "pingpong" \| "linear" \| "orbit", "offset": [4.0, 0.0], "speed": 1.0, "phase": 0.0, "spinSpeed": 0.0, "carryBodies": true }` | `offset` is the half-travel vector (for `"pingpong"` / `"linear"`) or ellipse radii (for `"orbit"`) around initial `transform.position`. Attach to `Kinematic` rigidbody platforms for **0 ms predicted** carry physics! |
 | `tilemap` | `{ "enabled": true, "objectId": "grass_tile", "layer": "Background", "tileSize": 1.0, "width": 24, "height": 1, "tiles": [0, 0, ...], "generateColliders": true, "physicsLayer": 1, "layerMask": 4294967295, "sortOrder": -5 }` | `tiles` length = `width * height`, row-major from bottom-left `(row=0)` up; `-1` = empty, `>= 0` = spritesheet frame index. Solid tiles **auto-merge** into minimal box colliders (supports `OnCollisionEnter`, `raycast`, `box_cast`, `circle_cast`, `overlap_box`). |
 | `parallax` | `{ "enabled": true, "factor": [0.3, 0.15], "repeatX": true, "repeatY": false, "autoScroll": [-0.3, 0], "sortOrder": -50 }` | Attach alongside `sprite`. Use `factor: [1, 1]` + `repeatX: true, repeatY: true` for crisp tiled floors/decks; `factor < 1` for distant sky/starfields. |
 | `light2d` | `{ "enabled": true, "color": [1.0, 0.85, 0.45], "intensity": 1.5, "radius": 6.0, "falloff": 1.5, "innerAngleDeg": 360, "outerAngleDeg": 360, "flicker": 0.05, "glow": 0.25, "localOffset": [0, 0] }` | Up to 32 simultaneous GPU lights. Use `outerAngleDeg < 360` for spotlights/headlights (aligned with entity rotation). |
 | `particles` | `{ "enabled": true, "emitting": true, "emitRate": 14, "burstCount": 20, "burstOnStart": false, "lifetimeMin": 0.3, "lifetimeMax": 0.7, "speedMin": 0.8, "speedMax": 2.5, "angleDeg": 90, "spreadDeg": 45, "gravity": -3.0, "drag": 0.5, "sizeStart": 0.2, "sizeEnd": 0.02, "colorStart": [1,0.85,0.3,1], "colorEnd": [1,0.3,0.1,0], "shape": "circle" \| "square" \| "spark", "additive": true, "localOffset": [0, 0], "spawnRadius": 0.2 }` | GPU-batched client-side emitter. Trigger extra bursts from Python via `entity.burst_particles(count)`. |
 | `audioSource` | `{ "enabled": true, "clip": "hum", "bus": "sfx" \| "music", "volume": 0.6, "pitch": 1.0, "loop": true, "playOnStart": true, "spatial": true, "maxDistance": 18.0 }` | Clip name matches `audio/<clip>.wav` (stem without extension). |
-| `raycasts` | `[ { "name": "sight", "originOffset": [0, 0], "direction": [1, 0], "length": 8.0, "hitTriggers": false, "layerMask": 4294967295 } ]` | Bind in Python via `sight: shawnty.Raycast = "sight"` or `entity.get_raycast("sight")`. |
+| `raycasts` | `[ { "name": "sight", "offset": [0, 0], "direction": [1, 0], "length": 8.0, "rotateWithEntity": true, "hitTriggers": false, "enabled": true, "layerMask": 4294967295 } ]` | Bind in Python via `sight: shawnty.Raycast = "sight"` or `entity.get_raycast("sight")`. |
 | `script` / `scripts` | Single: `{ "path": "scripts/foo.py", "class": "Foo", "properties": { "speed": 5.0 } }`<br>Multiple: `[ { "path": "...", "class": "...", "properties": {} } ]` | Multiple scripts per entity are supported via `scripts: [...]`. |
 
 ---
@@ -317,10 +317,11 @@ class MyBehavior:
 ### 6.2 `shawnty` Module Functions
 ```python
 # Entities & Prefabs
-shawnty.spawn(prefab_name: str, position: Vec2) -> Entity
-shawnty.create_entity(name: str, position=Vec2(0,0), size=Vec2(1,1), category="Environment", collider="none"|"solid"|"trigger", body="none"|"static"|"kinematic"|"dynamic", sprite="") -> Entity
+shawnty.spawn(prefab_name: str, position: Vec2 = Vec2(0,0)) -> Entity
+shawnty.create_entity(name: str, position=Vec2(0,0), size=Vec2(1,1), sprite="", category="Environment", layer="Foreground", collider="", body="", gravity=False, script="", script_class="", properties={}) -> Entity
+# collider: "" | "solid" | "trigger"  ;  body: "" | "static" | "kinematic" | "dynamic"
 shawnty.find(name: str) -> Entity | None
-shawnty.find_all(category: str = "") -> list[Entity]
+shawnty.find_all(name: str | None = None, category: str | None = None) -> list[Entity]
 shawnty.get_players() -> list[Entity]
 shawnty.is_server() -> bool
 
@@ -334,8 +335,8 @@ shawnty.overlap_box(center: Vec2, size: Vec2) -> list[Entity]
 shawnty.time() -> float
 shawnty.after(seconds: float, callback) -> int       # One-shot timer
 shawnty.every(seconds: float, callback) -> int       # Repeating timer
-shawnty.cancel_timer(timer_id: int) -> None
-shawnty.load_scene(scene_name: str) -> None          # e.g. "level2" (without .scene)
+shawnty.cancel(timer_id: int) -> None                # Cancel an after()/every() timer
+shawnty.change_scene(scene_path: str) -> None        # Project-relative path, e.g. "scenes/level2.scene"
 
 # HUD Text (pass player=entity for one client, or player=None for everyone)
 shawnty.set_hud(key: str, text: str, x=24.0, y=24.0, color=(1.0, 1.0, 1.0), player=None)
@@ -363,13 +364,13 @@ shawnty.set_ambient_light(color=(0.28, 0.32, 0.44), intensity=0.4, enabled=True,
 ### 6.3 Entity & Component Proxies
 - **`Entity`**: `.get_name()`, `.get_id()`, `.is_alive()`, `.get_category()`, `.position` (Vec2), `.destroy()`, `.get_script(class_name="")`, `.get_scripts()`, `.get_input()`, `.burst_particles(count=0, player=None)`, plus getters/adders:
   - `.get_transform()` → `.position`, `.size`, `.rotation`, `.local_position`, `.get_world_position()`
-  - `.get_rigidbody()` → `.velocity`, `.mass`, `.drag`, `.use_gravity`, `.gravity_scale`, `.add_force(v)`, `.apply_impulse(v)`
-  - `.get_collider()` → `.size`, `.offset`, `.is_trigger`, `.layer`, `.mask`
-  - `.get_sprite()` → `.object_id`, `.frame_index`, `.flip_x`, `.flip_y`
-  - `.get_animator()` → `.play(clip, loop=True)`, `.stop()`, `.has_animation(clip)`, `.set_speed(s)`, `.speed`
-  - `.get_controller()` → `.speed`, `.jump`
-  - `.get_effector()` / `.add_effector(mode, direction=Vec2(0,1), strength=15.0, preserve_perpendicular=True, enabled=True)` / `.remove_effector()`
-  - `.get_mover()` / `.add_mover(waypoints, speed=2.0, mode="pingpong", pause=0.0, enabled=True)` / `.remove_mover()`
+  - `.get_rigidbody()` → `.velocity`, `.mass`, `.drag` / `.damping`, `.elasticity`, `.use_gravity`, `.gravity_scale`, `.add_force(v)`, `.apply_impulse(v)`
+  - `.get_collider()` → `.is_trigger`, `.layer`, `.layer_mask`
+  - `.get_sprite()` → `.object_id`, `.frame`, `.layer`
+  - `.get_animator()` → `.play(clip_name, loop=True)`, `.stop()`, `.has_animation(clip_name)`, `.is_playing`, `.set_speed(speed)`
+  - `.get_controller()` → `.type`, `.speed`, `.jump`, `.acceleration`, `.damping`, `.turn_speed`, `.grip`, `.brake_force`, `.min_steer_speed`, `.max_fall_speed`
+  - `.get_effector()` / `.add_effector(mode="bounce", direction=Vec2(0,1), strength=21.0, preserve_perpendicular=True, layer_mask=0xFFFFFFFF, enabled=True)` / `.remove_effector()` (`mode`: `"bounce" | "impulse" | "force" | "radial" | "surface"`)
+  - `.get_mover()` / `.add_mover(mode="pingpong", offset=Vec2(4,0), speed=1.0, phase=0.0, spin_speed=0.0, carry_bodies=True, enabled=True)` / `.remove_mover()` (`mode`: `"pingpong" | "linear" | "orbit"`)
   - `.get_raycast(name="")` / `.get_raycasts()` → `.cast()`, `.is_colliding()`, `.get_collider()`, `.get_point()`, `.get_normal()`, `.get_distance()`
   - `.get_audio_source()` / `.add_audio_source(...)` / `.remove_audio_source()`
   - `.get_particles()` / `.add_particles(...)` / `.remove_particles()`

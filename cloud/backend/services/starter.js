@@ -899,6 +899,7 @@ class Player:
     def OnStart(self, entity, input):
         self.hp = self.max_hp
         self.score = 0
+        self.active_orbs = set()
         self._update_hud(entity)
 
     def add_score(self, entity, points):
@@ -925,11 +926,18 @@ class Player:
             if direction.length() < 0.01:
                 direction = shawnty.Vec2(0.0, 1.0)
             orb = shawnty.spawn(self.bullet_prefab, entity.position + direction * 1.0)
+            orb_id = orb.get_id()
+            self.active_orbs.add(orb_id)
             rb = orb.get_rigidbody()
             if rb:
                 rb.velocity = direction * self.bullet_speed
             shawnty.play_sound("laser", volume=0.65, entity=entity)
-            shawnty.after(self.bullet_lifetime, orb.destroy)
+            shawnty.camera_shake(0.08, 0.08, player=entity)
+            def _expire(o=orb, oid=orb_id):
+                self.active_orbs.discard(oid)
+                if o.is_alive():
+                    o.destroy()
+            shawnty.after(self.bullet_lifetime, _expire)
 `;
 
 const TOPDOWN_DRONE_SCRIPT = `"""Orbiting target drone that takes plasma hits, awards score, and respawns."""
@@ -957,23 +965,32 @@ class TargetDrone:
         y = self.center.y + math.sin(self.angle) * (self.orbit_radius * 0.65)
         entity.position = shawnty.Vec2(x, y)
 
+    def _find_shooter(self, projectile_id):
+        for pl in shawnty.get_players():
+            sc = pl.get_script("Player")
+            if sc and hasattr(sc, "active_orbs") and projectile_id in sc.active_orbs:
+                sc.active_orbs.discard(projectile_id)
+                return pl, sc
+        return None, None
+
     def OnTriggerEnter(self, entity, other, input):
         if self.dead or other.get_category() != "Projectile":
             return
+        shooter, shooter_sc = self._find_shooter(other.get_id())
         other.destroy()
         self.current_hp -= 1
         shawnty.play_sound("hit", volume=0.75, entity=entity)
-        shawnty.camera_shake(0.2, 0.14)
+        if shooter is not None:
+            shawnty.camera_shake(0.2, 0.14, player=shooter)
         shawnty.emit_particles(entity.position, count=12, color=(0.48, 0.85, 1.0, 1.0), color_end=(1.0, 0.35, 0.25, 0.0), speed=4.2, spread=360.0, gravity=0.0, shape="spark")
         if self.current_hp <= 0:
-            shawnty.camera_shake(0.55, 0.3)
+            if shooter is not None:
+                shawnty.camera_shake(0.55, 0.3, player=shooter)
             shawnty.emit_particles(entity.position, count=28, color=(1.0, 0.75, 0.25, 1.0), color_end=(1.0, 0.2, 0.1, 0.0), speed=6.0, spread=360.0, gravity=0.0, size=0.3, lifetime=0.6, shape="circle")
             self.dead = True
             entity.position = shawnty.Vec2(self.center.x, 9999.0)
-            for pl in shawnty.get_players():
-                sc = pl.get_script("Player")
-                if sc and hasattr(sc, "add_score"):
-                    sc.add_score(pl, 25)
+            if shooter is not None and shooter_sc and hasattr(shooter_sc, "add_score"):
+                shooter_sc.add_score(shooter, 25)
             shawnty.after(self.respawn_time, lambda: self._respawn(entity))
 
     def _respawn(self, entity):

@@ -612,10 +612,17 @@ static void TestFuzz(int port, int rounds)
             client2Net.Init();
             ContentClient content2(root + "/cache2");
             bool p2Ready = false;
+            int c1CameraEffects = 0;
+            int c2CameraEffects = 0;
+            clientControl.OnCameraEffectCallback = [&](const CameraEffectPacket&) { ++c1CameraEffects; };
             client2Net.OnConnected = [&] { content2.OnConnected(client2Net); };
             content2.OnContent = [&](const std::string&) { content2.SendReady(client2Net); p2Ready = true; };
             client2Net.SetPacketCallback([&](ENetPeer*, void* d, size_t n) {
-                content2.OnPacket(client2Net, d, n);
+                if (content2.OnPacket(client2Net, d, n)) return;
+                if (n >= sizeof(CameraEffectPacket) &&
+                    static_cast<PacketType>(static_cast<const uint8_t*>(d)[0]) == PacketType::CameraEffect) {
+                    ++c2CameraEffects;
+                }
             });
             client2Net.Connect("127.0.0.1", port);
 
@@ -693,7 +700,23 @@ static void TestFuzz(int port, int rounds)
                 CHECK(peakSpeed < truePeakSpeed * 1.15f + 0.35f, "remote player sped up too fast (%.2f u/s vs %.2f)", peakSpeed, truePeakSpeed);
                 CHECK(overshoot < 0.02f, "remote player overshot stop position by %.3f units", overshoot);
                 CHECK(finalErr < 0.02f, "remote player failed to settle at stop position (err=%.3f)", finalErr);
+
+                // Per-player camera shake isolation: targeting P1 must only shake P1, targeting P2 only P2
+                CameraEffectPacket shakePkt{};
+                shakePkt.action = static_cast<uint8_t>(CameraEffectAction::Shake);
+                shakePkt.p0 = 0.4f;
+                shakePkt.p1 = 0.2f;
+                shakePkt.p2 = 28.0f;
+                serverControl.SendCameraEffect(shakePkt, serverP1);
+                stepWithP2(10);
+                CHECK(c1CameraEffects == 1 && c2CameraEffects == 0,
+                      "targeted camera_shake(P1) leaked: c1=%d c2=%d", c1CameraEffects, c2CameraEffects);
+                serverControl.SendCameraEffect(shakePkt, sP2);
+                stepWithP2(10);
+                CHECK(c1CameraEffects == 1 && c2CameraEffects == 1,
+                      "targeted camera_shake(P2) leaked: c1=%d c2=%d", c1CameraEffects, c2CameraEffects);
             }
+            clientControl.OnCameraEffectCallback = nullptr;
             client2Net.Shutdown();
             stepWithP2(15);
         }

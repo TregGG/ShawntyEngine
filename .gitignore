@@ -35,3 +35,5 @@ cloud/backend/.dev-jwt-secret
 release/
 production/
 asan/
+games/
+*.spack

@@ -517,7 +517,7 @@ class BridgeSwitch:
     title: 'Audio Source',
     subtitle: 'Play sound effects (.wav, .mp3, .flac) and looping background music on clients',
     summary: 'Attach an Audio Source to any entity for looping background music, ambient world audio, or entity-linked sound effects. Upload .wav, .mp3, or .flac clips into the Audio folder, preview them right in the browser, or trigger synced audio anytime from Python via shawnty.play_sound() and shawnty.play_music().',
-    seeAlso: ['api-module', 'api-entity'],
+    seeAlso: ['api-shawnty', 'api-entity'],
     properties: [
       { name: 'Clip', py: 'src.clip', type: 'str', desc: 'Audio filename or stem from the project Audio folder (e.g. "coin" or "bgm.mp3").' },
       { name: 'Bus', py: 'src.bus', type: '"sfx" | "music"', desc: 'Routes volume through the client Pause Menu SFX or Music slider.' },
@@ -2348,9 +2348,9 @@ class Weapon:
     id: 'guide-platformer',
     category: 'guide',
     title: 'Recipe: Tune a Snappy Platformer',
-    subtitle: 'Ground categories, Coyote Time, and Fall Gravity',
-    summary: 'Open your Player prefab (top of Hierarchy → Edit), select the Controller component, and set Mode to Platformer. Tag your floors with category "Ground", then pick Ground under What is Ground so players cannot wall-jump off enemies or props.',
-    seeAlso: ['comp-controller', 'comp-rigidbody', 'comp-collider'],
+    subtitle: 'Tilemaps, Coyote Time, Fall Gravity, Camera Bounds & Game Juice',
+    summary: 'Paint crisp non-stretched floors using the Tilemap component (with Auto-Merged Colliders so players never snag on tile seams), set Main Camera Follow + Deadzone + World Bounds, and tune Coyote Time & Fall Gravity in the Player prefab.',
+    seeAlso: ['comp-tilemap', 'comp-controller', 'comp-camera-spawn', 'guide-juice'],
     examples: [
       {
         title: 'Recommended platformer numbers',
@@ -2367,9 +2367,9 @@ class Weapon:
     id: 'guide-car',
     category: 'guide',
     title: 'Recipe: 2D Top-Down Car with Nitro',
-    subtitle: 'Car Controller + live Shift boost + speed HUD',
-    summary: 'Set Player prefab Controller Mode to Car / 2D Vehicle, turn off Use Gravity on RigidBody, and attach this short script for Shift nitro and a live speedometer HUD.',
-    seeAlso: ['comp-controller', 'api-shawnty', 'guide-hud'],
+    subtitle: 'Car Controller + Shift boost + SFX, particles & screen shake',
+    summary: 'Set Player prefab Controller Mode to Car / 2D Vehicle, paint track barriers with a Tilemap component, and combine Shift nitro with shawnty.play_sound(), shawnty.emit_particles(), and shawnty.camera_shake().',
+    seeAlso: ['comp-controller', 'comp-tilemap', 'guide-juice', 'guide-hud'],
     examples: [
       {
         title: 'car_nitro.py',
@@ -2515,6 +2515,98 @@ class RepulsorAbility:
             # Positive strength pushes outward; negative strength pulls inward like a black hole
             zone.add_effector(mode="radial", strength=45.0)
             shawnty.after(0.35, lambda: zone.is_alive() and zone.destroy())`,
+      },
+    ],
+  },
+  {
+    id: 'guide-juice',
+    category: 'guide',
+    title: 'Recipe: Game Juice (Audio, Particles & Screen Shake)',
+    subtitle: 'Sync sound effects, GPU particle bursts & trauma shake to every player',
+    summary: 'Combine shawnty.play_sound(), shawnty.emit_particles() / entity.burst_particles(), and shawnty.camera_shake() on hits, pickups, boosts, and checkpoints. Pass player=other to target a single client, or entity=entity for spatial falloff across all nearby clients.',
+    seeAlso: ['comp-audio', 'comp-particles', 'comp-camera-spawn', 'api-shawnty'],
+    examples: [
+      {
+        title: 'Pickup & impact feedback in Python',
+        code: `import shawnty
+
+class JuicyPickup:
+    def OnTriggerEnter(self, entity, other, input):
+        if other.get_category() != "Player":
+            return
+        # Spatial SFX heard by nearby players
+        shawnty.play_sound("coin", volume=0.8, entity=entity)
+        # GPU spark burst at the pickup's world position
+        shawnty.emit_particles(
+            entity.position,
+            count=18,
+            color=(1.0, 0.92, 0.35, 1.0),
+            color_end=(1.0, 0.45, 0.1, 0.0),
+            speed=4.2,
+            spread=360.0,
+            shape="spark",
+        )
+        # Subtle trauma shake only for the player who grabbed it
+        shawnty.camera_shake(0.22, 0.16, player=other)
+        entity.destroy()`,
+      },
+    ],
+  },
+  {
+    id: 'guide-atmosphere',
+    category: 'guide',
+    title: 'Recipe: Parallax Depth & Dynamic 2D Lighting',
+    subtitle: 'Seamless scrolling backdrops, ambient mood tint & pulsing Point/Spot lights',
+    summary: 'Attach a Parallax component to sky, starfield, or floor deck entities (with scrollFactor < 1.0 for depth or 1.0 + Repeat X/Y for endless tiled floors). Set Scene Ambient Light in the Inspector, then attach Light2D components to torches, headlights, crystals, and hazards — or animate them dynamically from Python.',
+    seeAlso: ['comp-parallax', 'comp-light2d', 'api-light2d', 'api-parallax'],
+    examples: [
+      {
+        title: 'Flickering torch & dynamic day/night shift',
+        code: `import math
+import shawnty
+
+class FlickeringTorch:
+    base_intensity = 1.4
+    base_radius = 6.5
+
+    def OnUpdate(self, entity, dt, input):
+        light = entity.get_light()
+        if light:
+            t = shawnty.time()
+            flicker = 0.12 * math.sin(t * 14.0) + 0.06 * math.cos(t * 23.0)
+            light.intensity = self.base_intensity + flicker
+            light.radius = self.base_radius + flicker * 0.8
+
+# Tip: Dim or shift the whole scene from any manager script:
+# shawnty.set_ambient_light(0.18, 0.22, 0.38, 1.0)`,
+      },
+    ],
+  },
+  {
+    id: 'guide-tilemap',
+    category: 'guide',
+    title: 'Recipe: Tilemaps, Auto-Merged Colliders & Destructible Blocks',
+    subtitle: 'Crisp non-stretched worlds painted in the Viewport and mutated live at runtime',
+    summary: 'Add a Tilemap component to any entity to paint crisp repeating tiles without texture stretching. Solid tiles automatically greedily merge into minimal box colliders — preventing seam snags while supporting OnCollisionEnter, raycasts, circle casts, and overlap_box queries. Scripts can also break or place tiles live with tm.set_tile(col, row, id).',
+    seeAlso: ['comp-tilemap', 'api-tilemap', 'comp-collider', 'guide-platformer'],
+    examples: [
+      {
+        title: 'Breakable brick blocks when hit by a projectile',
+        code: `import shawnty
+
+class BreakableWall:
+    def OnCollisionEnter(self, entity, other, input):
+        if other.get_category() != "Projectile":
+            return
+        tm = entity.get_tilemap()
+        if not tm:
+            return
+        col, row = tm.world_to_cell(other.position)
+        if tm.get_tile(col, row) != 0:
+            tm.set_tile(col, row, 0)  # Clears tile & rebuilds merged colliders
+            shawnty.play_sound("hit", volume=0.75, entity=other)
+            shawnty.emit_particles(other.position, count=14, speed=4.0, spread=360.0)
+            other.destroy()`,
       },
     ],
   },

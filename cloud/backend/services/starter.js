@@ -148,7 +148,27 @@ function platformerScene() {
     settings: { playerPrefab: 'player', spawnPosition: [-4.5, -1.2] },
     entities: [
       // Index 0 & 1 intentionally stay Floor (top y=-2.5) + Moving Platform (compat with server & API tests)
-      makeSolidTile('floor', 'Floor', [0, -3], [24, 1], 'grass_tile', 'Ground', 'Background'),
+      {
+        editorId: 'floor',
+        name: 'Floor',
+        category: 'Ground',
+        components: {
+          transform: { position: [-12, -3.5], size: [1, 1], rotation: 0 },
+          tilemap: {
+            enabled: true,
+            objectId: 'grass_tile',
+            layer: 'Background',
+            tileSize: 1.0,
+            width: 24,
+            height: 1,
+            tiles: new Array(24).fill(0),
+            generateColliders: true,
+            physicsLayer: 1,
+            layerMask: 0xFFFFFFFF,
+            sortOrder: -6,
+          },
+        },
+      },
       {
         editorId: 'platform',
         name: 'Moving Platform',
@@ -162,10 +182,46 @@ function platformerScene() {
           script: { path: 'scripts/mover.py', class: 'Mover', properties: {} },
         },
       },
-      // Stepped world ledges (x = -8 column stays clear for Physics API tests)
-      makeSolidTile('ledge_left', 'Left Ledge', [-5.4, -0.4], [3.2, 0.8], 'grass_tile', 'Ground', 'Background'),
-      makeSolidTile('ledge_right', 'Right Ledge', [8, 1.2], [4.5, 0.9], 'grass_tile', 'Ground', 'Background'),
-      makeSolidTile('ledge_summit', 'Summit Ledge', [1.5, 4.2], [5.5, 0.9], 'grass_tile', 'Ground', 'Background'),
+      // Crisp auto-merged Tilemap ledges (x = -8 column stays clear for Physics API tests)
+      {
+        editorId: 'ledge_left',
+        name: 'Left Ledge',
+        category: 'Ground',
+        components: {
+          transform: { position: [-7.0, -0.8], size: [1, 1], rotation: 0 },
+          tilemap: {
+            enabled: true, objectId: 'grass_tile', layer: 'Background', tileSize: 1.0,
+            width: 3, height: 1, tiles: [0, 0, 0],
+            generateColliders: true, physicsLayer: 1, layerMask: 0xFFFFFFFF, sortOrder: -5,
+          },
+        },
+      },
+      {
+        editorId: 'ledge_right',
+        name: 'Right Ledge',
+        category: 'Ground',
+        components: {
+          transform: { position: [6.0, 0.8], size: [1, 1], rotation: 0 },
+          tilemap: {
+            enabled: true, objectId: 'grass_tile', layer: 'Background', tileSize: 1.0,
+            width: 5, height: 1, tiles: [0, 0, 0, 0, 0],
+            generateColliders: true, physicsLayer: 1, layerMask: 0xFFFFFFFF, sortOrder: -5,
+          },
+        },
+      },
+      {
+        editorId: 'ledge_summit',
+        name: 'Summit Ledge',
+        category: 'Ground',
+        components: {
+          transform: { position: [-1.0, 3.7], size: [1, 1], rotation: 0 },
+          tilemap: {
+            enabled: true, objectId: 'grass_tile', layer: 'Background', tileSize: 1.0,
+            width: 6, height: 1, tiles: [0, 0, 0, 0, 0, 0],
+            generateColliders: true, physicsLayer: 1, layerMask: 0xFFFFFFFF, sortOrder: -5,
+          },
+        },
+      },
       // Crisp Tilemap showcase platform (auto-merges 4 tiles into 1 solid Ground collider with zero seams)
       {
         editorId: 'tiled_alcove',
@@ -190,7 +246,7 @@ function platformerScene() {
       },
       // Spring bounce pads
       makeBounce('bounce_left', [-2.6, -2.2], 21.0),
-      makeBounce('bounce_right', [9.2, 1.9], 20.0),
+      makeBounce('bounce_right', [9.2, 2.1], 20.0),
       // Hazard spikes on floor
       {
         editorId: 'spikes_mid',
@@ -251,8 +307,24 @@ function carScene() {
       animator: makeAnim('boost_pad', 1.0),
       collider: { autoBounds: true, isTrigger: true },
       effector: { enabled: true, mode: 'impulse', direction: [dirX, dirY], strength: 22.0, preservePerpendicular: true },
+      particles: {
+        enabled: true, emitting: true, emitRate: 14, burstCount: 16, burstOnStart: false,
+        lifetimeMin: 0.2, lifetimeMax: 0.45, speedMin: 1.0, speedMax: 2.8,
+        angleDeg: Math.round((Math.atan2(dirY, dirX) * 180) / Math.PI), spreadDeg: 40,
+        gravity: 0, drag: 2.0, sizeStart: 0.18, sizeEnd: 0.02,
+        colorStart: [0.35, 0.88, 1.0, 0.9], colorEnd: [0.2, 0.4, 1.0, 0],
+        shape: 'spark', additive: true, localOffset: [0, 0], spawnRadius: 0.4,
+      },
     },
   });
+
+  const trackW = 28, trackH = 19;
+  const trackTiles = new Array(trackW * trackH).fill(-1);
+  for (let c = 0; c < trackW; c++) { trackTiles[c] = 0; trackTiles[(trackH - 1) * trackW + c] = 0; }
+  for (let r = 0; r < trackH; r++) { trackTiles[r * trackW] = 0; trackTiles[r * trackW + (trackW - 1)] = 0; }
+  for (let r = 7; r <= 11; r++) {
+    for (let c = 8; c <= 19; c++) trackTiles[r * trackW + c] = 0;
+  }
 
   const makeCone = (id, pos) => ({
     editorId: id,
@@ -281,14 +353,27 @@ function carScene() {
     },
     settings: { playerPrefab: 'player', spawnPosition: [0, -5.2] },
     entities: [
-      makeBackdrop('track_asphalt', 'Track Surface', [0, 0], [28, 18], 'asphalt_tile'),
-      // Outer red/white motorsport barriers
-      makeSolidTile('wall_north', 'North Barrier', [0, 9], [28, 1.1], 'track_barrier', 'Environment', 'Foreground'),
-      makeSolidTile('wall_south', 'South Barrier', [0, -9], [28, 1.1], 'track_barrier', 'Environment', 'Foreground'),
-      makeSolidTile('wall_west', 'West Barrier', [-13.5, 0], [1.1, 17], 'track_barrier', 'Environment', 'Foreground'),
-      makeSolidTile('wall_east', 'East Barrier', [13.5, 0], [1.1, 17], 'track_barrier', 'Environment', 'Foreground'),
-      // Center island chicane
-      makeSolidTile('center_island', 'Center Island', [0, 0], [11.5, 4.4], 'track_barrier', 'Environment', 'Foreground'),
+      {
+        ...makeBackdrop('track_asphalt', 'Track Surface', [0, 0], [2, 2], 'asphalt_tile'),
+        components: {
+          ...makeBackdrop('track_asphalt', 'Track Surface', [0, 0], [2, 2], 'asphalt_tile').components,
+          parallax: { enabled: true, factor: [1.0, 1.0], repeatX: true, repeatY: true, autoScroll: [0, 0], sortOrder: -20 },
+        },
+      },
+      // Crisp auto-merged motorsport barriers & center island (greedy-merges into 5 solid colliders)
+      {
+        editorId: 'track_barriers',
+        name: 'Track Barriers',
+        category: 'Environment',
+        components: {
+          transform: { position: [-14, -9.5], size: [1, 1], rotation: 0 },
+          tilemap: {
+            enabled: true, objectId: 'track_barrier', layer: 'Foreground', tileSize: 1.0,
+            width: trackW, height: trackH, tiles: trackTiles,
+            generateColliders: true, physicsLayer: 1, layerMask: 0xFFFFFFFF, sortOrder: 0,
+          },
+        },
+      },
       // Checkered start / finish line trigger on south straight
       {
         editorId: 'finish_line',
@@ -356,6 +441,11 @@ function topdownScene() {
     },
   });
 
+  const arenaW = 23, arenaH = 17;
+  const arenaTiles = new Array(arenaW * arenaH).fill(-1);
+  for (let c = 0; c < arenaW; c++) { arenaTiles[c] = 0; arenaTiles[(arenaH - 1) * arenaW + c] = 0; }
+  for (let r = 0; r < arenaH; r++) { arenaTiles[r * arenaW] = 0; arenaTiles[r * arenaW + (arenaW - 1)] = 0; }
+
   return JSON.stringify({
     camera: {
       position: [0, 0],
@@ -372,11 +462,26 @@ function topdownScene() {
     lighting: { enabled: true, ambientColor: [0.55, 0.62, 0.74], ambientIntensity: 0.68 },
     settings: { playerPrefab: 'player', spawnPosition: [0, -4.5] },
     entities: [
-      makeBackdrop('arena_deck', 'Arena Deck', [0, 0], [22, 16], 'arena_floor'),
-      makeSolidTile('wall_north', 'North Bulkhead', [0, 8], [22, 1], 'arena_wall', 'Environment', 'Foreground'),
-      makeSolidTile('wall_south', 'South Bulkhead', [0, -8], [22, 1], 'arena_wall', 'Environment', 'Foreground'),
-      makeSolidTile('wall_west', 'West Bulkhead', [-11, 0], [1, 15], 'arena_wall', 'Environment', 'Foreground'),
-      makeSolidTile('wall_east', 'East Bulkhead', [11, 0], [1, 15], 'arena_wall', 'Environment', 'Foreground'),
+      {
+        ...makeBackdrop('arena_deck', 'Arena Deck', [0, 0], [2, 2], 'arena_floor'),
+        components: {
+          ...makeBackdrop('arena_deck', 'Arena Deck', [0, 0], [2, 2], 'arena_floor').components,
+          parallax: { enabled: true, factor: [1.0, 1.0], repeatX: true, repeatY: true, autoScroll: [0, 0], sortOrder: -20 },
+        },
+      },
+      {
+        editorId: 'arena_bulkheads',
+        name: 'Arena Bulkheads',
+        category: 'Environment',
+        components: {
+          transform: { position: [-11.5, -8.5], size: [1, 1], rotation: 0 },
+          tilemap: {
+            enabled: true, objectId: 'arena_wall', layer: 'Foreground', tileSize: 1.0,
+            width: arenaW, height: arenaH, tiles: arenaTiles,
+            generateColliders: true, physicsLayer: 1, layerMask: 0xFFFFFFFF, sortOrder: 0,
+          },
+        },
+      },
       // Symmetrical cover crates
       makeCrate('cover_nw', [-5.0, 2.5]),
       makeCrate('cover_ne', [5.0, 2.5]),
@@ -450,6 +555,11 @@ function spaceScene() {
     },
   });
 
+  const secW = 28, secH = 20;
+  const secTiles = new Array(secW * secH).fill(-1);
+  for (let c = 0; c < secW; c++) { secTiles[c] = 0; secTiles[(secH - 1) * secW + c] = 0; }
+  for (let r = 0; r < secH; r++) { secTiles[r * secW] = 0; secTiles[r * secW + (secW - 1)] = 0; }
+
   return JSON.stringify({
     camera: {
       position: [0, 0],
@@ -473,11 +583,20 @@ function spaceScene() {
           parallax: { enabled: true, factor: [0.35, 0.35], repeatX: true, repeatY: true, autoScroll: [-0.25, 0.0], sortOrder: -20 },
         },
       },
-      // Orbital perimeter bumpers
-      makeSolidTile('bound_n', 'North Sector Wall', [0, 9.5], [27, 0.9], 'station_wall', 'Environment', 'Foreground'),
-      makeSolidTile('bound_s', 'South Sector Wall', [0, -9.5], [27, 0.9], 'station_wall', 'Environment', 'Foreground'),
-      makeSolidTile('bound_w', 'West Sector Wall', [-13.5, 0], [0.9, 18.5], 'station_wall', 'Environment', 'Foreground'),
-      makeSolidTile('bound_e', 'East Sector Wall', [13.5, 0], [0.9, 18.5], 'station_wall', 'Environment', 'Foreground'),
+      // Crisp auto-merged orbital sector perimeter (greedy-merges into 4 solid colliders)
+      {
+        editorId: 'sector_perimeter',
+        name: 'Sector Perimeter',
+        category: 'Environment',
+        components: {
+          transform: { position: [-14, -10], size: [1, 1], rotation: 0 },
+          tilemap: {
+            enabled: true, objectId: 'station_wall', layer: 'Foreground', tileSize: 1.0,
+            width: secW, height: secH, tiles: secTiles,
+            generateColliders: true, physicsLayer: 1, layerMask: 0xFFFFFFFF, sortOrder: 0,
+          },
+        },
+      },
       // Drifting asteroids
       makeAsteroid('ast_1', [-6.5, 4.2], 2.1, 1.2, -0.6, 0.7),
       makeAsteroid('ast_2', [6.2, 3.8], 2.4, -0.9, -0.8, -0.5),
@@ -884,6 +1003,7 @@ class Medkit:
         if p and hasattr(p, "heal"):
             p.heal(other, self.heal)
         shawnty.play_sound("pickup", volume=0.8, player=other)
+        shawnty.emit_particles(entity.position, count=14, color=(0.35, 1.0, 0.55, 1.0), color_end=(0.2, 0.85, 0.45, 0.0), speed=3.0, spread=360.0, gravity=0.0, shape="circle")
         entity.position = shawnty.Vec2(self.home.x, 9999.0)
         shawnty.after(self.respawn_time, lambda: self._respawn(entity))
 
@@ -935,6 +1055,9 @@ class Starfighter:
                 rot = tr.rotation
                 fwd = shawnty.Vec2(-math.sin(rot), math.cos(rot))
                 rb.velocity = rb.velocity + fwd * self.dash_impulse
+            shawnty.play_sound("boost", volume=0.75, player=entity)
+            shawnty.camera_shake(0.28, 0.2, player=entity)
+            shawnty.emit_particles(entity.position, count=18, color=(0.7, 0.55, 1.0, 1.0), color_end=(0.25, 0.75, 1.0, 0.0), speed=4.2, spread=180.0, gravity=0.0, shape="spark")
             self._update_hud(entity, False)
             shawnty.after(self.dash_cooldown, lambda: entity.is_alive() and self._update_hud(entity, True))
 
@@ -949,6 +1072,7 @@ class Starfighter:
             rb = bolt.get_rigidbody()
             if rb:
                 rb.velocity = direction * self.laser_speed
+            shawnty.play_sound("laser", volume=0.6, entity=entity)
             shawnty.after(1.4, bolt.destroy)
 `;
 
@@ -1003,6 +1127,9 @@ class WarpCrystal:
         p = other.get_script("Starfighter")
         if p and hasattr(p, "add_score"):
             p.add_score(other, self.value)
+        shawnty.play_sound("pickup", volume=0.8, entity=entity)
+        shawnty.camera_shake(0.18, 0.14, player=other)
+        shawnty.emit_particles(entity.position, count=18, color=(0.82, 0.55, 1.0, 1.0), color_end=(0.35, 0.85, 1.0, 0.0), speed=3.8, spread=360.0, gravity=0.0, shape="spark")
         entity.position = shawnty.Vec2(self.home.x, 9999.0)
         shawnty.after(self.respawn_time, lambda: self._respawn(entity))
 

@@ -128,3 +128,14 @@ Attach an `EffectorComponent` alongside a `ColliderComponent` (typically `isTrig
 | `MoverComponent::Mode::PingPong` | `"pingpong"` | `anchor + offset * sin(t * speed + phase)` |
 | `MoverComponent::Mode::Linear` | `"linear"` | Constant-speed triangle back-and-forth between `anchor - offset` and `anchor + offset` |
 | `MoverComponent::Mode::Orbit` | `"orbit"` | `anchor + (offset.x * cos, offset.y * sin)` |
+
+---
+
+## 6. Tilemaps & Auto-Merged Colliders
+
+`TilemapComponent` automatically runs a greedy 2D rectangle-merging pass (`RebuildMergedColliders()`) to fuse neighboring solid tiles into the minimal set of seam-free AABB colliders. Merged tilemap colliders participate identically in:
+- `PhysicsSystem::Update()` and `StepBody()` (**0 ms client-side prediction & rollback parity**)
+- `CheckCollisions()` (`OnCollisionEnter` / `OnCollisionExit` Python callbacks)
+- `Raycast`, `BoxCast`, `CircleCast`, and `shawnty.overlap_box`
+
+See [`tilemaps.md`](./tilemaps.md) for the full JSON schema, Python `Tilemap` API, and Web Editor painting workflow.

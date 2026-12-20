@@ -1390,6 +1390,21 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             if (b.maxX > center.x - size.x / 2 && b.minX < center.x + size.x / 2 && b.maxY > center.y - size.y / 2 && b.minY < center.y + size.y / 2)
                 result.append(Handle(e));
         }
+        registry.ForEachAlive([&](EntityID e) {
+            if (!registry.HasComponent<TilemapComponent>(e) || !registry.HasComponent<TransformComponent>(e)) return;
+            const auto& tm = registry.GetComponent<TilemapComponent>(e);
+            if (!tm.enabled || !tm.generateColliders) return;
+            tm.RebuildMergedColliders();
+            const glm::vec2 origin = registry.GetComponent<TransformComponent>(e).GetWorldPosition();
+            for (const auto& rect : tm.mergedColliders) {
+                const auto b = TilemapComponent::RectToWorldAABB(rect, origin);
+                if (b.maxX > center.x - size.x / 2 && b.minX < center.x + size.x / 2 &&
+                    b.maxY > center.y - size.y / 2 && b.minY < center.y + size.y / 2) {
+                    result.append(Handle(e));
+                    break;
+                }
+            }
+        });
         return result;
     }, py::arg("center"), py::arg("size"));
 

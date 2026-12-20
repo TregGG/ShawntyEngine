@@ -1,56 +1,36 @@
-# ShawntyEngine Editor
+# ShawntyEngine Cloud Studio (Web Editor)
 
-The ShawntyEngine Editor is a powerful, web-based tool for designing levels, managing assets, and editing scenes in real-time. It separates the heavy UI framework from the C++ engine, relying on a modern **React + Vite** frontend and a **FastAPI (Python)** backend.
+The ShawntyEngine Web Studio is a browser-based 2D multiplayer game studio built with **React + Vite** (`cloud/frontend`) and a **Node.js + Express + Socket.IO + SQLite** backend (`cloud/backend`) that launches sandboxed C++ dedicated game servers on demand.
 
 ---
 
 ## 1. Architecture
 
-- **Frontend (React)**: Provides a dynamic, glassmorphic UI with drag-and-drop support, property inspectors, and live asset management.
-- **Backend (FastAPI)**: Serves as the bridge between the UI and the engine's local filesystem. It provides REST endpoints for asset CRUD operations and WebSockets for real-time state synchronization.
-- **Engine (C++)**: The engine uses `DataDrivenScene` to parse `.scene` JSON files. It can hot-reload scenes when the editor modifies the JSON files on disk.
+- **Frontend (`cloud/frontend`)**: Charcoal & Vermilion studio with a 2D Scene Viewport, Hierarchy, Component Inspector, Asset Browser, CodeMirror 6 Python editor with context-aware autocomplete & hover docs, Live Help drawer (`/docs`), and real-time multiplayer co-editing (drag locks & live cursors).
+- **Backend (`cloud/backend`)**: Manages user auth, collaborator invites & RBAC, project assets (`scenes/`, `prefabs/`, `scripts/`, `objects/`, `textures/`, `audio/`), `.spack` selective package export/import, and sandboxed C++ game server processes.
+- **Native Desktop Client (`bin/framework` / `production/framework`)**: Connects to any cloud or local server via room join link (`host:port/JOINCODE`), syncs project assets automatically, and includes an ESC Pause Menu with audio mixer & custom game keybinds.
 
 ---
 
-## 2. Setting Up the Editor
+## 2. Running Locally
 
-### Prerequisites
-- **Node.js** (v18+) and `npm`
-- **Python** (3.10+)
-
-### Starting the Backend
-The backend manages file I/O for the project directory (`test_compiled/`).
 ```bash
-cd editor/backend
-python3 -m venv venv
-source venv/bin/activate
-pip install fastapi uvicorn websockets
-python main.py
-```
-*The backend will run on `http://localhost:8000`.*
+# 1. Build the C++ engine/server binary
+make -j"$(nproc)"
 
-### Starting the Frontend
-```bash
-cd editor
-npm install
-npm run dev
+# 2. Build the frontend
+cd cloud/frontend && npm install && npm run build
+
+# 3. Start the cloud backend (serves both API and built frontend on http://localhost:3001)
+cd ../backend && npm install && GAME_SERVERS_ENABLED=true node server.js
 ```
-*The frontend will run on `http://localhost:5173`. Open this in your browser.*
 
 ---
 
-## 3. Core Features
+## 3. Studio Capabilities
 
-### Scene Editing
-- **Hierarchy Panel**: View and manage all entities in the current `.scene` file.
-- **Inspector Panel**: Select an entity to modify its `Transform`, `Sprite`, `RigidBody`, and attached Python `Scripts`. Changes are saved immediately to the JSON file.
-
-### Asset Management
-The editor provides full CRUD support for the engine's custom asset formats:
-- **Textures (`.tga`, `.png`)**: Upload images directly through the UI.
-- **Spritesheets (`.ssheet`)**: Define sprite regions and frames.
-- **Animations (`.anim`)**: Create animation clips specifying frame durations.
-- **Objects (`.objasset`)**: Link spritesheets and animations together for easy prefabbing.
-
-### Real-time Sync
-Because the editor writes directly to the `.scene` JSON and asset files, the C++ engine can instantly reflect changes using hot-reloading when you click "Save" in the editor.
+- **Starter Templates**: Ready-to-play **Platformer**, **Car Racing**, **Top-Down Arena**, and **Space Shooter** projects showcasing Tilemaps, Parallax, 2D Lighting, Particles, Audio, Physics Effectors, Path Movers, and Camera Bounds/Shake.
+- **Visual Scene & Tilemap Editing**: Multi-select, snap grid, drag-and-drop prefabs, interactive **Tilemap** painting (`Paint Tiles` with live emerald auto-merged collider outlines), draggable **Main Camera** viewport & world-bounds handles, and live **Particle Emitter** & **Light 2D** previews.
+- **Audio & Asset Management**: Upload `.png`/`.tga` sprites, slice sprite sheets & animations, and upload/preview `.wav`/`.ogg`/`.mp3`/`.flac` clips in the **Audio** folder.
+- **Project Settings & `.spack` Packages**: Configure default player prefab, physics layers, game keybinds, room moderation (kick/ban), collaborators, and selective `.spack` asset pack export/import.
+- **In-Editor Live Help**: Press `?` on any Inspector component or click **Docs** to read component properties, Python APIs, and copy-paste recipes while building.

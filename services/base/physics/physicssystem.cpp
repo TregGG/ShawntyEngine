@@ -317,6 +317,8 @@ void PhysicsSystem::Update(float dt) {
 
     // 3. Mathematical Displacement (Avoiding intersections continuously)
     for (const auto& ev : m_Collisions) {
+        // Tilemap contacts are resolved iteratively in step 4 against every merged AABB
+        if (!m_Registry->HasComponent<ColliderComponent>(ev.a) || !m_Registry->HasComponent<ColliderComponent>(ev.b)) continue;
         auto& colA = m_Registry->GetComponent<ColliderComponent>(ev.a);
         auto& colB = m_Registry->GetComponent<ColliderComponent>(ev.b);
         if (colA.IsTrigger() || colB.IsTrigger()) continue;
@@ -666,6 +668,37 @@ void PhysicsSystem::CheckCollisions() {
             }
         }
     }
+
+    // 3. Detect contacts between physics bodies and Auto-Merged Tilemap Colliders (for OnCollisionEnter/Exit)
+    m_Registry->ForEachAlive([&](EntityID tmEnt) {
+        if (!m_Registry->HasComponent<TilemapComponent>(tmEnt) || !m_Registry->HasComponent<TransformComponent>(tmEnt)) return;
+        const auto& tm = m_Registry->GetComponent<TilemapComponent>(tmEnt);
+        if (!tm.enabled || !tm.generateColliders) return;
+        tm.RebuildMergedColliders();
+        if (tm.mergedColliders.empty()) return;
+
+        const glm::vec2 origin = m_Registry->GetComponent<TransformComponent>(tmEnt).GetWorldPosition();
+        const uint32_t tmLayerBit = 1u << (tm.physicsLayer & 31);
+
+        for (EntityID bodyEnt : colliders) {
+            if (bodyEnt == tmEnt) continue;
+            const auto& colA = m_Registry->GetComponent<ColliderComponent>(bodyEnt);
+            const uint32_t layerBitA = 1u << (colA.GetLayer() & 31);
+            if ((colA.GetLayerMask() & tmLayerBit) == 0 || (tm.layerMask & layerBitA) == 0) continue;
+
+            const auto boundsA = colA.GetBounds(m_Registry->GetComponent<TransformComponent>(bodyEnt));
+            for (const auto& rect : tm.mergedColliders) {
+                glm::vec2 normal;
+                float depth;
+                if (IntersectAABBManifold(boundsA, TilemapComponent::RectToWorldAABB(rect, origin), normal, depth)) {
+                    const EntityID first = std::min(bodyEnt, tmEnt);
+                    const EntityID second = std::max(bodyEnt, tmEnt);
+                    m_Collisions.push_back({ first, second, (first == bodyEnt) ? normal : -normal, depth });
+                    break; // One contact event per (body, tilemap) pair
+                }
+            }
+        }
+    });
 }
 
 bool PhysicsSystem::HasCollision(EntityID obj) const {
@@ -1085,5 +1118,42 @@ bool PhysicsSystem::CircleCast(const glm::vec2& start, const glm::vec2& end, flo
             outHit.entity = e;
         }
     }
+
+    // CircleCast against Auto-Merged Tilemap Colliders
+    m_Registry->ForEachAlive([&](EntityID e) {
+        if (e == ignoreEntity) return;
+        if (!m_Registry->HasComponent<TilemapComponent>(e) || !m_Registry->HasComponent<TransformComponent>(e)) return;
+        const auto& tm = m_Registry->GetComponent<TilemapComponent>(e);
+        if (!tm.enabled || !tm.generateColliders) return;
+        const uint32_t tmLayerBit = 1u << (tm.physicsLayer & 31);
+        if ((layerMask & tmLayerBit) == 0) return;
+
+        tm.RebuildMergedColliders();
+        const glm::vec2 origin = m_Registry->GetComponent<TransformComponent>(e).GetWorldPosition();
+        for (const auto& rect : tm.mergedColliders) {
+            const ColliderComponent::AABB b = TilemapComponent::RectToWorldAABB(rect, origin);
+            const float cx = std::clamp(start.x, b.minX, b.maxX);
+            const float cy = std::clamp(start.y, b.minY, b.maxY);
+            if (glm::length(start - glm::vec2(cx, cy)) <= radius) {
+                outHit.hit = true;
+                outHit.distance = 0.0f;
+                outHit.point = glm::vec2(cx, cy);
+                outHit.normal = glm::vec2(0.0f, 1.0f);
+                outHit.entity = e;
+                return;
+            }
+            ColliderComponent::AABB exp = { b.minX - radius, b.minY - radius, b.maxX + radius, b.maxY + radius };
+            float t;
+            glm::vec2 nRaw;
+            if (RayIntersectAABB(start, ndir, length, exp, t, nRaw) && t < outHit.distance) {
+                outHit.hit = true;
+                outHit.distance = t;
+                glm::vec2 circleCenter = start + ndir * t;
+                outHit.point = circleCenter - nRaw * radius;
+                outHit.normal = nRaw;
+                outHit.entity = e;
+            }
+        }
+    });
     return outHit.hit;
 }

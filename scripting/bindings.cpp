@@ -1821,7 +1821,9 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             return 0.0f;
         }
         const int pingMs = s_NetControl->GetPlayerPingMs(ownerId);
-        const float clampedMax = std::clamp(Finite(maxMs), 0.0f, 250.0f);
+        // Ignore ENet's unsettled 500ms initial RTT default
+        if (pingMs <= 0 || pingMs >= 495) return 0.0f;
+        const float clampedMax = std::clamp(Finite(maxMs), 0.0f, 150.0f);
         const float catchupSec = std::min(clampedMax, static_cast<float>(pingMs) * 0.5f) / 1000.0f;
         if (catchupSec <= 0.001f) return 0.0f;
 

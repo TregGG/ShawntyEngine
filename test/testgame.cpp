@@ -933,9 +933,10 @@ void TestGame::UpdatePredictedShots(Scene* activeScene, float deltaTime)
     const float len = glm::length(dir);
     dir = (len > 0.01f) ? (dir / len) : glm::vec2(1.0f, 0.0f);
 
-    // Match cosmetic lifetime to live server RTT so it hands off cleanly when NetSpawn arrives
+    // Match cosmetic lifetime to live server RTT (ignore ENet's unsettled 500ms default)
     ENetPeer* srvPeer = m_NetService->GetServerPeer();
-    const float rttSec = srvPeer ? (static_cast<float>(srvPeer->roundTripTime) / 1000.0f) : 0.08f;
+    const bool rttSettled = srvPeer && !(srvPeer->roundTripTime == ENET_PEER_DEFAULT_ROUND_TRIP_TIME && srvPeer->roundTripTimeVariance == 0);
+    const float rttSec = rttSettled ? (static_cast<float>(srvPeer->roundTripTime) / 1000.0f) : 0.06f;
 
     for (auto& rule : m_PredictedShotRules) {
         if (rule.cdRemaining > 0.0f) rule.cdRemaining = std::max(0.0f, rule.cdRemaining - deltaTime);
@@ -973,7 +974,7 @@ void TestGame::UpdatePredictedShots(Scene* activeScene, float deltaTime)
         pv.entity = ent;
         pv.scene = activeScene;
         pv.vel = dir * rule.speed;
-        pv.remaining = std::clamp(rttSec + 0.025f, 0.05f, rule.lifetime);
+        pv.remaining = std::clamp(rttSec, 0.04f, std::min(rule.lifetime, 0.14f));
         m_PredictedVisuals.push_back(pv);
     }
 }

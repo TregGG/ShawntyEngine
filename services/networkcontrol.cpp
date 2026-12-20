@@ -1088,13 +1088,20 @@ void NetworkControl::OnNetMotion(uint32_t netId, const NetMotion& motion, uint32
     if (remote.body && registry.HasComponent<RigidBodyComponent>(remote.entity))
         registry.GetComponent<RigidBodyComponent>(remote.entity).SetVelocity(velocity);
 
-    // Non-player entities (projectiles, scripted platforms) project to client tick
-    const int ticksAhead = std::clamp(static_cast<int32_t>(GetClientTick() - tick), -120, 120);
+    // Non-player entities: cap projectile extrapolation tightly so ClientClock lead/jitter
+    // never teleports freshly spawned bullets far ahead of the shooter's muzzle.
+    const bool isProjectile = registry.GetCategory(remote.entity) == EntityCategory::Projectile;
+    const int maxAhead = isProjectile ? 3 : 120;
+    const int minAhead = isProjectile ? 0 : -120;
+    const int ticksAhead = std::clamp(static_cast<int32_t>(GetClientTick() - tick), minAhead, maxAhead);
     const glm::vec2 target = motion.Position() + velocity * (static_cast<float>(ticksAhead) / 60.0f);
     const glm::vec2 error = target - position;
     const float dist = glm::length(error);
 
-    if (dist > 0.8f) {
+    if (dist > 0.8f && !isProjectile) {
+        position = target;
+        m_VelocityCorrections.erase(remote.entity);
+    } else if (dist > 2.5f) {
         position = target;
         m_VelocityCorrections.erase(remote.entity);
     } else if (dist < 0.002f) {

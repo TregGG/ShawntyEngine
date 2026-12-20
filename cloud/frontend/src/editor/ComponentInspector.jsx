@@ -44,6 +44,7 @@ import {
   Volume2,
   Play,
   Sparkles,
+  Sun,
 } from 'lucide-react';
 import { editorApi } from './editorApi';
 import { getSelectedIndices, getUiAtPath, radToDeg, degToRad } from './sceneUtils';
@@ -997,8 +998,8 @@ function AddComponentMenu({ singularComponents, scripts, onAddBuiltin, onAttachS
     { key: 'raycast', label: 'Raycast Sensor', icon: Crosshair },
     ...singularComponents.map((k) => ({
       key: k,
-      label: k === 'rigidbody' ? 'RigidBody' : k === 'effector' ? 'Physics Effector' : k === 'mover' ? 'Path Mover' : k === 'audioSource' ? 'Audio Source' : k === 'particles' ? 'Particle Emitter' : k.charAt(0).toUpperCase() + k.slice(1),
-      icon: k === 'sprite' ? ImageIcon : k === 'collider' ? Box : k === 'rigidbody' ? Gauge : k === 'controller' ? Gamepad2 : k === 'effector' ? Zap : k === 'mover' ? ArrowLeftRight : k === 'audioSource' ? Volume2 : k === 'particles' ? Sparkles : Film,
+      label: k === 'rigidbody' ? 'RigidBody' : k === 'effector' ? 'Physics Effector' : k === 'mover' ? 'Path Mover' : k === 'audioSource' ? 'Audio Source' : k === 'particles' ? 'Particle Emitter' : k === 'parallax' ? 'Parallax Background' : k === 'light2d' ? 'Light 2D' : k.charAt(0).toUpperCase() + k.slice(1),
+      icon: k === 'sprite' ? ImageIcon : k === 'collider' ? Box : k === 'rigidbody' ? Gauge : k === 'controller' ? Gamepad2 : k === 'effector' ? Zap : k === 'mover' ? ArrowLeftRight : k === 'audioSource' ? Volume2 : k === 'particles' ? Sparkles : k === 'parallax' ? Layers : k === 'light2d' ? Sun : Film,
     })),
   ].filter((b) => !lower || b.label.toLowerCase().includes(lower));
 
@@ -1350,6 +1351,53 @@ export default function ComponentInspector({
             )}
           </Section>
 
+          <Section
+            title="2D Lighting (Ambient)"
+            icon={Sun}
+            defaultOpen={!!sceneData.lighting?.enabled}
+            onHelp={onOpenDocs ? () => onOpenDocs('comp-light2d') : undefined}
+          >
+            {(() => {
+              const lg = sceneData.lighting || { enabled: false, ambientColor: [0.28, 0.32, 0.44], ambientIntensity: 0.4 };
+              return (
+                <>
+                  <CheckField
+                    label="Enable 2D Lighting"
+                    checked={!!lg.enabled}
+                    tooltip={INSPECTOR_TOOLTIPS['lighting.enabled']}
+                    onChange={(enabled) => onUpdateSceneMeta({ lighting: { ...lg, enabled } })}
+                  />
+                  {lg.enabled && (
+                    <>
+                      <label className="ed-field">
+                        <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['lighting.ambientColor']}>Ambient Color</span>
+                        <input
+                          type="color"
+                          className="ed-color-input"
+                          value={rgbaToHex([...(lg.ambientColor || [0.28, 0.32, 0.44]), 1])}
+                          onChange={(e) => onUpdateSceneMeta({
+                            lighting: { ...lg, ambientColor: hexToRgba(e.target.value, 1).slice(0, 3) },
+                          }, 'lg_amb_c')}
+                        />
+                      </label>
+                      <NumField
+                        label="Ambient Brightness"
+                        value={lg.ambientIntensity ?? 0.4}
+                        step={0.05}
+                        min={0}
+                        max={1}
+                        tooltip={INSPECTOR_TOOLTIPS['lighting.ambientIntensity']}
+                        onChange={(ambientIntensity) => onUpdateSceneMeta({
+                          lighting: { ...lg, ambientIntensity: Math.max(0, Math.min(1, ambientIntensity)) },
+                        }, 'lg_amb_i')}
+                      />
+                    </>
+                  )}
+                </>
+              );
+            })()}
+          </Section>
+
           <Section title="Scene Player Override" icon={Gamepad2} defaultOpen={false}>
             <label className="ed-field">
               <span className="ed-field-label">Player Prefab</span>
@@ -1614,6 +1662,13 @@ export default function ComponentInspector({
       colorStart: [1, 0.85, 0.3, 1], colorEnd: [1, 0.32, 0.2, 0],
       shape: 'circle', additive: true, localOffset: [0, 0], spawnRadius: 0.12,
     },
+    parallax: {
+      enabled: true, factor: [0.5, 0.25], repeatX: true, repeatY: false, autoScroll: [0, 0], sortOrder: -10,
+    },
+    light2d: {
+      enabled: true, color: [1.0, 0.85, 0.55], intensity: 1.4, radius: 6.0, falloff: 1.6,
+      innerAngleDeg: 360, outerAngleDeg: 360, flicker: 0.0, glow: 0.22, localOffset: [0, 0],
+    },
   };
 
   const updateEntity = (patch, ck = null) => onUpdateEntity(entityIdx, { ...entity, ...patch }, ck);
@@ -1698,7 +1753,7 @@ export default function ComponentInspector({
     }
   };
 
-  const singularComponents = ['sprite', 'collider', 'rigidbody', 'controller', 'effector', 'mover', 'audioSource', 'particles', 'animator'].filter((k) => !comps[k]);
+  const singularComponents = ['sprite', 'collider', 'rigidbody', 'controller', 'effector', 'mover', 'audioSource', 'particles', 'parallax', 'light2d', 'animator'].filter((k) => !comps[k]);
   const spritePreview = comps.sprite?.objectId
     ? spriteCache.resolveSprite(comps.sprite.objectId, comps.sprite.frameIndex || 0)
     : null;
@@ -3096,6 +3151,191 @@ export default function ComponentInspector({
 
               <p className="ed-help-text">
                 Call <code>entity.burst_particles()</code> or <code>shawnty.emit_particles(pos)</code> from Python.
+              </p>
+            </Section>
+          );
+        })()}
+
+        {/* Parallax Background */}
+        {comps.parallax && (() => {
+          const px = comps.parallax;
+          return (
+            <Section
+              title="Parallax Background"
+              icon={Layers}
+              enabled={px.enabled !== false}
+              onToggleEnabled={(enabled) => updateComp('parallax', { enabled })}
+              onHelp={onOpenDocs ? () => onOpenDocs('comp-parallax') : undefined}
+              {...makeCompMenuProps('parallax')}
+            >
+              <Vec2Field
+                label="Scroll Factor"
+                tooltip={INSPECTOR_TOOLTIPS['parallax.factor']}
+                value={px.factor || [0.5, 0.25]}
+                step={0.05}
+                onChange={(factor) => updateComp('parallax', { factor }, `px_fac_${entityIdx}`)}
+              />
+              <Vec2Field
+                label="Auto Scroll"
+                tooltip={INSPECTOR_TOOLTIPS['parallax.autoScroll']}
+                value={px.autoScroll || [0, 0]}
+                step={0.1}
+                onChange={(autoScroll) => updateComp('parallax', { autoScroll }, `px_scr_${entityIdx}`)}
+              />
+              <CheckField
+                label="Repeat Horizontally"
+                tooltip={INSPECTOR_TOOLTIPS['parallax.repeatX']}
+                checked={!!px.repeatX}
+                onChange={(repeatX) => updateComp('parallax', { repeatX })}
+              />
+              <CheckField
+                label="Repeat Vertically"
+                tooltip={INSPECTOR_TOOLTIPS['parallax.repeatY']}
+                checked={!!px.repeatY}
+                onChange={(repeatY) => updateComp('parallax', { repeatY })}
+              />
+              <NumField
+                label="Sort Order"
+                tooltip={INSPECTOR_TOOLTIPS['parallax.sortOrder']}
+                value={px.sortOrder ?? -10}
+                step={1}
+                min={-1000}
+                max={1000}
+                onChange={(sortOrder) => updateComp('parallax', { sortOrder: Math.round(sortOrder) }, `px_ord_${entityIdx}`)}
+              />
+              <p className="ed-help-text">
+                Factor 0 pins to screen; 0.3–0.6 feels distant; 1.0 matches world speed.
+              </p>
+            </Section>
+          );
+        })()}
+
+        {/* Light 2D */}
+        {comps.light2d && (() => {
+          const l = comps.light2d;
+          const lightPresets = {
+            torch: { color: [1.0, 0.68, 0.28], intensity: 1.7, radius: 6.5, falloff: 1.5, innerAngleDeg: 360, outerAngleDeg: 360, flicker: 0.14, glow: 0.28 },
+            neon: { color: [0.25, 0.88, 1.0], intensity: 1.5, radius: 5.5, falloff: 1.4, innerAngleDeg: 360, outerAngleDeg: 360, flicker: 0.04, glow: 0.32 },
+            spot: { color: [1.0, 0.96, 0.82], intensity: 2.1, radius: 10.0, falloff: 1.2, innerAngleDeg: 28, outerAngleDeg: 58, flicker: 0.0, glow: 0.18 },
+            crystal: { color: [0.72, 0.45, 1.0], intensity: 1.6, radius: 5.0, falloff: 1.6, innerAngleDeg: 360, outerAngleDeg: 360, flicker: 0.08, glow: 0.35 },
+            moon: { color: [0.68, 0.8, 1.0], intensity: 1.2, radius: 16.0, falloff: 1.1, innerAngleDeg: 360, outerAngleDeg: 360, flicker: 0.0, glow: 0.12 },
+          };
+          return (
+            <Section
+              title="Light 2D"
+              icon={Sun}
+              enabled={l.enabled !== false}
+              onToggleEnabled={(enabled) => updateComp('light2d', { enabled })}
+              onHelp={onOpenDocs ? () => onOpenDocs('comp-light2d') : undefined}
+              {...makeCompMenuProps('light2d')}
+            >
+              <label className="ed-field">
+                <span className="ed-field-label">Preset</span>
+                <select
+                  className="ed-select"
+                  value=""
+                  onChange={(e) => {
+                    const p = lightPresets[e.target.value];
+                    if (p) updateComp('light2d', p);
+                  }}
+                >
+                  <option value="">Apply preset...</option>
+                  <option value="torch">Warm Torch</option>
+                  <option value="neon">Cool Neon</option>
+                  <option value="spot">Headlight Spotlight</option>
+                  <option value="crystal">Crystal Glow</option>
+                  <option value="moon">Soft Moonlight</option>
+                </select>
+              </label>
+              <label className="ed-field">
+                <span className="ed-field-label" title={INSPECTOR_TOOLTIPS['light2d.color']}>Color</span>
+                <input
+                  type="color"
+                  className="ed-color-input"
+                  value={rgbaToHex([...(l.color || [1, 0.85, 0.55]), 1])}
+                  onChange={(e) => updateComp('light2d', { color: hexToRgba(e.target.value, 1).slice(0, 3) }, `l2d_c_${entityIdx}`)}
+                />
+              </label>
+              <NumField
+                label="Intensity"
+                tooltip={INSPECTOR_TOOLTIPS['light2d.intensity']}
+                value={l.intensity ?? 1.4}
+                step={0.1}
+                min={0}
+                max={5}
+                onChange={(intensity) => updateComp('light2d', { intensity: Math.max(0, Math.min(5, intensity)) }, `l2d_int_${entityIdx}`)}
+              />
+              <NumField
+                label="Radius"
+                tooltip={INSPECTOR_TOOLTIPS['light2d.radius']}
+                value={l.radius ?? 6.0}
+                step={0.5}
+                min={0.5}
+                max={50}
+                onChange={(radius) => updateComp('light2d', { radius: Math.max(0.5, Math.min(50, radius)) }, `l2d_rad_${entityIdx}`)}
+              />
+              <NumField
+                label="Falloff"
+                tooltip={INSPECTOR_TOOLTIPS['light2d.falloff']}
+                value={l.falloff ?? 1.6}
+                step={0.1}
+                min={0.25}
+                max={6}
+                onChange={(falloff) => updateComp('light2d', { falloff: Math.max(0.25, Math.min(6, falloff)) }, `l2d_fall_${entityIdx}`)}
+              />
+              <NumField
+                label="Inner Cone (°)"
+                tooltip={INSPECTOR_TOOLTIPS['light2d.angles']}
+                value={l.innerAngleDeg ?? 360}
+                step={5}
+                min={1}
+                max={360}
+                onChange={(innerAngleDeg) => updateComp('light2d', {
+                  innerAngleDeg: Math.max(1, Math.min(l.outerAngleDeg ?? 360, innerAngleDeg)),
+                }, `l2d_ina_${entityIdx}`)}
+              />
+              <NumField
+                label="Outer Cone (°)"
+                tooltip={INSPECTOR_TOOLTIPS['light2d.angles']}
+                value={l.outerAngleDeg ?? 360}
+                step={5}
+                min={1}
+                max={360}
+                onChange={(outerAngleDeg) => {
+                  const clamped = Math.max(1, Math.min(360, outerAngleDeg));
+                  updateComp('light2d', {
+                    outerAngleDeg: clamped,
+                    innerAngleDeg: Math.min(l.innerAngleDeg ?? 360, clamped),
+                  }, `l2d_outa_${entityIdx}`);
+                }}
+              />
+              <NumField
+                label="Flicker"
+                tooltip={INSPECTOR_TOOLTIPS['light2d.flicker']}
+                value={l.flicker ?? 0}
+                step={0.02}
+                min={0}
+                max={0.6}
+                onChange={(flicker) => updateComp('light2d', { flicker: Math.max(0, Math.min(0.6, flicker)) }, `l2d_flk_${entityIdx}`)}
+              />
+              <NumField
+                label="Glow Halo"
+                tooltip={INSPECTOR_TOOLTIPS['light2d.glow']}
+                value={l.glow ?? 0.22}
+                step={0.05}
+                min={0}
+                max={1}
+                onChange={(glow) => updateComp('light2d', { glow: Math.max(0, Math.min(1, glow)) }, `l2d_glw_${entityIdx}`)}
+              />
+              <Vec2Field
+                label="Local Offset"
+                tooltip={INSPECTOR_TOOLTIPS['light2d.localOffset']}
+                value={l.localOffset || [0, 0]}
+                step={0.1}
+                onChange={(localOffset) => updateComp('light2d', { localOffset }, `l2d_off_${entityIdx}`)}
+              />
+              <p className="ed-help-text">
+                Enable 2D Lighting under Main Camera to shade sprites with ambient light.
               </p>
             </Section>
           );

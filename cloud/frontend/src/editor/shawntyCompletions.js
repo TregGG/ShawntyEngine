@@ -23,6 +23,7 @@ const SHAWNTY_MEMBERS = [
   { label: 'set_camera_position', type: 'function', detail: '(position, duration=0.0, player=None)' },
   { label: 'set_camera_bounds', type: 'function', detail: '(min_pos, max_pos, enabled=True, player=None)' },
   { label: 'reset_camera', type: 'function', detail: '(player=None)' },
+  { label: 'set_ambient_light', type: 'function', detail: '(color=(0.28,0.32,0.44), intensity=0.4, enabled=True, player=None)' },
   { label: 'raycast', type: 'function', detail: '(origin, direction, length, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF)' },
   { label: 'box_cast', type: 'function', detail: '(start, end, size, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF)' },
   { label: 'circle_cast', type: 'function', detail: '(start, end, radius, ignore=None, hit_triggers=False, layer_mask=0xFFFFFFFF)' },
@@ -78,6 +79,12 @@ const ENTITY_MEMBERS = [
   { label: 'add_particles', type: 'method', detail: '(emit_rate=22.0, burst_count=16, shape="circle", additive=True, emitting=True) -> ParticleEmitter' },
   { label: 'remove_particles', type: 'method', detail: '() -> None' },
   { label: 'burst_particles', type: 'method', detail: '(count=0, player=None) -> None' },
+  { label: 'get_parallax', type: 'method', detail: '() -> Parallax | None' },
+  { label: 'add_parallax', type: 'method', detail: '(factor=Vec2(0.5,0.25), repeat_x=False, repeat_y=False, auto_scroll=Vec2(0,0), sort_order=-10) -> Parallax' },
+  { label: 'remove_parallax', type: 'method', detail: '() -> None' },
+  { label: 'get_light', type: 'method', detail: '() -> Light2D | None' },
+  { label: 'add_light', type: 'method', detail: '(color=(1,0.85,0.55), intensity=1.4, radius=6.0, falloff=1.6, outer_angle=360, inner_angle=360, flicker=0, glow=0.22) -> Light2D' },
+  { label: 'remove_light', type: 'method', detail: '() -> None' },
   { label: 'get_script', type: 'method', detail: '(class_name="") -> Any' },
   { label: 'get_scripts', type: 'method', detail: '() -> list[Any]' },
   { label: 'get_input', type: 'method', detail: '() -> Input' },
@@ -217,6 +224,27 @@ const PARTICLE_MEMBERS = [
   { label: 'burst', type: 'method', detail: '(count=0, player=None) -> None' },
 ];
 
+const PARALLAX_MEMBERS = [
+  { label: 'enabled', type: 'property', detail: 'bool' },
+  { label: 'factor', type: 'property', detail: 'Vec2' },
+  { label: 'repeat_x', type: 'property', detail: 'bool' },
+  { label: 'repeat_y', type: 'property', detail: 'bool' },
+  { label: 'auto_scroll', type: 'property', detail: 'Vec2' },
+  { label: 'sort_order', type: 'property', detail: 'int' },
+];
+
+const LIGHT2D_MEMBERS = [
+  { label: 'enabled', type: 'property', detail: 'bool' },
+  { label: 'color', type: 'property', detail: '(r, g, b)' },
+  { label: 'intensity', type: 'property', detail: 'float (0..5)' },
+  { label: 'radius', type: 'property', detail: 'float (0.5..50)' },
+  { label: 'falloff', type: 'property', detail: 'float (0.25..6)' },
+  { label: 'inner_angle', type: 'property', detail: 'float (degrees)' },
+  { label: 'outer_angle', type: 'property', detail: 'float (degrees)' },
+  { label: 'flicker', type: 'property', detail: 'float (0..0.6)' },
+  { label: 'glow', type: 'property', detail: 'float (0..1)' },
+];
+
 const LIFECYCLE_AND_GLOBALS = [
   { label: 'shawnty', type: 'namespace', detail: 'engine module' },
   { label: 'Vec2', type: 'class', detail: '(x, y)' },
@@ -288,6 +316,8 @@ export function createShawntyCompletionSource({ prefabs = [], scenes = [], sprit
       if (low === 'tr' || low === 'trans' || low === 'transform') return { from, options: TRANSFORM_MEMBERS };
       if (low === 'audio' || low === 'sfx' || low === 'src' || low === 'audiosource') return { from, options: AUDIO_MEMBERS };
       if (low === 'pt' || low === 'particles' || low === 'emitter' || low === 'vfx') return { from, options: PARTICLE_MEMBERS };
+      if (low === 'px' || low === 'parallax') return { from, options: PARALLAX_MEMBERS };
+      if (low === 'light' || low === 'light2d' || low === 'lamp') return { from, options: LIGHT2D_MEMBERS };
       return null;
     }
 

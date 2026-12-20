@@ -365,6 +365,43 @@ void LoadComponents(const json& compJson, EntityID entityId,
         pc.spawnRadius = std::clamp(pj.value("spawnRadius", 0.12f), 0.0f, 10.0f);
         registry.AddComponent<ParticleComponent>(entityId, pc);
     }
+
+    // Parallax Background
+    if (compJson.contains("parallax") && compJson["parallax"].is_object()) {
+        const auto& px = compJson["parallax"];
+        ParallaxComponent p;
+        p.enabled = px.value("enabled", true);
+        p.factor = ReadVec2(px, "factor", {0.5f, 0.25f});
+        p.factor.x = std::clamp(p.factor.x, -4.0f, 4.0f);
+        p.factor.y = std::clamp(p.factor.y, -4.0f, 4.0f);
+        p.repeatX = px.value("repeatX", false);
+        p.repeatY = px.value("repeatY", false);
+        p.autoScroll = ReadVec2(px, "autoScroll", {0.0f, 0.0f});
+        p.sortOrder = std::clamp(px.value("sortOrder", -10), -1000, 1000);
+        registry.AddComponent<ParallaxComponent>(entityId, p);
+    }
+
+    // 2D Point / Spot Light
+    if (compJson.contains("light2d") && compJson["light2d"].is_object()) {
+        const auto& lj = compJson["light2d"];
+        Light2DComponent l;
+        l.enabled = lj.value("enabled", true);
+        if (lj.contains("color") && lj["color"].is_array() && lj["color"].size() >= 3) {
+            const auto& col = lj["color"];
+            l.color.r = std::clamp(col[0].is_number() ? col[0].get<float>() : 1.0f, 0.0f, 1.0f);
+            l.color.g = std::clamp(col[1].is_number() ? col[1].get<float>() : 0.85f, 0.0f, 1.0f);
+            l.color.b = std::clamp(col[2].is_number() ? col[2].get<float>() : 0.55f, 0.0f, 1.0f);
+        }
+        l.intensity = std::clamp(lj.value("intensity", 1.4f), 0.0f, 5.0f);
+        l.radius = std::clamp(lj.value("radius", 6.0f), 0.5f, 50.0f);
+        l.falloff = std::clamp(lj.value("falloff", 1.6f), 0.25f, 6.0f);
+        l.innerAngleDeg = std::clamp(lj.value("innerAngleDeg", 360.0f), 1.0f, 360.0f);
+        l.outerAngleDeg = std::clamp(lj.value("outerAngleDeg", 360.0f), l.innerAngleDeg, 360.0f);
+        l.flicker = std::clamp(lj.value("flicker", 0.0f), 0.0f, 0.6f);
+        l.glow = std::clamp(lj.value("glow", 0.22f), 0.0f, 1.0f);
+        l.localOffset = ReadVec2(lj, "localOffset", {0.0f, 0.0f});
+        registry.AddComponent<Light2DComponent>(entityId, l);
+    }
 }
 
 // Load a single entity from JSON, return its EntityID
@@ -540,6 +577,20 @@ SceneSerializer::SceneLoadResult SceneSerializer::LoadScene(
         scene->SetCameraConfig(cfg);
     }
 
+    // Scene 2D Lighting settings
+    if (sceneData.contains("lighting") && sceneData["lighting"].is_object()) {
+        const auto& lg = sceneData["lighting"];
+        LightingConfig lcfg;
+        lcfg.enabled = lg.value("enabled", false);
+        if (lg.contains("ambientColor") && lg["ambientColor"].is_array() && lg["ambientColor"].size() >= 3) {
+            lcfg.ambientColor.r = std::clamp(lg["ambientColor"][0].is_number() ? lg["ambientColor"][0].get<float>() : 0.28f, 0.0f, 1.0f);
+            lcfg.ambientColor.g = std::clamp(lg["ambientColor"][1].is_number() ? lg["ambientColor"][1].get<float>() : 0.32f, 0.0f, 1.0f);
+            lcfg.ambientColor.b = std::clamp(lg["ambientColor"][2].is_number() ? lg["ambientColor"][2].get<float>() : 0.44f, 0.0f, 1.0f);
+        }
+        lcfg.ambientIntensity = std::clamp(lg.value("ambientIntensity", 0.4f), 0.0f, 1.0f);
+        scene->SetLightingConfig(lcfg);
+    }
+
     // Scene settings (per-scene overrides)
     if (sceneData.contains("settings") && sceneData["settings"].is_object()) {
         const auto& settings = sceneData["settings"];
@@ -644,6 +695,14 @@ bool SceneSerializer::SaveScene(const std::string& filepath, const Scene* scene)
     cam["boundsMin"] = {camCfg.boundsMin.x, camCfg.boundsMin.y};
     cam["boundsMax"] = {camCfg.boundsMax.x, camCfg.boundsMax.y};
     sceneData["camera"] = cam;
+
+    // 2D Lighting
+    const auto& lcfg = scene->GetLightingConfig();
+    json lg;
+    lg["enabled"] = lcfg.enabled;
+    lg["ambientColor"] = {lcfg.ambientColor.r, lcfg.ambientColor.g, lcfg.ambientColor.b};
+    lg["ambientIntensity"] = lcfg.ambientIntensity;
+    sceneData["lighting"] = lg;
 
     // Entities
     json entitiesArray = json::array();
@@ -865,6 +924,36 @@ bool SceneSerializer::SaveScene(const std::string& filepath, const Scene* scene)
                 pj["localOffset"] = {pc.localOffset.x, pc.localOffset.y};
                 pj["spawnRadius"] = pc.spawnRadius;
                 comps["particles"] = pj;
+            }
+
+            // Parallax Background
+            if (scene->registry.HasComponent<ParallaxComponent>(eid)) {
+                const auto& px = scene->registry.GetComponent<ParallaxComponent>(eid);
+                json jpx;
+                jpx["enabled"] = px.enabled;
+                jpx["factor"] = {px.factor.x, px.factor.y};
+                jpx["repeatX"] = px.repeatX;
+                jpx["repeatY"] = px.repeatY;
+                jpx["autoScroll"] = {px.autoScroll.x, px.autoScroll.y};
+                jpx["sortOrder"] = px.sortOrder;
+                comps["parallax"] = jpx;
+            }
+
+            // 2D Point / Spot Light
+            if (scene->registry.HasComponent<Light2DComponent>(eid)) {
+                const auto& l = scene->registry.GetComponent<Light2DComponent>(eid);
+                json jl;
+                jl["enabled"] = l.enabled;
+                jl["color"] = {l.color.r, l.color.g, l.color.b};
+                jl["intensity"] = l.intensity;
+                jl["radius"] = l.radius;
+                jl["falloff"] = l.falloff;
+                jl["innerAngleDeg"] = l.innerAngleDeg;
+                jl["outerAngleDeg"] = l.outerAngleDeg;
+                jl["flicker"] = l.flicker;
+                jl["glow"] = l.glow;
+                jl["localOffset"] = {l.localOffset.x, l.localOffset.y};
+                comps["light2d"] = jl;
             }
 
             entityJson["components"] = comps;

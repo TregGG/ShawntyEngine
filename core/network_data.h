@@ -25,7 +25,8 @@ enum class PacketType : uint8_t {
     HudUpdate,       // Server -> Client (reliable scriptable HUD text)
     AudioEvent,      // Server -> Client (reliable SFX / music playback event)
     ParticleBurst,   // Server -> Client (reliable 2D particle burst event)
-    CameraEffect     // Server -> Client (reliable camera shake, zoom, focus, bounds)
+    CameraEffect,    // Server -> Client (reliable camera shake, zoom, focus, bounds)
+    LightingUpdate   // Server -> Client (reliable scene ambient 2D lighting update)
 };
 
 #pragma pack(push, 1)
@@ -144,6 +145,16 @@ struct CameraEffectPacket {
     float p1; // Shake: duration  | SetZoom: smoothness | SetPosition: y        | SetBounds: minY
     float p2; // Shake: frequency | SetZoom: unused     | SetPosition: duration | SetBounds: maxX
     float p3; // Shake: unused    | SetZoom: unused     | SetPosition: unused   | SetBounds: maxY
+};
+
+struct LightingUpdatePacket {
+    static constexpr uint8_t kFlagEnabled = 1;
+    PacketHeader header;
+    uint8_t flags;
+    float r;
+    float g;
+    float b;
+    float intensity;
 };
 
 #pragma pack(pop)

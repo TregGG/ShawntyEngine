@@ -432,6 +432,32 @@ void NetworkControl::SendCameraEffect(const CameraEffectPacket& rawPkt, EntityID
     }
 }
 
+void NetworkControl::SendLightingUpdate(bool enabled, float r, float g, float b, float intensity, EntityID targetPlayer) {
+    LightingUpdatePacket pkt{};
+    pkt.header.type = PacketType::LightingUpdate;
+    pkt.header.tick = m_ServerTick;
+    pkt.flags = enabled ? LightingUpdatePacket::kFlagEnabled : 0;
+    pkt.r = std::clamp(std::isfinite(r) ? r : 0.28f, 0.0f, 1.0f);
+    pkt.g = std::clamp(std::isfinite(g) ? g : 0.32f, 0.0f, 1.0f);
+    pkt.b = std::clamp(std::isfinite(b) ? b : 0.44f, 0.0f, 1.0f);
+    pkt.intensity = std::clamp(std::isfinite(intensity) ? intensity : 0.4f, 0.0f, 1.0f);
+
+    if (m_NetService && m_NetService->GetMode() == NetworkMode::Server) {
+        if (targetPlayer == 0) {
+            SendToPlayers(&pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+        } else {
+            for (const auto& [peer, entID] : m_PeerToEntity) {
+                if (entID == targetPlayer) {
+                    m_NetService->SendPacket(peer, 0, &pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+                    break;
+                }
+            }
+        }
+    } else if (!m_NetService || m_NetService->GetMode() == NetworkMode::Offline) {
+        if (OnLightingUpdateCallback) OnLightingUpdateCallback(enabled, pkt.r, pkt.g, pkt.b, pkt.intensity);
+    }
+}
+
 void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
     if (!m_NetService || !data || size < sizeof(PacketHeader)) return;
     PacketHeader header;
@@ -616,6 +642,20 @@ void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
                 std::isfinite(cPkt.p2) && std::isfinite(cPkt.p3)) {
                 if (OnCameraEffectCallback) {
                     OnCameraEffectCallback(cPkt);
+                }
+            }
+        } else if (header.type == PacketType::LightingUpdate && size >= sizeof(LightingUpdatePacket)) {
+            LightingUpdatePacket lPkt;
+            std::memcpy(&lPkt, data, sizeof(LightingUpdatePacket));
+            if (std::isfinite(lPkt.r) && std::isfinite(lPkt.g) &&
+                std::isfinite(lPkt.b) && std::isfinite(lPkt.intensity)) {
+                if (OnLightingUpdateCallback) {
+                    OnLightingUpdateCallback(
+                        (lPkt.flags & LightingUpdatePacket::kFlagEnabled) != 0,
+                        std::clamp(lPkt.r, 0.0f, 1.0f),
+                        std::clamp(lPkt.g, 0.0f, 1.0f),
+                        std::clamp(lPkt.b, 0.0f, 1.0f),
+                        std::clamp(lPkt.intensity, 0.0f, 1.0f));
                 }
             }
         } else if (header.type == PacketType::TickSync) {

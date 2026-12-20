@@ -34,6 +34,8 @@ Components in the engine are Plain Old Data (POD) structures. They do **not** in
 * **`PathMoverComponent`**: 0ms tick-deterministic moving platform or orbiting obstacle (`pingpong`, `linear`, `orbit`) with resting-body carry.
 * **`AudioSourceComponent`**: Entity-attached SFX or music clip with optional 2D spatial attenuation (see [`audio.md`](./audio.md)).
 * **`ParticleComponent`**: Client-simulated 2D GPU-batched particle emitter with alpha/additive passes and `circle`/`square`/`spark` shapes (see [`particles.md`](./particles.md)).
+* **`ParallaxComponent`**: Camera-relative depth-scrolling and infinite seamless tiling for layered backgrounds (see [`parallax_and_lighting.md`](./parallax_and_lighting.md)).
+* **`Light2DComponent`**: GPU-shaded 2D point light or directional spotlight with attenuation, flicker, and volumetric additive glow halo (see [`parallax_and_lighting.md`](./parallax_and_lighting.md)).
 
 ---
 

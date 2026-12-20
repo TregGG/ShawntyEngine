@@ -1037,6 +1037,65 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
             pkt.a1 = static_cast<uint8_t>(std::clamp(pc.colorEnd.a, 0.0f, 1.0f) * 255.0f);
             s_NetControl->EmitParticleBurst(pkt, IdOrZero(player));
         }, py::arg("count") = 0, py::arg("player") = py::none())
+        .def("get_parallax", [](const EntityHandle& e) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId) || !e.registry->HasComponent<ParallaxComponent>(e.entityId))
+                return py::none();
+            return py::cast(ParallaxProxy{e.registry, e.entityId});
+        })
+        .def("add_parallax", [](EntityHandle& e, const glm::vec2& factor, bool repeatX, bool repeatY,
+                                const glm::vec2& autoScroll, int sortOrder) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId))
+                throw std::runtime_error("cannot add parallax to an invalid entity");
+            ParallaxComponent p;
+            p.factor = glm::clamp(Finite(factor), glm::vec2(-4.0f), glm::vec2(4.0f));
+            p.repeatX = repeatX;
+            p.repeatY = repeatY;
+            p.autoScroll = Finite(autoScroll);
+            p.sortOrder = std::clamp(sortOrder, -1000, 1000);
+            e.registry->AddComponent<ParallaxComponent>(e.entityId, p);
+            return py::cast(ParallaxProxy{e.registry, e.entityId});
+        }, py::arg("factor") = glm::vec2(0.5f, 0.25f), py::arg("repeat_x") = false,
+           py::arg("repeat_y") = false, py::arg("auto_scroll") = glm::vec2(0.0f, 0.0f),
+           py::arg("sort_order") = -10)
+        .def("remove_parallax", [](EntityHandle& e) {
+            if (e.registry && e.registry->IsAlive(e.entityId) && e.registry->HasComponent<ParallaxComponent>(e.entityId))
+                e.registry->RemoveComponent<ParallaxComponent>(e.entityId);
+        })
+        .def("get_light", [](const EntityHandle& e) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId) || !e.registry->HasComponent<Light2DComponent>(e.entityId))
+                return py::none();
+            return py::cast(Light2DProxy{e.registry, e.entityId});
+        })
+        .def("add_light", [](EntityHandle& e, const py::object& color, float intensity, float radius,
+                             float falloff, float outerAngle, float innerAngle, float flicker, float glow) -> py::object {
+            if (!e.registry || !e.registry->IsAlive(e.entityId))
+                throw std::runtime_error("cannot add light2d to an invalid entity");
+            Light2DComponent l;
+            if (!color.is_none()) {
+                py::sequence seq = color.cast<py::sequence>();
+                if (seq.size() < 3) throw py::value_error("color must be an (r, g, b) tuple in 0..1");
+                l.color = {
+                    std::clamp(Finite(seq[0].cast<float>()), 0.0f, 1.0f),
+                    std::clamp(Finite(seq[1].cast<float>()), 0.0f, 1.0f),
+                    std::clamp(Finite(seq[2].cast<float>()), 0.0f, 1.0f)
+                };
+            }
+            l.intensity = std::clamp(Finite(intensity), 0.0f, 5.0f);
+            l.radius = std::clamp(Finite(radius), 0.5f, 50.0f);
+            l.falloff = std::clamp(Finite(falloff), 0.25f, 6.0f);
+            l.outerAngleDeg = std::clamp(Finite(outerAngle), 1.0f, 360.0f);
+            l.innerAngleDeg = std::clamp(Finite(innerAngle), 1.0f, l.outerAngleDeg);
+            l.flicker = std::clamp(Finite(flicker), 0.0f, 0.6f);
+            l.glow = std::clamp(Finite(glow), 0.0f, 1.0f);
+            e.registry->AddComponent<Light2DComponent>(e.entityId, l);
+            return py::cast(Light2DProxy{e.registry, e.entityId});
+        }, py::arg("color") = py::none(), py::arg("intensity") = 1.4f, py::arg("radius") = 6.0f,
+           py::arg("falloff") = 1.6f, py::arg("outer_angle") = 360.0f, py::arg("inner_angle") = 360.0f,
+           py::arg("flicker") = 0.0f, py::arg("glow") = 0.22f)
+        .def("remove_light", [](EntityHandle& e) {
+            if (e.registry && e.registry->IsAlive(e.entityId) && e.registry->HasComponent<Light2DComponent>(e.entityId))
+                e.registry->RemoveComponent<Light2DComponent>(e.entityId);
+        })
         .def("get_raycast", [](const EntityHandle& e, const py::object& nameOrRef) -> py::object {
             if (py::isinstance<RaycastProxy>(nameOrRef)) return nameOrRef;
             if (!e.registry || !e.registry->IsAlive(e.entityId) || !e.registry->HasComponent<RaycastComponent>(e.entityId))
@@ -1695,4 +1754,184 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
         pkt.action = static_cast<uint8_t>(CameraEffectAction::Reset);
         s_NetControl->SendCameraEffect(pkt, IdOrZero(player));
     }, py::arg("player") = py::none());
+
+    // ========================================
+    // Parallax & 2D Lighting (Light2D + Ambient)
+    // ========================================
+    py::class_<ParallaxProxy>(m, "Parallax")
+        .def_property("enabled",
+            [](const ParallaxProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParallaxComponent>(p.entityId)
+                    && p.registry->GetComponent<ParallaxComponent>(p.entityId).enabled;
+            },
+            [](ParallaxProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParallaxComponent>(p.entityId))
+                    p.registry->GetComponent<ParallaxComponent>(p.entityId).enabled = v;
+            })
+        .def_property("factor",
+            [](const ParallaxProxy& p) -> glm::vec2 {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParallaxComponent>(p.entityId))
+                    ? p.registry->GetComponent<ParallaxComponent>(p.entityId).factor : glm::vec2(1.0f);
+            },
+            [](ParallaxProxy& p, const glm::vec2& v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParallaxComponent>(p.entityId))
+                    p.registry->GetComponent<ParallaxComponent>(p.entityId).factor = glm::clamp(Finite(v), glm::vec2(-4.0f), glm::vec2(4.0f));
+            })
+        .def_property("repeat_x",
+            [](const ParallaxProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParallaxComponent>(p.entityId)
+                    && p.registry->GetComponent<ParallaxComponent>(p.entityId).repeatX;
+            },
+            [](ParallaxProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParallaxComponent>(p.entityId))
+                    p.registry->GetComponent<ParallaxComponent>(p.entityId).repeatX = v;
+            })
+        .def_property("repeat_y",
+            [](const ParallaxProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParallaxComponent>(p.entityId)
+                    && p.registry->GetComponent<ParallaxComponent>(p.entityId).repeatY;
+            },
+            [](ParallaxProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParallaxComponent>(p.entityId))
+                    p.registry->GetComponent<ParallaxComponent>(p.entityId).repeatY = v;
+            })
+        .def_property("auto_scroll",
+            [](const ParallaxProxy& p) -> glm::vec2 {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParallaxComponent>(p.entityId))
+                    ? p.registry->GetComponent<ParallaxComponent>(p.entityId).autoScroll : glm::vec2(0.0f);
+            },
+            [](ParallaxProxy& p, const glm::vec2& v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParallaxComponent>(p.entityId))
+                    p.registry->GetComponent<ParallaxComponent>(p.entityId).autoScroll = Finite(v);
+            })
+        .def_property("sort_order",
+            [](const ParallaxProxy& p) -> int {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParallaxComponent>(p.entityId))
+                    ? p.registry->GetComponent<ParallaxComponent>(p.entityId).sortOrder : 0;
+            },
+            [](ParallaxProxy& p, int v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<ParallaxComponent>(p.entityId))
+                    p.registry->GetComponent<ParallaxComponent>(p.entityId).sortOrder = std::clamp(v, -1000, 1000);
+            });
+
+    py::class_<Light2DProxy>(m, "Light2D")
+        .def_property("enabled",
+            [](const Light2DProxy& p) -> bool {
+                return p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId)
+                    && p.registry->GetComponent<Light2DComponent>(p.entityId).enabled;
+            },
+            [](Light2DProxy& p, bool v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId))
+                    p.registry->GetComponent<Light2DComponent>(p.entityId).enabled = v;
+            })
+        .def_property("color",
+            [](const Light2DProxy& p) -> py::tuple {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<Light2DComponent>(p.entityId))
+                    return py::make_tuple(1.0f, 1.0f, 1.0f);
+                const auto& c = p.registry->GetComponent<Light2DComponent>(p.entityId).color;
+                return py::make_tuple(c.r, c.g, c.b);
+            },
+            [](Light2DProxy& p, const py::sequence& seq) {
+                if (!p.registry || !p.registry->IsAlive(p.entityId) || !p.registry->HasComponent<Light2DComponent>(p.entityId)) return;
+                if (seq.size() < 3) throw py::value_error("color must be an (r, g, b) tuple in 0..1");
+                p.registry->GetComponent<Light2DComponent>(p.entityId).color = {
+                    std::clamp(Finite(seq[0].cast<float>()), 0.0f, 1.0f),
+                    std::clamp(Finite(seq[1].cast<float>()), 0.0f, 1.0f),
+                    std::clamp(Finite(seq[2].cast<float>()), 0.0f, 1.0f)
+                };
+            })
+        .def_property("intensity",
+            [](const Light2DProxy& p) -> float {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId))
+                    ? p.registry->GetComponent<Light2DComponent>(p.entityId).intensity : 0.0f;
+            },
+            [](Light2DProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId))
+                    p.registry->GetComponent<Light2DComponent>(p.entityId).intensity = std::clamp(Finite(v), 0.0f, 5.0f);
+            })
+        .def_property("radius",
+            [](const Light2DProxy& p) -> float {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId))
+                    ? p.registry->GetComponent<Light2DComponent>(p.entityId).radius : 0.0f;
+            },
+            [](Light2DProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId))
+                    p.registry->GetComponent<Light2DComponent>(p.entityId).radius = std::clamp(Finite(v), 0.5f, 50.0f);
+            })
+        .def_property("falloff",
+            [](const Light2DProxy& p) -> float {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId))
+                    ? p.registry->GetComponent<Light2DComponent>(p.entityId).falloff : 1.6f;
+            },
+            [](Light2DProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId))
+                    p.registry->GetComponent<Light2DComponent>(p.entityId).falloff = std::clamp(Finite(v), 0.25f, 6.0f);
+            })
+        .def_property("inner_angle",
+            [](const Light2DProxy& p) -> float {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId))
+                    ? p.registry->GetComponent<Light2DComponent>(p.entityId).innerAngleDeg : 360.0f;
+            },
+            [](Light2DProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId)) {
+                    auto& l = p.registry->GetComponent<Light2DComponent>(p.entityId);
+                    l.innerAngleDeg = std::clamp(Finite(v), 1.0f, l.outerAngleDeg);
+                }
+            })
+        .def_property("outer_angle",
+            [](const Light2DProxy& p) -> float {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId))
+                    ? p.registry->GetComponent<Light2DComponent>(p.entityId).outerAngleDeg : 360.0f;
+            },
+            [](Light2DProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId)) {
+                    auto& l = p.registry->GetComponent<Light2DComponent>(p.entityId);
+                    l.outerAngleDeg = std::clamp(Finite(v), 1.0f, 360.0f);
+                    if (l.innerAngleDeg > l.outerAngleDeg) l.innerAngleDeg = l.outerAngleDeg;
+                }
+            })
+        .def_property("flicker",
+            [](const Light2DProxy& p) -> float {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId))
+                    ? p.registry->GetComponent<Light2DComponent>(p.entityId).flicker : 0.0f;
+            },
+            [](Light2DProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId))
+                    p.registry->GetComponent<Light2DComponent>(p.entityId).flicker = std::clamp(Finite(v), 0.0f, 0.6f);
+            })
+        .def_property("glow",
+            [](const Light2DProxy& p) -> float {
+                return (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId))
+                    ? p.registry->GetComponent<Light2DComponent>(p.entityId).glow : 0.0f;
+            },
+            [](Light2DProxy& p, float v) {
+                if (p.registry && p.registry->IsAlive(p.entityId) && p.registry->HasComponent<Light2DComponent>(p.entityId))
+                    p.registry->GetComponent<Light2DComponent>(p.entityId).glow = std::clamp(Finite(v), 0.0f, 1.0f);
+            });
+
+    m.def("set_ambient_light", [](const py::object& color, float intensity, bool enabled, const py::object& player) {
+        glm::vec3 c(0.28f, 0.32f, 0.44f);
+        if (!color.is_none()) {
+            py::sequence seq = color.cast<py::sequence>();
+            if (seq.size() < 3) throw py::value_error("color must be an (r, g, b) tuple in 0..1");
+            c = {
+                std::clamp(Finite(seq[0].cast<float>()), 0.0f, 1.0f),
+                std::clamp(Finite(seq[1].cast<float>()), 0.0f, 1.0f),
+                std::clamp(Finite(seq[2].cast<float>()), 0.0f, 1.0f)
+            };
+        }
+        const float clampedInt = std::clamp(Finite(intensity), 0.0f, 1.0f);
+        const EntityID targetId = IdOrZero(player);
+        if (targetId == 0 && s_Scene) {
+            LightingConfig lcfg;
+            lcfg.enabled = enabled;
+            lcfg.ambientColor = c;
+            lcfg.ambientIntensity = clampedInt;
+            s_Scene->SetLightingConfig(lcfg);
+        }
+        if (s_NetControl) {
+            s_NetControl->SendLightingUpdate(enabled, c.r, c.g, c.b, clampedInt, targetId);
+        }
+    }, py::arg("color") = py::none(), py::arg("intensity") = 0.4f,
+       py::arg("enabled") = true, py::arg("player") = py::none());
 }

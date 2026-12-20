@@ -1764,6 +1764,7 @@ export default function Editor() {
           relationships={doc.relationships}
           uiElements={doc.ui}
           sceneCamera={doc.camera}
+          sceneLighting={doc.lighting}
           spawnPosition={spawnPosition}
           selected={selected}
           onSelect={setSelected}

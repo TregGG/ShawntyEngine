@@ -95,6 +95,7 @@ export default function SceneViewport({
   entities,
   uiElements,
   sceneCamera,
+  sceneLighting,
   spawnPosition,
   selected,
   onSelect,
@@ -1050,6 +1051,60 @@ export default function SceneViewport({
         ctx.fillText(entity.name || 'Entity', rect.x + rect.w / 2, rect.y - 5);
       }
 
+      // Light 2D radius & spotlight cone gizmo + subtle additive bloom preview
+      if (!uiMode && entity.components?.light2d && entity.components.light2d.enabled !== false) {
+        const l = entity.components.light2d;
+        const ePos = t.position || [0, 0];
+        const eRot = t.rotation || 0;
+        const lx = ePos[0] + (l.localOffset?.[0] || 0);
+        const ly = ePos[1] + (l.localOffset?.[1] || 0);
+        const lp = worldToScreen(lx, ly, w, h);
+        const radPx = Math.max(8, (Number(l.radius) || 6) * zoom);
+        const lc = Array.isArray(l.color) && l.color.length >= 3 ? l.color : [1, 0.85, 0.55];
+        const r255 = Math.round(Math.max(0, Math.min(1, lc[0])) * 255);
+        const g255 = Math.round(Math.max(0, Math.min(1, lc[1])) * 255);
+        const b255 = Math.round(Math.max(0, Math.min(1, lc[2])) * 255);
+        const glowAlpha = Math.max(0.06, Math.min(0.45, (Number(l.glow ?? 0.22) + (sceneLighting?.enabled ? 0.14 : 0)) * (Number(l.intensity ?? 1.4) / 1.5)));
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const grad = ctx.createRadialGradient(lp.x, lp.y, 0, lp.x, lp.y, radPx);
+        grad.addColorStop(0, `rgba(${r255}, ${g255}, ${b255}, ${glowAlpha.toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${r255}, ${g255}, ${b255}, 0)`);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        const outerDeg = Math.max(1, Math.min(360, Number(l.outerAngleDeg ?? 360)));
+        if (outerDeg < 359) {
+          const halfRad = (outerDeg * 0.5 * Math.PI) / 180;
+          ctx.moveTo(lp.x, lp.y);
+          ctx.arc(lp.x, lp.y, radPx, -eRot - halfRad, -eRot + halfRad);
+          ctx.closePath();
+        } else {
+          ctx.arc(lp.x, lp.y, radPx, 0, Math.PI * 2);
+        }
+        ctx.fill();
+        ctx.restore();
+
+        if (isSelected) {
+          ctx.save();
+          ctx.strokeStyle = `rgba(${r255}, ${g255}, ${b255}, 0.85)`;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          if (outerDeg < 359) {
+            const halfRad = (outerDeg * 0.5 * Math.PI) / 180;
+            ctx.moveTo(lp.x, lp.y);
+            ctx.arc(lp.x, lp.y, radPx, -eRot - halfRad, -eRot + halfRad);
+            ctx.closePath();
+          } else {
+            ctx.arc(lp.x, lp.y, radPx, 0, Math.PI * 2);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+      }
+
       // Remote collaborator lock or selection indicator
       if (!uiMode && !editingPrefab && entity.editorId) {
         const lock = entityLocks?.[entity.editorId];
@@ -1139,6 +1194,20 @@ export default function SceneViewport({
         ctx.lineWidth = 1.5;
         ctx.fillRect(c.x - 4, c.y - 4, 8, 8);
         ctx.strokeRect(c.x - 4, c.y - 4, 8, 8);
+        ctx.restore();
+      }
+    }
+
+    // Scene 2D Ambient Lighting tint preview (subtle multiply shade when enabled)
+    if (!uiMode && !editingPrefab && sceneLighting?.enabled) {
+      const amb = Array.isArray(sceneLighting.ambientColor) && sceneLighting.ambientColor.length >= 3
+        ? sceneLighting.ambientColor : [0.28, 0.32, 0.44];
+      const ambInt = Math.max(0, Math.min(1, Number(sceneLighting.ambientIntensity ?? 0.4)));
+      const shadeAlpha = Math.max(0, Math.min(0.68, (1 - ambInt) * 0.72));
+      if (shadeAlpha > 0.01) {
+        ctx.save();
+        ctx.fillStyle = `rgba(${Math.round(amb[0] * 45)}, ${Math.round(amb[1] * 45)}, ${Math.round(amb[2] * 55)}, ${shadeAlpha.toFixed(3)})`;
+        ctx.fillRect(0, 0, w, h);
         ctx.restore();
       }
     }
@@ -1368,7 +1437,7 @@ export default function SceneViewport({
       }
     }
   }, [
-    entities, uiElements, sceneCamera, spawnPosition, selected, camera, uiMode,
+    entities, uiElements, sceneCamera, sceneLighting, spawnPosition, selected, camera, uiMode,
     tool, brushAsset, editCollider, gridStep, gizmos, liveWatch, liveSnapshot,
     animTime, editingPrefab, rotatingDeg,
     marquee, guides, cursorWorld, worldToScreen, screenToWorld, entityRectToScreen,

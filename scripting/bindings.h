@@ -71,6 +71,16 @@ struct ParticleProxy {
     EntityID entityId = 0;
 };
 
+struct ParallaxProxy {
+    EntityRegistryService* registry = nullptr;
+    EntityID entityId = 0;
+};
+
+struct Light2DProxy {
+    EntityRegistryService* registry = nullptr;
+    EntityID entityId = 0;
+};
+
 struct InputProxy {
     const Input* input = nullptr; // local input, when there is no server
     EntityID player = 0;          // otherwise the input this player sent

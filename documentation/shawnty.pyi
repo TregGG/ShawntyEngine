@@ -204,6 +204,35 @@ class Entity:
     """Remove the ParticleEmitter component from this entity"""
     def burst_particles(self, count: int = 0, player: Optional[Entity] = None) -> None: ...
     """Emit a networked particle burst from this entity's position (count=0 uses component burst_count)"""
+    def get_parallax(self) -> Optional[Parallax]: ...
+    """Get the Parallax Background component attached to this entity, or None"""
+    def add_parallax(
+        self,
+        factor: Vec2 = ...,
+        repeat_x: bool = False,
+        repeat_y: bool = False,
+        auto_scroll: Vec2 = ...,
+        sort_order: int = -10,
+    ) -> Parallax: ...
+    """Attach or replace a Parallax Background component on this entity"""
+    def remove_parallax(self) -> None: ...
+    """Remove the Parallax Background component from this entity"""
+    def get_light(self) -> Optional[Light2D]: ...
+    """Get the Light2D point/spotlight component attached to this entity, or None"""
+    def add_light(
+        self,
+        color: Optional[tuple[float, float, float]] = None,
+        intensity: float = 1.4,
+        radius: float = 6.0,
+        falloff: float = 1.6,
+        outer_angle: float = 360.0,
+        inner_angle: float = 360.0,
+        flicker: float = 0.0,
+        glow: float = 0.22,
+    ) -> Light2D: ...
+    """Attach or replace a 2D point or spotlight component on this entity"""
+    def remove_light(self) -> None: ...
+    """Remove the Light2D component from this entity"""
     def get_script(self, class_name: str = "") -> Any: ...
     """The Python object attached to this entity (or the one matching class_name), or None"""
     def get_scripts(self) -> list[Any]: ...
@@ -286,6 +315,27 @@ class ParticleEmitter:
     additive: bool
     def burst(self, count: int = 0, player: Optional[Entity] = None) -> None: ...
     """Fire a networked particle burst using this emitter's settings"""
+
+class Parallax:
+    """Depth-layered camera-relative scrolling & infinite tiling background component."""
+    enabled: bool
+    factor: Vec2
+    repeat_x: bool
+    repeat_y: bool
+    auto_scroll: Vec2
+    sort_order: int
+
+class Light2D:
+    """GPU-shaded 2D point or spotlight with optional flicker and volumetric glow halo."""
+    enabled: bool
+    color: tuple[float, float, float]
+    intensity: float
+    radius: float
+    falloff: float
+    inner_angle: float
+    outer_angle: float
+    flicker: float
+    glow: float
 
 def spawn(prefab: str, position: Vec2 = ...) -> Entity: ...
 def create_entity(
@@ -381,3 +431,10 @@ def set_camera_bounds(
 """Update or toggle the client camera world-bounds clamp rectangle at runtime"""
 def reset_camera(player: Optional[Entity] = None) -> None: ...
 """Clear scripted zoom, focus pan, and shake overrides, restoring scene camera defaults"""
+def set_ambient_light(
+    color: Optional[tuple[float, float, float]] = None,
+    intensity: float = 0.4,
+    enabled: bool = True,
+    player: Optional[Entity] = None,
+) -> None: ...
+"""Enable, tint, or dim 2D ambient lighting across all clients (or one target player)"""

@@ -70,9 +70,11 @@ void RenderManager::Render()
         return;
 
     CollectRenderables();
+    CollectLights();
     CollectDebugRenderables();
 
     SubmitRenderables();
+    SubmitLightGlows();
     SubmitParticles();
     SubmitDebugRenderables();
     
@@ -82,7 +84,19 @@ void RenderManager::Render()
 void RenderManager::CollectRenderables()
 {
     std::vector<EntityID> renderables = m_Scene->registry.ViewTransformAndSprite();   
-    const glm::mat4& vp = m_Camera->GetViewProjection();
+    const glm::vec2 camPos = m_Camera->GetRenderPosition();
+    const glm::vec2 viewSize = m_Camera->GetViewSize();
+    const float sceneTime = static_cast<float>(m_Scene->GetTime());
+
+    auto pushSprite = [&](const glm::vec2& pos, float rotation, const glm::vec2& size,
+                          const SpriteSheetAsset* sheet, int frameIndex, Layer layer, int sortOrder) {
+        glm::mat4 model = glm::translate(glm::mat4(1.0f), glm::vec3(pos, 0.0f));
+        if (rotation != 0.0f) {
+            model = glm::rotate(model, rotation, glm::vec3(0, 0, 1));
+        }
+        model = glm::scale(model, glm::vec3(size, 1.0f));
+        m_RenderQueue.push_back({ model, sheet, frameIndex, layer, sortOrder });
+    };
 
     for (EntityID e : renderables)
     {
@@ -104,38 +118,137 @@ void RenderManager::CollectRenderables()
             frameIndex >= static_cast<int>(sprite.spriteSheet->frames.size()))
             continue;
 
-        // Note: For parents and children, the absolute world position should be computed.
-        // For now, we assume transform.position is absolute world position, which should be
-        // scaled appropriately (this might need to be multiplied by PPT later).
-        glm::mat4 model = glm::translate(glm::mat4(1.0f), 
-                                         glm::vec3(transform.GetWorldPosition(), 0.0f));
+        const glm::vec2 basePos = transform.GetWorldPosition();
 
-        model = glm::rotate(model,
-                            transform.rotation,
-                            glm::vec3(0, 0, 1));
+        if (m_Scene->registry.HasComponent<ParallaxComponent>(e)) {
+            const auto& px = m_Scene->registry.GetComponent<ParallaxComponent>(e);
+            if (px.enabled) {
+                glm::vec2 drawPos = basePos + camPos * (glm::vec2(1.0f) - px.factor) + px.autoScroll * sceneTime;
+                const float tileW = std::max(0.25f, std::abs(transform.size.x));
+                const float tileH = std::max(0.25f, std::abs(transform.size.y));
 
-        model = glm::scale(model,
-                           glm::vec3(transform.size, 1.0f));
+                int xMin = 0, xMax = 0;
+                if (px.repeatX) {
+                    const float offsetX = std::fmod(drawPos.x - camPos.x, tileW);
+                    drawPos.x = camPos.x + offsetX;
+                    const int halfTiles = std::min(8, static_cast<int>(std::ceil((viewSize.x * 0.5f) / tileW)) + 1);
+                    xMin = -halfTiles;
+                    xMax = halfTiles;
+                }
+                int yMin = 0, yMax = 0;
+                if (px.repeatY) {
+                    const float offsetY = std::fmod(drawPos.y - camPos.y, tileH);
+                    drawPos.y = camPos.y + offsetY;
+                    const int halfTiles = std::min(8, static_cast<int>(std::ceil((viewSize.y * 0.5f) / tileH)) + 1);
+                    yMin = -halfTiles;
+                    yMax = halfTiles;
+                }
+                for (int ty = yMin; ty <= yMax; ++ty) {
+                    for (int tx = xMin; tx <= xMax; ++tx) {
+                        pushSprite(drawPos + glm::vec2(tx * tileW, ty * tileH),
+                                   transform.rotation, transform.size,
+                                   sprite.spriteSheet, frameIndex, sprite.layer, px.sortOrder);
+                    }
+                }
+                continue;
+            }
+        }
 
-        glm::mat4 mvp = vp * model;
-
-        m_RenderQueue.push_back({
-            mvp,
-            sprite.spriteSheet,
-            frameIndex,
-            sprite.layer
-        });
+        pushSprite(basePos, transform.rotation, transform.size,
+                   sprite.spriteSheet, frameIndex, sprite.layer, 0);
     }
 }
 
+void RenderManager::CollectLights()
+{
+    m_ActiveLights.clear();
+    m_LightGlowVerts.clear();
+
+    const LightingConfig& lcfg = m_Scene->GetLightingConfig();
+    const glm::vec2 camPos = m_Camera->GetRenderPosition();
+    const float sceneTime = static_cast<float>(m_Scene->GetTime());
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+
+    struct LightDist {
+        Light2DGPU gpu;
+        float glow;
+        float distSq;
+    };
+    std::vector<LightDist> gathered;
+
+    m_Scene->registry.ForEachAlive([&](EntityID e) {
+        if (!m_Scene->registry.HasComponent<Light2DComponent>(e) ||
+            !m_Scene->registry.HasComponent<TransformComponent>(e)) return;
+        const auto& l = m_Scene->registry.GetComponent<Light2DComponent>(e);
+        if (!l.enabled || l.intensity <= 0.001f || l.radius <= 0.01f) return;
+
+        const auto& tr = m_Scene->registry.GetComponent<TransformComponent>(e);
+        const glm::vec2 worldPos = tr.GetWorldPosition() + l.localOffset;
+        const float rot = tr.rotation;
+        const glm::vec2 dir(std::cos(rot), std::sin(rot));
+
+        float flickerMul = 1.0f;
+        if (l.flicker > 0.001f) {
+            const float phase = static_cast<float>(EntityIndex(e)) * 2.17f;
+            const float wave = std::sin(sceneTime * 13.7f + phase) * 0.6f + std::cos(sceneTime * 7.3f + phase * 1.9f) * 0.4f;
+            flickerMul = std::max(0.25f, 1.0f + l.flicker * wave);
+        }
+
+        Light2DGPU gpu;
+        gpu.position = worldPos;
+        gpu.radius = l.radius;
+        gpu.falloff = l.falloff;
+        gpu.color = l.color;
+        gpu.intensity = l.intensity * flickerMul;
+        gpu.direction = dir;
+        if (l.outerAngleDeg < 359.0f) {
+            gpu.cosInner = std::cos(std::min(l.innerAngleDeg, l.outerAngleDeg) * 0.5f * kDegToRad);
+            gpu.cosOuter = std::cos(l.outerAngleDeg * 0.5f * kDegToRad);
+        } else {
+            gpu.cosInner = -1.0f;
+            gpu.cosOuter = -1.0f;
+        }
+        const glm::vec2 diff = worldPos - camPos;
+        gathered.push_back({ gpu, l.glow * flickerMul, diff.x * diff.x + diff.y * diff.y });
+    });
+
+    if (gathered.size() > static_cast<size_t>(SpriteRendererClass::kMaxLights2D)) {
+        std::partial_sort(gathered.begin(), gathered.begin() + SpriteRendererClass::kMaxLights2D, gathered.end(),
+                          [](const LightDist& a, const LightDist& b) { return a.distSq < b.distSq; });
+        gathered.resize(SpriteRendererClass::kMaxLights2D);
+    }
+
+    for (const auto& item : gathered) {
+        m_ActiveLights.push_back(item.gpu);
+        if (item.glow > 0.005f) {
+            const float half = item.gpu.radius * 0.48f;
+            const float cx = item.gpu.position.x;
+            const float cy = item.gpu.position.y;
+            const float r = item.gpu.color.r;
+            const float g = item.gpu.color.g;
+            const float b = item.gpu.color.b;
+            const float a = std::clamp(item.glow * 0.55f, 0.0f, 0.65f);
+            m_LightGlowVerts.push_back({cx - half, cy - half, -1.0f, -1.0f, r, g, b, a, 0.0f});
+            m_LightGlowVerts.push_back({cx + half, cy - half,  1.0f, -1.0f, r, g, b, a, 0.0f});
+            m_LightGlowVerts.push_back({cx + half, cy + half,  1.0f,  1.0f, r, g, b, a, 0.0f});
+            m_LightGlowVerts.push_back({cx - half, cy - half, -1.0f, -1.0f, r, g, b, a, 0.0f});
+            m_LightGlowVerts.push_back({cx + half, cy + half,  1.0f,  1.0f, r, g, b, a, 0.0f});
+            m_LightGlowVerts.push_back({cx - half, cy + half, -1.0f,  1.0f, r, g, b, a, 0.0f});
+        }
+    }
+
+    m_SpriteRenderer.SetLightingState(lcfg.enabled, lcfg.ambientColor, lcfg.ambientIntensity, m_ActiveLights);
+}
 
 void RenderManager::SubmitRenderables()
 {
-    // Sort descending natively! Background (x) goes in first, UI (0) draws last specifically overwriting all frames on top continuously!
-    std::sort(m_RenderQueue.begin(), m_RenderQueue.end(), [](const RenderEntry& a, const RenderEntry& b) {
-        return static_cast<int>(a.layer) > static_cast<int>(b.layer);
+    // Sort descending by layer (Background first, UI last), then ascending by sortOrder
+    std::stable_sort(m_RenderQueue.begin(), m_RenderQueue.end(), [](const RenderEntry& a, const RenderEntry& b) {
+        if (a.layer != b.layer) return static_cast<int>(a.layer) > static_cast<int>(b.layer);
+        return a.sortOrder < b.sortOrder;
     });
 
+    const glm::mat4& vp = m_Camera->GetViewProjection();
     for (const RenderEntry& entry : m_RenderQueue)
     {
         const SpriteFrame& frame =
@@ -144,9 +257,16 @@ void RenderManager::SubmitRenderables()
         m_SpriteRenderer.DrawSprite(
             *entry.sheet->texture,
             frame,
-            entry.mvp
+            entry.model,
+            vp
         );
     }
+}
+
+void RenderManager::SubmitLightGlows()
+{
+    if (m_LightGlowVerts.empty() || !m_Camera) return;
+    m_SpriteRenderer.DrawParticles(m_Camera->GetViewProjection(), m_LightGlowVerts, true);
 }
 
 void RenderManager::SubmitParticles()

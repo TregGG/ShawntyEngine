@@ -591,6 +591,69 @@ class Coin:
     ],
   },
   {
+    id: 'comp-parallax',
+    category: 'component',
+    title: 'Parallax Background',
+    subtitle: 'Depth-layered camera-relative scrolling & infinite seamless tiling',
+    summary: 'Turns any Background sprite entity into a depth-scrolling parallax layer. Factor 0 pins the layer to the camera (skybox), 0.2–0.6 feels distant (mountains, clouds, nebula), and 1.0 moves at normal world speed. Enable Repeat X / Y for infinite seamless tiling across any map size.',
+    seeAlso: ['api-parallax', 'comp-camera-spawn', 'comp-sprite'],
+    properties: [
+      { name: 'Scroll Factor', py: 'px.factor', type: 'Vec2', desc: 'Parallax scroll multiplier per axis relative to the camera (0 = pinned to screen, 0.5 = half speed, 1.0 = world speed).' },
+      { name: 'Auto Scroll', py: 'px.auto_scroll', type: 'Vec2', desc: 'Continuous world-units/sec drift for clouds, scrolling starfields, or water.' },
+      { name: 'Repeat Horizontally / Vertically', py: 'px.repeat_x / px.repeat_y', type: 'bool', desc: 'Seamlessly tiles the sprite across the entire camera viewport in X and/or Y.' },
+      { name: 'Sort Order', py: 'px.sort_order', type: 'int', desc: 'Depth tie-breaker within the same layer (negative values render further behind, e.g. -20 sky, -10 mountains).' },
+    ],
+    examples: [
+      {
+        title: 'Add a scrolling infinite starfield from Python',
+        code: `from shawnty import Vec2
+
+px = entity.add_parallax(
+    factor=Vec2(0.3, 0.3),
+    repeat_x=True,
+    repeat_y=True,
+    auto_scroll=Vec2(-0.4, 0.0),
+    sort_order=-20,
+)`,
+      },
+    ],
+  },
+  {
+    id: 'comp-light2d',
+    category: 'component',
+    title: 'Light 2D & Scene Lighting',
+    subtitle: 'Real-time GPU point & spotlight shading, flicker, glow halos, and ambient darkness',
+    summary: 'Adds dynamic GPU-accelerated 2D point lights and directional spotlights (up to 32 simultaneous lights per frame) plus soft additive volumetric glow halos. Enable 2D Lighting under Main Camera to shade sprites with an ambient darkness color, or call shawnty.set_ambient_light() from Python for day/night cycles and lightning flashes.',
+    seeAlso: ['api-light2d', 'api-shawnty', 'comp-camera-spawn'],
+    properties: [
+      { name: 'Color', py: 'light.color', type: '(r, g, b)', desc: 'Light RGB color in 0..1.' },
+      { name: 'Intensity', py: 'light.intensity', type: 'float (0..5)', desc: 'Brightness multiplier contributed inside the light radius.' },
+      { name: 'Radius', py: 'light.radius', type: 'float (0.5..50)', desc: 'World-unit reach before attenuation hits zero.' },
+      { name: 'Falloff', py: 'light.falloff', type: 'float (0.25..6)', desc: 'Attenuation curve exponent; higher values create a tighter bright core.' },
+      { name: 'Inner / Outer Cone (°)', py: 'light.inner_angle / light.outer_angle', type: 'float (1..360)', desc: '360° = omnidirectional point light; smaller angles create a directional spotlight rotated with entity Transform.rotation.' },
+      { name: 'Flicker', py: 'light.flicker', type: 'float (0..0.6)', desc: 'Subtle organic intensity modulation for torches, campfires, and neon signs.' },
+      { name: 'Glow Halo', py: 'light.glow', type: 'float (0..1)', desc: 'Additive volumetric radial bloom drawn over the scene.' },
+    ],
+    examples: [
+      {
+        title: 'Dynamic day/night ambient shift and torch light in Python',
+        code: `import shawnty
+
+# Dim the scene to moody twilight for all players
+shawnty.set_ambient_light((0.25, 0.3, 0.48), intensity=0.35, enabled=True)
+
+# Attach a flickering warm torch light to an entity
+light = entity.add_light(
+    color=(1.0, 0.7, 0.3),
+    intensity=1.8,
+    radius=7.0,
+    flicker=0.14,
+    glow=0.3,
+)`,
+      },
+    ],
+  },
+  {
     id: 'comp-controller',
     category: 'component',
     title: 'Controller',
@@ -1276,6 +1339,12 @@ shawnty.camera_shake(0.35, 0.2, player=other)`,
         desc: 'Clear scripted zoom/focus overrides and active screen shake, restoring the scene’s default camera.',
       },
       {
+        name: 'set_ambient_light',
+        sig: 'shawnty.set_ambient_light(color=(0.28, 0.32, 0.44), intensity=0.4, enabled=True, player=None) -> None',
+        desc: 'Enable, tint, or dim 2D ambient lighting across all clients (or one target player) for night scenes, caves, or lightning flashes.',
+        example: `shawnty.set_ambient_light((0.22, 0.28, 0.48), intensity=0.35, enabled=True)`,
+      },
+      {
         name: 'is_server',
         sig: 'shawnty.is_server() -> bool',
         desc: 'Returns True when executing on the authoritative server.',
@@ -1350,6 +1419,12 @@ entity.position = Vec2(x + 2.0, y)`,
       { name: 'add_particles', sig: 'entity.add_particles(emit_rate=22.0, burst_count=16, shape="circle", additive=True, emitting=True) -> ParticleEmitter', desc: 'Attach a 2D ParticleEmitter component to this entity.' },
       { name: 'remove_particles', sig: 'entity.remove_particles() -> None', desc: 'Remove the ParticleEmitter component from this entity.' },
       { name: 'burst_particles', sig: 'entity.burst_particles(count=0, player=None) -> None', desc: 'Emit a synced particle burst at this entity using its ParticleEmitter settings (or a default sparkle burst if none is attached).' },
+      { name: 'get_parallax', sig: 'entity.get_parallax() -> Parallax | None', desc: 'Get the Parallax Background component attached to this entity.' },
+      { name: 'add_parallax', sig: 'entity.add_parallax(factor=Vec2(0.5, 0.25), repeat_x=False, repeat_y=False, auto_scroll=Vec2(0, 0), sort_order=-10) -> Parallax', desc: 'Attach a Parallax Background component to this entity.' },
+      { name: 'remove_parallax', sig: 'entity.remove_parallax() -> None', desc: 'Remove the Parallax Background component from this entity.' },
+      { name: 'get_light', sig: 'entity.get_light() -> Light2D | None', desc: 'Get the Light2D component attached to this entity.' },
+      { name: 'add_light', sig: 'entity.add_light(color=(1.0, 0.85, 0.55), intensity=1.4, radius=6.0, falloff=1.6, outer_angle=360.0, inner_angle=360.0, flicker=0.0, glow=0.22) -> Light2D', desc: 'Attach a 2D point or spotlight component to this entity.' },
+      { name: 'remove_light', sig: 'entity.remove_light() -> None', desc: 'Remove the Light2D component from this entity.' },
       {
         name: 'get_script',
         sig: 'entity.get_script(class_name="") -> Any | None',
@@ -1609,6 +1684,41 @@ plat.add_mover(mode="linear", offset=Vec2(0.0, 3.0), speed=1.2, carry_bodies=Tru
 if pt:
     pt.burst(24)`,
       },
+    ],
+  },
+  {
+    id: 'api-parallax',
+    category: 'class',
+    title: 'Parallax',
+    subtitle: 'Live proxy to a Parallax Background component on an entity',
+    summary: 'Returned by entity.get_parallax() or entity.add_parallax(...). Adjust camera-relative scroll factor, auto-scroll velocity, infinite tiling, or depth sort order at runtime.',
+    seeAlso: ['comp-parallax', 'api-entity'],
+    properties: [
+      { name: 'enabled', py: 'px.enabled', type: 'bool', desc: 'Enable or disable parallax scrolling.' },
+      { name: 'factor', py: 'px.factor', type: 'Vec2', desc: 'Camera-relative scroll multiplier (0 = screen-pinned, 0.5 = half speed, 1 = world speed).' },
+      { name: 'repeat_x', py: 'px.repeat_x', type: 'bool', desc: 'Tile seamlessly across the horizontal viewport.' },
+      { name: 'repeat_y', py: 'px.repeat_y', type: 'bool', desc: 'Tile seamlessly across the vertical viewport.' },
+      { name: 'auto_scroll', py: 'px.auto_scroll', type: 'Vec2', desc: 'Continuous world-units/sec drift velocity.' },
+      { name: 'sort_order', py: 'px.sort_order', type: 'int', desc: 'Depth tie-breaker within the sprite layer.' },
+    ],
+  },
+  {
+    id: 'api-light2d',
+    category: 'class',
+    title: 'Light2D',
+    subtitle: 'Live proxy to a 2D point or spotlight component on an entity',
+    summary: 'Returned by entity.get_light() or entity.add_light(...). Dynamically animate light color, intensity, radius, spotlight cone, flicker, or volumetric glow from Python.',
+    seeAlso: ['comp-light2d', 'api-shawnty', 'api-entity'],
+    properties: [
+      { name: 'enabled', py: 'light.enabled', type: 'bool', desc: 'Turn this light on or off.' },
+      { name: 'color', py: 'light.color', type: '(r, g, b)', desc: 'RGB tint tuple in 0..1.' },
+      { name: 'intensity', py: 'light.intensity', type: 'float', desc: 'Brightness multiplier (0..5).' },
+      { name: 'radius', py: 'light.radius', type: 'float', desc: 'World-unit light reach (0.5..50).' },
+      { name: 'falloff', py: 'light.falloff', type: 'float', desc: 'Radial falloff exponent (0.25..6).' },
+      { name: 'inner_angle', py: 'light.inner_angle', type: 'float', desc: 'Spotlight full-brightness inner cone in degrees (360 = point light).' },
+      { name: 'outer_angle', py: 'light.outer_angle', type: 'float', desc: 'Spotlight outer cone cutoff in degrees (360 = point light).' },
+      { name: 'flicker', py: 'light.flicker', type: 'float', desc: 'Organic intensity flicker amplitude (0..0.6).' },
+      { name: 'glow', py: 'light.glow', type: 'float', desc: 'Volumetric additive bloom halo strength (0..1).' },
     ],
   },
   {
@@ -2450,6 +2560,10 @@ const PREFIX_TO_DOC = {
   mover: 'api-mover',
   pt: 'api-particles',
   particles: 'api-particles',
+  px: 'api-parallax',
+  parallax: 'api-parallax',
+  light: 'api-light2d',
+  light2d: 'api-light2d',
   hit: 'api-raycasthit',
   Vec2: 'api-vec2',
 };
@@ -2463,6 +2577,8 @@ const DIRECT_SYMBOLS = {
   Effector: 'api-effector',
   Mover: 'api-mover',
   ParticleEmitter: 'api-particles',
+  Parallax: 'api-parallax',
+  Light2D: 'api-light2d',
   Transform: 'api-transform',
   RigidBody: 'api-rigidbody',
   Collider: 'api-collider',
@@ -2587,4 +2703,20 @@ export const INSPECTOR_TOOLTIPS = {
   'camera.useBounds': 'Clamp camera edges inside the amber world-bounds rectangle (Python: shawnty.set_camera_bounds)',
   'camera.boundsMin': 'Bottom-left world coordinate of the camera clamp rectangle',
   'camera.boundsMax': 'Top-right world coordinate of the camera clamp rectangle',
+  'lighting.enabled': 'Shade scene sprites with Ambient Color & Light 2D components (Python: shawnty.set_ambient_light)',
+  'lighting.ambientColor': 'Base ambient light tint across unlit areas of the scene',
+  'lighting.ambientIntensity': 'Ambient brightness from 0.0 (pitch dark) to 1.0 (full daylight)',
+  'parallax.factor': 'Scroll rate relative to camera (0 = pinned to screen, 0.5 = half speed, 1 = world speed) (Python: px.factor)',
+  'parallax.autoScroll': 'Continuous drift velocity in world units/sec (clouds, stars) (Python: px.auto_scroll)',
+  'parallax.repeatX': 'Tile seamlessly across the entire horizontal viewport (Python: px.repeat_x)',
+  'parallax.repeatY': 'Tile seamlessly across the entire vertical viewport (Python: px.repeat_y)',
+  'parallax.sortOrder': 'Depth order within the layer (lower numbers render further behind) (Python: px.sort_order)',
+  'light2d.color': 'RGB color emitted by this light (Python: light.color)',
+  'light2d.intensity': 'Brightness multiplier inside the light radius (0..5) (Python: light.intensity)',
+  'light2d.radius': 'World-unit reach of the light (0.5..50) (Python: light.radius)',
+  'light2d.falloff': 'Smoothness curve exponent (higher = tighter bright core) (Python: light.falloff)',
+  'light2d.angles': '360° = omnidirectional point light; smaller values create a directional spotlight rotated with Transform.rotation',
+  'light2d.flicker': 'Organic animated intensity flicker for torches and neon signs (0..0.6) (Python: light.flicker)',
+  'light2d.glow': 'Soft volumetric additive halo rendered over the scene (0..1) (Python: light.glow)',
+  'light2d.localOffset': 'Offset relative to entity Transform center',
 };

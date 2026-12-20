@@ -613,6 +613,15 @@ bool TestGame::OnInit()
         m_NetControl->OnCameraEffectCallback = [this](const CameraEffectPacket& pkt) {
             ApplyCameraEffect(pkt);
         };
+        m_NetControl->OnLightingUpdateCallback = [this](bool enabled, float r, float g, float b, float intensity) {
+            if (Scene* activeScene = m_SceneManager.GetActiveScene()) {
+                LightingConfig lcfg;
+                lcfg.enabled = enabled;
+                lcfg.ambientColor = glm::vec3(r, g, b);
+                lcfg.ambientIntensity = intensity;
+                activeScene->SetLightingConfig(lcfg);
+            }
+        };
         if (std::getenv("ENGINE_BOT") && m_AutoConnect.empty()) {
             ENGINE_LOG("Bot mode: Auto-connecting to local server");
             Join("127.0.0.1:7777");

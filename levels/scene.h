@@ -41,6 +41,13 @@ struct CameraConfig
     glm::vec2 boundsMax{30.0f, 20.0f};
 };
 
+struct LightingConfig
+{
+    bool enabled = false;
+    glm::vec3 ambientColor{0.28f, 0.32f, 0.44f};
+    float ambientIntensity = 0.4f;
+};
+
 class Scene
 {
 public:
@@ -91,6 +98,12 @@ public:
     CameraConfig& GetCameraConfig() { return m_CameraConfig; }
     const CameraConfig& GetCameraConfig() const { return m_CameraConfig; }
 
+    void SetLightingConfig(const LightingConfig& cfg) { m_LightingConfig = cfg; }
+    LightingConfig& GetLightingConfig() { return m_LightingConfig; }
+    const LightingConfig& GetLightingConfig() const { return m_LightingConfig; }
+
+    virtual double GetTime() const { return 0.0; }
+
 protected:
     AssetManager* m_Assets = nullptr;
     const Input* m_Input = nullptr;
@@ -102,6 +115,7 @@ protected:
     std::string m_PlayerPrefabOverride;
     glm::vec2 m_SpawnPosition = {0.0f, 0.0f};
     CameraConfig m_CameraConfig;
+    LightingConfig m_LightingConfig;
 
 };
 

@@ -206,6 +206,10 @@ function platformerScene() {
             colorStart: [0.45, 0.95, 0.72, 0.95], colorEnd: [1.0, 0.9, 0.35, 0],
             shape: 'spark', additive: true, localOffset: [0, 0.3], spawnRadius: 0.4,
           },
+          light2d: {
+            enabled: true, color: [0.45, 0.98, 0.72], intensity: 1.5, radius: 5.5, falloff: 1.5,
+            innerAngleDeg: 360, outerAngleDeg: 360, flicker: 0.06, glow: 0.24, localOffset: [0, 0.2],
+          },
           script: { path: 'scripts/goal.py', class: 'GoalFlag', properties: { bonus: 50 } },
         },
       },
@@ -301,6 +305,10 @@ function topdownScene() {
       sprite: { objectId: 'drone_bot', frameIndex: 0, layer: 'Foreground' },
       animator: makeAnim('drone_bot', 1.0),
       collider: { autoBounds: true, isTrigger: true },
+      light2d: {
+        enabled: true, color: [1.0, 0.35, 0.25], intensity: 1.3, radius: 4.5, falloff: 1.6,
+        innerAngleDeg: 360, outerAngleDeg: 360, flicker: 0.08, glow: 0.22, localOffset: [0, 0],
+      },
       script: {
         path: 'scripts/drone_patrol.py',
         class: 'TargetDrone',
@@ -318,6 +326,10 @@ function topdownScene() {
       sprite: { objectId: 'medkit', frameIndex: 0, layer: 'Foreground' },
       animator: makeAnim('medkit', 1.0),
       collider: { autoBounds: true, isTrigger: true },
+      light2d: {
+        enabled: true, color: [0.3, 1.0, 0.55], intensity: 1.2, radius: 4.2, falloff: 1.6,
+        innerAngleDeg: 360, outerAngleDeg: 360, flicker: 0.04, glow: 0.2, localOffset: [0, 0],
+      },
       script: { path: 'scripts/pickup_medkit.py', class: 'Medkit', properties: { heal: 35, respawn_time: 8.0 } },
     },
   });
@@ -335,6 +347,7 @@ function topdownScene() {
       boundsMin: [-12.5, -9.5],
       boundsMax: [12.5, 9.5],
     },
+    lighting: { enabled: true, ambientColor: [0.55, 0.62, 0.74], ambientIntensity: 0.68 },
     settings: { playerPrefab: 'player', spawnPosition: [0, -4.5] },
     entities: [
       makeBackdrop('arena_deck', 'Arena Deck', [0, 0], [22, 16], 'arena_floor'),
@@ -407,6 +420,10 @@ function spaceScene() {
       sprite: { objectId: 'power_crystal', frameIndex: 0, layer: 'Foreground' },
       animator: makeAnim('power_crystal', 1.0),
       collider: { autoBounds: true, isTrigger: true },
+      light2d: {
+        enabled: true, color: [0.38, 0.88, 1.0], intensity: 1.6, radius: 5.5, falloff: 1.5,
+        innerAngleDeg: 360, outerAngleDeg: 360, flicker: 0.06, glow: 0.3, localOffset: [0, 0],
+      },
       script: { path: 'scripts/crystal.py', class: 'WarpCrystal', properties: { value: 25, respawn_time: 6.0 } },
     },
   });
@@ -424,9 +441,16 @@ function spaceScene() {
       boundsMin: [-15, -11],
       boundsMax: [15, 11],
     },
+    lighting: { enabled: true, ambientColor: [0.42, 0.48, 0.68], ambientIntensity: 0.56 },
     settings: { playerPrefab: 'player', spawnPosition: [0, -4.0] },
     entities: [
-      makeBackdrop('cosmos', 'Starfield', [0, 0], [28, 20], 'space_backdrop'),
+      {
+        ...makeBackdrop('cosmos', 'Starfield', [0, 0], [28, 20], 'space_backdrop'),
+        components: {
+          ...makeBackdrop('cosmos', 'Starfield', [0, 0], [28, 20], 'space_backdrop').components,
+          parallax: { enabled: true, factor: [0.35, 0.35], repeatX: true, repeatY: true, autoScroll: [-0.25, 0.0], sortOrder: -20 },
+        },
+      },
       // Orbital perimeter bumpers
       makeSolidTile('bound_n', 'North Sector Wall', [0, 9.5], [27, 0.9], 'station_wall', 'Environment', 'Foreground'),
       makeSolidTile('bound_s', 'South Sector Wall', [0, -9.5], [27, 0.9], 'station_wall', 'Environment', 'Foreground'),

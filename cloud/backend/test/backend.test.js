@@ -1448,3 +1448,69 @@ class CameraTester:
     await api('POST', `/projects/${proj.id}/server/stop`, { token: alice });
   }
 });
+
+test('Phase 4 Parallax Backgrounds & 2D Lighting: starter parallax/lights, serialization, and Python API', async () => {
+  const proj = (await api('POST', '/projects', { token: alice, body: { name: 'LightSpaceGame', template: 'space' } })).json;
+  const sc = (await api('GET', `/projects/${proj.id}/scenes/main`, { token: alice })).json.scene;
+  assert.equal(sc.lighting?.enabled, true);
+  const starfield = sc.entities.find((e) => e.name === 'Starfield');
+  assert.ok(starfield?.components?.parallax, 'Space Starfield should have a Parallax Background component');
+  assert.equal(starfield.components.parallax.repeatX, true);
+  const crystal = sc.entities.find((e) => e.name === 'Warp Crystal');
+  assert.ok(crystal?.components?.light2d, 'Space Warp Crystal should have a Light2D component');
+
+  if (!canHost) return;
+  const lightScript = `import shawnty
+from shawnty import Vec2
+
+class LightParallaxTester:
+    def OnStart(self, entity, input):
+        px = entity.get_parallax()
+        assert px is not None and px.repeat_x is True, f"bad parallax: {px}"
+        px.auto_scroll = Vec2(-1.5, 0.25)
+        px.sort_order = -25
+        l = entity.get_light()
+        assert l is not None and l.radius == 7.5, f"bad light2d: {l}"
+        l.intensity = 2.1
+        l.color = (0.4, 0.9, 1.0)
+        l.outer_angle = 65.0
+        l.inner_angle = 30.0
+        shawnty.set_ambient_light((0.2, 0.25, 0.4), intensity=0.35, enabled=True)
+        entity.remove_parallax()
+        assert entity.get_parallax() is None
+        entity.remove_light()
+        assert entity.get_light() is None
+        added_px = entity.add_parallax(factor=Vec2(0.4, 0.2), repeat_x=True)
+        assert added_px is not None and added_px.repeat_x is True
+        added_l = entity.add_light(color=(1.0, 0.7, 0.25), intensity=1.8, radius=8.0, flicker=0.12)
+        assert added_l is not None and added_l.radius == 8.0
+        print("LIGHT_PARALLAX_API ok", flush=True)
+`;
+  await api('POST', `/projects/${proj.id}/scripts`, { token: alice, body: { name: 'light_test.py', content: lightScript } });
+  sc.entities.push({
+    editorId: 'ent_light_test',
+    name: 'LightParallaxTester',
+    category: 'Environment',
+    components: {
+      transform: { position: [0, 0], size: [4, 4], rotation: 0 },
+      parallax: { enabled: true, factor: [0.3, 0.3], repeatX: true, repeatY: false, autoScroll: [0, 0], sortOrder: -15 },
+      light2d: { enabled: true, color: [1, 0.85, 0.5], intensity: 1.5, radius: 7.5, falloff: 1.5, innerAngleDeg: 360, outerAngleDeg: 360, flicker: 0.1, glow: 0.25 },
+      script: { path: 'scripts/light_test.py', class: 'LightParallaxTester' },
+    },
+  });
+  const logs = [];
+  const sock = connect(url, { forceNew: true });
+  sockets.push(sock);
+  try {
+    await new Promise((resolve) => {
+      sock.once('joined', resolve);
+      sock.on('connect', () => sock.emit('join_project', proj.id, alice));
+    });
+    sock.on('console_output', (msg) => logs.push(msg.data || ''));
+    await api('PUT', `/projects/${proj.id}/scenes/main`, { token: alice, body: { scene: sc } });
+    await waitForLog(logs, 'LIGHT_PARALLAX_API ok', 8000);
+  } finally {
+    sock.close();
+    await api('POST', `/projects/${proj.id}/server/stop`, { token: alice });
+  }
+});

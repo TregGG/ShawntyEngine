@@ -435,6 +435,34 @@ shawnty.reset_camera()
 
 ---
 
+### Parallax Backgrounds & 2D Lighting (`Parallax`, `Light2D`, `shawnty.set_ambient_light`)
+
+Scroll and infinitely tile background sprites or shade scenes dynamically with up to 32 simultaneous GPU 2D lights. See [`parallax_and_lighting.md`](./parallax_and_lighting.md) for full JSON & visual details.
+
+```python
+# Parallax scrolling backdrop
+px = entity.add_parallax(
+    factor=shawnty.Vec2(0.35, 0.25),
+    repeat_x=True,
+    auto_scroll=shawnty.Vec2(-0.4, 0.0),
+    sort_order=-20,
+)
+
+# Enable twilight ambient lighting across all clients
+shawnty.set_ambient_light((0.28, 0.32, 0.48), intensity=0.38, enabled=True)
+
+# Attach a flickering point or spotlight
+light = entity.add_light(
+    color=(1.0, 0.72, 0.3),
+    intensity=1.7,
+    radius=6.5,
+    flicker=0.14,
+    glow=0.28,
+)
+```
+
+---
+
 ### `shawnty.Input`
 
 Read-only access to keyboard and mouse state. Passed as the `input` argument to script methods.

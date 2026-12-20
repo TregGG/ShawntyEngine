@@ -36,11 +36,11 @@ Every frame, the `RenderManager` renders the scene using three clean phases:
    });
    ```
    *Background sprites are drawn first; UI sprites are drawn last on top of everything.*
-3. **Execution**: The sorted sprite batch is passed to the sprite shader program and drawn via OpenGL calls.
-4. **2D Batched Particle Pass**: After scene sprites and before UI overlays, `RenderManager` queries the active `ParticleSystem` for its live vertex batches and calls `SpriteRendererClass::DrawParticles`. Particles are rendered in at most **2 GPU draw calls**:
+3. **Execution & 2D Lighting**: Before drawing sprites, `RenderManager::CollectLights()` gathers up to 32 closest active `Light2DComponent` sources and uploads ambient + light uniforms to the OpenGL 3.3 sprite shader. Parallax entities (`ParallaxComponent`) are expanded into seamlessly tiled quads sorted by `layer` and `sortOrder`.
+4. **Volumetric Light Glows & 2D Batched Particle Pass**: After scene sprites and before UI overlays, `RenderManager` draws additive volumetric light halos (`SubmitLightGlows()`) followed by the `ParticleSystem` batches via `SpriteRendererClass::DrawParticles` in at most **2 GPU draw calls**:
    - Standard alpha-blended particles (`GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA`) for smoke, dust, and snow.
    - Additive glow particles (`GL_SRC_ALPHA, GL_ONE`) for sparks, fire, coin glints, and thrusters.
-   - Shapes (`Circle`, `Square`, `Spark`) are evaluated procedurally in the OpenGL 3.3 fragment shader with no texture binds required (see [`particles.md`](./particles.md)).
+   - Shapes (`Circle`, `Square`, `Spark`) are evaluated procedurally in the OpenGL 3.3 fragment shader with no texture binds required (see [`particles.md`](./particles.md) and [`parallax_and_lighting.md`](./parallax_and_lighting.md)).
 
 ---
 

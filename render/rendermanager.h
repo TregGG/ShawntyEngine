@@ -31,8 +31,10 @@ public:
 
 private:
     void CollectRenderables();
+    void CollectLights();
     void CollectDebugRenderables();
     void SubmitRenderables();
+    void SubmitLightGlows();
     void SubmitParticles();
     void SubmitDebugRenderables();
     void RenderUI();
@@ -45,13 +47,16 @@ private:
     SpriteRendererClass m_SpriteRenderer;
     std::vector<ParticleVertex> m_ParticleAlpha;
     std::vector<ParticleVertex> m_ParticleAdditive;
+    std::vector<ParticleVertex> m_LightGlowVerts;
+    std::vector<Light2DGPU> m_ActiveLights;
 
     struct RenderEntry
     {
-        glm::mat4 mvp;
+        glm::mat4 model;
         const SpriteSheetAsset* sheet;
         int frameIndex;
         Layer layer;
+        int sortOrder;
     };
     
     struct DebugRenderEntry

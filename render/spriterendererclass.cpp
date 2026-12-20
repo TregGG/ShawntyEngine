@@ -55,9 +55,41 @@ void SpriteRendererClass::SetupQuad()
     glBindVertexArray(0);
 }
 
+void SpriteRendererClass::SetLightingState(bool enabled,
+                                           const glm::vec3& ambientColor,
+                                           float ambientIntensity,
+                                           const std::vector<Light2DGPU>& lights)
+{
+    if (!m_Initialized || !m_Shader) return;
+    glUseProgram(m_Shader);
+    glUniform1i(m_LocLightingEnabled, enabled ? 1 : 0);
+    if (!enabled) return;
+
+    glUniform3f(m_LocAmbientColor, ambientColor.r, ambientColor.g, ambientColor.b);
+    glUniform1f(m_LocAmbientIntensity, ambientIntensity);
+
+    const int count = std::min<int>(static_cast<int>(lights.size()), kMaxLights2D);
+    glUniform1i(m_LocLightCount, count);
+    if (count > 0) {
+        glm::vec4 posRadFall[kMaxLights2D];
+        glm::vec4 colorInt[kMaxLights2D];
+        glm::vec4 dirSpot[kMaxLights2D];
+        for (int i = 0; i < count; ++i) {
+            const auto& l = lights[i];
+            posRadFall[i] = glm::vec4(l.position.x, l.position.y, l.radius, l.falloff);
+            colorInt[i] = glm::vec4(l.color.r, l.color.g, l.color.b, l.intensity);
+            dirSpot[i] = glm::vec4(l.direction.x, l.direction.y, l.cosInner, l.cosOuter);
+        }
+        glUniform4fv(m_LocLightPosRadFall, count, &posRadFall[0][0]);
+        glUniform4fv(m_LocLightColorInt, count, &colorInt[0][0]);
+        glUniform4fv(m_LocLightDirSpot, count, &dirSpot[0][0]);
+    }
+}
+
 void SpriteRendererClass::DrawSprite(const TextureGPU& texture,
                                      const SpriteFrame& frame,
-                                     const glm::mat4& mvp)
+                                     const glm::mat4& model,
+                                     const glm::mat4& vp)
 {
     // calculate UVs from frame
     float u0 = (float)frame.x / texture.width;
@@ -72,14 +104,16 @@ void SpriteRendererClass::DrawSprite(const TextureGPU& texture,
         -0.5f,  0.5f,  u0, v0
     };
 
+    const glm::mat4 mvp = vp * model;
+
     glUseProgram(m_Shader);
 
-    glUniformMatrix4fv(glGetUniformLocation(m_Shader, "u_MVP"),
-                       1, GL_FALSE, &mvp[0][0]);
+    glUniformMatrix4fv(m_LocMVP, 1, GL_FALSE, &mvp[0][0]);
+    glUniformMatrix4fv(m_LocModel, 1, GL_FALSE, &model[0][0]);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, texture.handle);
-    glUniform1i(glGetUniformLocation(m_Shader, "u_Texture"), 0);
+    glUniform1i(m_LocTexture, 0);
 
     glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
     glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
@@ -118,26 +152,61 @@ layout (location = 0) in vec2 aPos;
 layout (location = 1) in vec2 aUV;
 
 uniform mat4 u_MVP;
+uniform mat4 u_Model;
 
 out vec2 vUV;
+out vec2 vWorldPos;
 
 void main()
 {
     vUV = aUV;
+    vWorldPos = (u_Model * vec4(aPos, 0.0, 1.0)).xy;
     gl_Position = u_MVP * vec4(aPos, 0.0, 1.0);
 }
 )";
 
     const char* fragmentSrc = R"(#version 330 core
 in vec2 vUV;
+in vec2 vWorldPos;
 
 uniform sampler2D u_Texture;
+uniform int u_LightingEnabled;
+uniform vec3 u_AmbientColor;
+uniform float u_AmbientIntensity;
+uniform int u_LightCount;
+uniform vec4 u_LightPosRadFall[32];
+uniform vec4 u_LightColorInt[32];
+uniform vec4 u_LightDirSpot[32];
 
 out vec4 FragColor;
 
 void main()
 {
-    FragColor = texture(u_Texture, vUV);
+    vec4 tex = texture(u_Texture, vUV);
+    if (u_LightingEnabled == 0) {
+        FragColor = tex;
+        return;
+    }
+
+    vec3 accum = u_AmbientColor * u_AmbientIntensity;
+    for (int i = 0; i < u_LightCount; ++i) {
+        vec2 d = vWorldPos - u_LightPosRadFall[i].xy;
+        float radius = u_LightPosRadFall[i].z;
+        float dist = length(d);
+        if (dist < radius) {
+            float t = clamp(1.0 - dist / radius, 0.0, 1.0);
+            float att = pow(t, u_LightPosRadFall[i].w);
+            float spot = 1.0;
+            float cosOuter = u_LightDirSpot[i].w;
+            if (cosOuter > -0.999) {
+                vec2 ldir = dist > 0.0001 ? (d / dist) : u_LightDirSpot[i].xy;
+                float dp = dot(ldir, u_LightDirSpot[i].xy);
+                spot = smoothstep(cosOuter, u_LightDirSpot[i].z, dp);
+            }
+            accum += u_LightColorInt[i].rgb * (u_LightColorInt[i].a * att * spot);
+        }
+    }
+    FragColor = vec4(tex.rgb * accum, tex.a);
 }
 )";
 
@@ -183,6 +252,17 @@ void main()
     // shaders no longer needed after linking
     glDeleteShader(vertexShader);
     glDeleteShader(fragmentShader);
+
+    m_LocMVP = glGetUniformLocation(m_Shader, "u_MVP");
+    m_LocModel = glGetUniformLocation(m_Shader, "u_Model");
+    m_LocTexture = glGetUniformLocation(m_Shader, "u_Texture");
+    m_LocLightingEnabled = glGetUniformLocation(m_Shader, "u_LightingEnabled");
+    m_LocAmbientColor = glGetUniformLocation(m_Shader, "u_AmbientColor");
+    m_LocAmbientIntensity = glGetUniformLocation(m_Shader, "u_AmbientIntensity");
+    m_LocLightCount = glGetUniformLocation(m_Shader, "u_LightCount");
+    m_LocLightPosRadFall = glGetUniformLocation(m_Shader, "u_LightPosRadFall");
+    m_LocLightColorInt = glGetUniformLocation(m_Shader, "u_LightColorInt");
+    m_LocLightDirSpot = glGetUniformLocation(m_Shader, "u_LightDirSpot");
 }
 
 void SpriteRendererClass::SetupDebugQuad()

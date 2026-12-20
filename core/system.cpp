@@ -93,7 +93,11 @@ bool System::Initialize(int width, int height, const char* title, bool headless)
     }
 
     glfwWindowHint(GLFW_CLIENT_API,GLFW_OPENGL_API);
+#ifdef _WIN32
+    glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_NATIVE_CONTEXT_API);
+#else
     glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
+#endif
 //    glfwWindowHint(GLFW_VERSION_MAJOR,3);
 //    glfwWindowHint(GLFW_VERSION_MINOR,3);
 //    glfwWindowHint(GLFW_OPENGL_PROFILE,GLFW_OPENGL_CORE_PROFILE);

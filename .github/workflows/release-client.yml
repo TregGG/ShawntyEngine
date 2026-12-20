@@ -153,7 +153,8 @@ jobs:
                 fi
               done
           ls -la "$STAGE/"
-          ls "$STAGE"/*glfw*.dll "$STAGE"/*freetype*.dll "$STAGE"/*curl*.dll >/dev/null
+          ls "$STAGE"/*glfw*.dll "$STAGE"/*freetype*.dll "$STAGE"/*curl*.dll \
+             "$STAGE"/libstdc++-*.dll "$STAGE"/libgcc_s_seh-*.dll "$STAGE"/libwinpthread-*.dll >/dev/null
 
           cp assets/comic.ttf "$STAGE/assets/"
           cp assets/fonts/*.ttf "$STAGE/assets/fonts/"

@@ -645,7 +645,7 @@ void ReplicationServer::Sample(Entry& e, uint32_t tick)
     }
 }
 
-void ReplicationServer::UpdateEntities(NetworkService& net, uint32_t tick)
+void ReplicationServer::UpdateEntities(NetworkService& net, uint32_t tick, bool sampleMotion)
 {
     Out removed, spawned;
     removed.Header(PacketType::NetDestroy, tick);
@@ -659,7 +659,7 @@ void ReplicationServer::UpdateEntities(NetworkService& net, uint32_t tick)
         Entry& e = m_Entries[slot];
         if (!e.used) continue;
         if (m_Registry->IsAlive(e.entity)) {
-            Sample(e, tick);
+            if (sampleMotion) Sample(e, tick);
             continue;
         }
         removed.Unsigned(e.netId);
@@ -710,7 +710,9 @@ void ReplicationServer::Tick(NetworkService& net, uint32_t tick, const std::map<
     for (const auto& [peer, st] : ownStates) {
         if (st.urgent) { anyUrgent = true; break; }
     }
-    if (entities) UpdateEntities(net, tick);
+    // Always check spawns/destroys every tick (60 Hz) so projectiles flush immediately,
+    // while routine position deltas stay at kSendInterval (30 Hz) to save bandwidth.
+    UpdateEntities(net, tick, entities);
     if (!entities && !periodicOwn && !anyUrgent) return;
 
     for (auto& [peer, p] : m_Peers) {

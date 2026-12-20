@@ -99,6 +99,28 @@ private:
     AudioService m_Audio;
     ParticleSystem m_Particles;
 
+    // 0ms client-side predicted cosmetic projectiles (configured by server via PredictedShotConfig)
+    struct PredictedShotRule {
+        int inputKey = 0;
+        bool isMouse = true;
+        bool enabled = true;
+        std::string sprite;
+        float speed = 14.0f;
+        float size = 0.6f;
+        float lifetime = 0.18f;
+        float cooldown = 0.25f;
+        float cdRemaining = 0.0f;
+    };
+    struct PredictedVisual {
+        EntityID entity = 0;
+        Scene* scene = nullptr;
+        glm::vec2 vel = {0.0f, 0.0f};
+        float remaining = 0.0f;
+    };
+    std::vector<PredictedShotRule> m_PredictedShotRules;
+    std::vector<PredictedVisual> m_PredictedVisuals;
+    void UpdatePredictedShots(Scene* activeScene, float deltaTime);
+
     // Networking UI state
     ClientLaunchOptions m_LaunchOptions;
     ClientLauncher m_Launcher;

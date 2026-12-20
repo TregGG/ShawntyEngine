@@ -75,12 +75,15 @@ public:
     std::function<void(const ParticleBurstPacket& pkt)> OnParticleBurstCallback;
     std::function<void(const CameraEffectPacket& pkt)> OnCameraEffectCallback;
     std::function<void(bool enabled, float r, float g, float b, float intensity)> OnLightingUpdateCallback;
+    std::function<void(const PredictedShotConfigPacket& pkt)> OnPredictedShotConfigCallback;
     void SetHud(const std::string& id, const std::string& text, float x, float y, float scale, float r, float g, float b, EntityID targetPlayer = 0);
     void ClearHud(const std::string& id, EntityID targetPlayer = 0);
     void PlayAudioEvent(AudioEventAction action, const std::string& clip, float volume, float pitch, float x, float y, bool loop, bool spatial, float maxDistance, EntityID targetPlayer = 0);
     void EmitParticleBurst(const ParticleBurstPacket& pkt, EntityID targetPlayer = 0);
     void SendCameraEffect(const CameraEffectPacket& pkt, EntityID targetPlayer = 0);
     void SendLightingUpdate(bool enabled, float r, float g, float b, float intensity, EntityID targetPlayer = 0);
+    void SendPredictedShotConfig(const PredictedShotConfigPacket& pkt, EntityID targetPlayer = 0);
+    int GetPlayerPingMs(EntityID playerEntity) const;
     std::vector<EntityID> GetActivePlayerEntities() const;
     EntityID GetEntityForPeer(ENetPeer* peer) const {
         auto it = m_PeerToEntity.find(peer);

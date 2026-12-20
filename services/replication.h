@@ -182,7 +182,7 @@ private:
 
     uint32_t AddEntry(EntityID entity, uint32_t netId, bool scene, bool player);
     bool IsPartOfPlayer(EntityID entity) const;
-    void UpdateEntities(NetworkService& net, uint32_t tick);
+    void UpdateEntities(NetworkService& net, uint32_t tick, bool sampleMotion = true);
     void Sample(Entry& entry, uint32_t tick);
     NetSpawn DescribeSpawn(const Entry& entry, uint32_t tick) const;
     void SendSnapshots(NetworkService& net, ENetPeer* peer, Peer& state, uint32_t tick, const NetOwnState* own, bool entities);

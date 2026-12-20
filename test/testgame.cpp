@@ -252,6 +252,13 @@ void TestGame::DisconnectToLauncher(const std::string& banner)
     m_IntentionalDisconnect = false;
     m_Audio.StopAll();
     m_Particles.Clear();
+    m_PredictedShotRules.clear();
+    for (const auto& pv : m_PredictedVisuals) {
+        if (pv.scene && pv.scene->registry.IsAlive(pv.entity)) {
+            pv.scene->registry.Destroy(pv.entity);
+        }
+    }
+    m_PredictedVisuals.clear();
     ResetCameraEffects();
     m_Launcher.NotifyDisconnected(banner);
 }
@@ -314,6 +321,8 @@ static std::vector<KeybindEntry> LoadProjectKeybinds(const std::string& root) {
 void TestGame::SwitchProject(const std::string& root, const std::string& scenePath)
 {
     m_StatusText = nullptr;
+    m_PredictedShotRules.clear();
+    m_PredictedVisuals.clear();
     if (m_NetControl) {
         m_NetControl->OnSceneChanged();
         m_NetControl->BindScene(nullptr, nullptr);
@@ -415,6 +424,13 @@ void TestGame::HandleSceneReloaded(const std::string& path, DataDrivenScene* sce
     m_Launcher.SetGameKeybinds(LoadProjectKeybinds(ProjectPaths::Root()));
     m_Audio.StopAll();
     m_Particles.Clear();
+    m_PredictedShotRules.clear();
+    for (const auto& pv : m_PredictedVisuals) {
+        if (pv.scene && pv.scene->registry.IsAlive(pv.entity)) {
+            pv.scene->registry.Destroy(pv.entity);
+        }
+    }
+    m_PredictedVisuals.clear();
     ResetCameraEffects();
     StartSceneAudioSources(scene);
     if (m_NetControl && m_SceneManager.GetActiveScene() == scene) {
@@ -622,6 +638,40 @@ bool TestGame::OnInit()
                 activeScene->SetLightingConfig(lcfg);
             }
         };
+        m_NetControl->OnPredictedShotConfigCallback = [this](const PredictedShotConfigPacket& pkt) {
+            if (pkt.inputKey < 0) {
+                m_PredictedShotRules.clear();
+                return;
+            }
+            const bool isMouse = (pkt.flags & PredictedShotConfigPacket::kFlagIsMouse) != 0;
+            const bool enabled = (pkt.flags & PredictedShotConfigPacket::kFlagEnabled) != 0;
+            for (auto it = m_PredictedShotRules.begin(); it != m_PredictedShotRules.end(); ++it) {
+                if (it->inputKey == pkt.inputKey && it->isMouse == isMouse) {
+                    if (!enabled || pkt.sprite[0] == '\0') {
+                        m_PredictedShotRules.erase(it);
+                    } else {
+                        it->enabled = true;
+                        it->sprite = pkt.sprite;
+                        it->speed = pkt.speed;
+                        it->size = pkt.size;
+                        it->lifetime = pkt.lifetime;
+                        it->cooldown = pkt.cooldown;
+                    }
+                    return;
+                }
+            }
+            if (!enabled || pkt.sprite[0] == '\0' || m_PredictedShotRules.size() >= 12) return;
+            PredictedShotRule rule;
+            rule.inputKey = pkt.inputKey;
+            rule.isMouse = isMouse;
+            rule.enabled = true;
+            rule.sprite = pkt.sprite;
+            rule.speed = pkt.speed;
+            rule.size = pkt.size;
+            rule.lifetime = pkt.lifetime;
+            rule.cooldown = pkt.cooldown;
+            m_PredictedShotRules.push_back(std::move(rule));
+        };
         if (std::getenv("ENGINE_BOT") && m_AutoConnect.empty()) {
             ENGINE_LOG("Bot mode: Auto-connecting to local server");
             Join("127.0.0.1:7777");
@@ -793,6 +843,7 @@ void TestGame::OnUpdate(float deltaTime)
     // Step camera follow, deadzone, look-ahead, bounds, zoom & screen shake
     if (Scene* activeScene = m_SceneManager.GetActiveScene()) {
         UpdateCamera(activeScene, deltaTime);
+        UpdatePredictedShots(activeScene, deltaTime);
         m_Particles.Update(activeScene, deltaTime);
         const glm::vec2 cam = activeScene->GetCamera().GetCameraPosition();
         m_Audio.Update(cam.x, cam.y);
@@ -837,6 +888,93 @@ void TestGame::OnUpdate(float deltaTime)
             m_StatusText = nullptr;
             m_UIHidden = true;
         }
+    }
+}
+
+void TestGame::UpdatePredictedShots(Scene* activeScene, float deltaTime)
+{
+    // Advance and expire active cosmetic predicted projectiles
+    for (size_t i = 0; i < m_PredictedVisuals.size(); ) {
+        auto& pv = m_PredictedVisuals[i];
+        pv.remaining -= deltaTime;
+        if (pv.scene != activeScene || pv.remaining <= 0.0f || !activeScene->registry.IsAlive(pv.entity)) {
+            if (pv.scene == activeScene && activeScene->registry.IsAlive(pv.entity)) {
+                activeScene->registry.Destroy(pv.entity);
+            }
+            m_PredictedVisuals[i] = m_PredictedVisuals.back();
+            m_PredictedVisuals.pop_back();
+            continue;
+        }
+        if (activeScene->registry.HasComponent<TransformComponent>(pv.entity)) {
+            auto& tr = activeScene->registry.GetComponent<TransformComponent>(pv.entity);
+            tr.position += pv.vel * deltaTime;
+            tr.localPosition = tr.position;
+        }
+        ++i;
+    }
+
+    // Spawn 0ms cosmetic predicted projectiles only when connected as a remote Client
+    if (!m_NetService || m_NetService->GetMode() != NetworkMode::Client || !m_NetControl) return;
+    if (m_PredictedShotRules.empty() || m_Launcher.IsBlockingInput()) return;
+    const EntityID localPlayer = m_NetControl->GetLocalPlayerID();
+    if (localPlayer == 0 || !activeScene->registry.HasComponent<TransformComponent>(localPlayer)) return;
+    const Input* input = activeScene->GetInput();
+    if (!input || activeScene->GetViewportWidth() <= 0 || activeScene->GetViewportHeight() <= 0) return;
+
+    double mx = 0.0, my = 0.0;
+    input->GetMousePosition(mx, my);
+    const Camera& cam = activeScene->GetCamera();
+    const glm::vec2 view = cam.GetViewSize();
+    const glm::vec2 aimWorld = cam.GetCameraPosition() + glm::vec2(
+        (static_cast<float>(mx) / activeScene->GetViewportWidth() - 0.5f) * view.x,
+        (0.5f - static_cast<float>(my) / activeScene->GetViewportHeight()) * view.y);
+    const glm::vec2 origin = activeScene->registry.GetComponent<TransformComponent>(localPlayer).position;
+    glm::vec2 dir = aimWorld - origin;
+    const float len = glm::length(dir);
+    dir = (len > 0.01f) ? (dir / len) : glm::vec2(1.0f, 0.0f);
+
+    // Match cosmetic lifetime to live server RTT so it hands off cleanly when NetSpawn arrives
+    ENetPeer* srvPeer = m_NetService->GetServerPeer();
+    const float rttSec = srvPeer ? (static_cast<float>(srvPeer->roundTripTime) / 1000.0f) : 0.08f;
+
+    for (auto& rule : m_PredictedShotRules) {
+        if (rule.cdRemaining > 0.0f) rule.cdRemaining = std::max(0.0f, rule.cdRemaining - deltaTime);
+        if (!rule.enabled || rule.cdRemaining > 0.0f) continue;
+        const bool triggered = rule.isMouse
+            ? input->IsMouseButtonPressed(rule.inputKey)
+            : input->IsKeyPressed(rule.inputKey);
+        if (!triggered) continue;
+
+        rule.cdRemaining = rule.cooldown;
+        const SpriteSheetAsset* sheet = nullptr;
+        try {
+            sheet = m_AssetManager.GetSpriteSheet(rule.sprite);
+        } catch (...) {
+            continue;
+        }
+        if (!sheet) continue;
+
+        const EntityID ent = activeScene->registry.Create(EntityCategory::Projectile, "__pred_shot", "PredictedShot");
+        TransformComponent tr;
+        tr.position = origin;
+        tr.localPosition = origin;
+        tr.size = glm::vec2(rule.size, rule.size);
+        tr.rotation = std::atan2(dir.y, dir.x);
+        activeScene->registry.AddComponent<TransformComponent>(ent, tr);
+
+        SpriteComponent2D sc;
+        sc.objectId = rule.sprite;
+        sc.spriteSheet = sheet;
+        sc.frameIndex = 0;
+        sc.layer = Layer::Foreground;
+        activeScene->registry.AddComponent<SpriteComponent2D>(ent, sc);
+
+        PredictedVisual pv;
+        pv.entity = ent;
+        pv.scene = activeScene;
+        pv.vel = dir * rule.speed;
+        pv.remaining = std::clamp(rttSec + 0.025f, 0.05f, rule.lifetime);
+        m_PredictedVisuals.push_back(pv);
     }
 }
 

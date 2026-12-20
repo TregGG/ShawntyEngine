@@ -1802,6 +1802,66 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
     }, py::arg("player") = py::none());
 
     // ========================================
+    // Netcode helpers: ping, lag-compensated catch-up, 0ms predicted cosmetic shots
+    // ========================================
+    m.def("get_ping", [](const py::object& player) -> int {
+        if (!s_NetControl) return 0;
+        return s_NetControl->GetPlayerPingMs(IdOrZero(player));
+    }, py::arg("player"));
+
+    m.def("lag_compensate", [](const py::object& projectile, const py::object& owner, float maxMs) -> float {
+        if (!s_NetControl) return 0.0f;
+        const EntityID projId = IdOrZero(projectile);
+        const EntityID ownerId = IdOrZero(owner);
+        if (projId == 0 || ownerId == 0) return 0.0f;
+        auto& scene = CurrentScene();
+        if (!scene.registry.IsAlive(projId) ||
+            !scene.registry.HasComponent<TransformComponent>(projId) ||
+            !scene.registry.HasComponent<RigidBodyComponent>(projId)) {
+            return 0.0f;
+        }
+        const int pingMs = s_NetControl->GetPlayerPingMs(ownerId);
+        const float clampedMax = std::clamp(Finite(maxMs), 0.0f, 250.0f);
+        const float catchupSec = std::min(clampedMax, static_cast<float>(pingMs) * 0.5f) / 1000.0f;
+        if (catchupSec <= 0.001f) return 0.0f;
+
+        auto& tr = scene.registry.GetComponent<TransformComponent>(projId);
+        const glm::vec2 vel = scene.registry.GetComponent<RigidBodyComponent>(projId).GetVelocity();
+        const glm::vec2 delta = vel * catchupSec;
+        const float dist = glm::length(delta);
+        if (dist <= 1e-4f) return 0.0f;
+
+        const glm::vec2 dir = delta / dist;
+        RaycastHit hit;
+        glm::vec2 target = tr.position + delta;
+        if (scene.GetPhysics().Raycast(tr.position, dir, dist, hit, 0xFFFFFFFFu, ownerId, false) && hit.entity != projId) {
+            const float safeDist = std::max(0.0f, hit.distance - 0.1f);
+            target = tr.position + dir * safeDist;
+        }
+        tr.position = target;
+        tr.localPosition = target;
+        return catchupSec;
+    }, py::arg("projectile"), py::arg("owner"), py::arg("max_ms") = 120.0f);
+
+    m.def("set_predicted_shot", [](const py::object& player, int key, const std::string& sprite,
+                                   float speed, float size, float lifetime, float cooldown,
+                                   bool isMouse, bool enabled) {
+        if (!s_NetControl) return;
+        PredictedShotConfigPacket pkt{};
+        pkt.inputKey = key;
+        pkt.flags = (enabled ? PredictedShotConfigPacket::kFlagEnabled : 0) |
+                    (isMouse ? PredictedShotConfigPacket::kFlagIsMouse : 0);
+        std::strncpy(pkt.sprite, sprite.c_str(), sizeof(pkt.sprite) - 1);
+        pkt.speed = Finite(speed);
+        pkt.size = Finite(size);
+        pkt.lifetime = Finite(lifetime);
+        pkt.cooldown = Finite(cooldown);
+        s_NetControl->SendPredictedShotConfig(pkt, IdOrZero(player));
+    }, py::arg("player"), py::arg("key"), py::arg("sprite"),
+       py::arg("speed") = 14.0f, py::arg("size") = 0.6f, py::arg("lifetime") = 0.18f,
+       py::arg("cooldown") = 0.25f, py::arg("is_mouse") = true, py::arg("enabled") = true);
+
+    // ========================================
     // Parallax & 2D Lighting (Light2D + Ambient)
     // ========================================
     py::class_<ParallaxProxy>(m, "Parallax")

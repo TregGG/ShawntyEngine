@@ -512,6 +512,42 @@ void NetworkControl::SendLightingUpdate(bool enabled, float r, float g, float b,
     }
 }
 
+void NetworkControl::SendPredictedShotConfig(const PredictedShotConfigPacket& rawPkt, EntityID targetPlayer) {
+    PredictedShotConfigPacket pkt = rawPkt;
+    pkt.header.type = PacketType::PredictedShotConfig;
+    pkt.header.tick = m_ServerTick;
+    pkt.sprite[sizeof(pkt.sprite) - 1] = '\0';
+    pkt.speed = std::clamp(std::isfinite(pkt.speed) ? pkt.speed : 14.0f, 0.5f, 80.0f);
+    pkt.size = std::clamp(std::isfinite(pkt.size) ? pkt.size : 0.6f, 0.1f, 8.0f);
+    pkt.lifetime = std::clamp(std::isfinite(pkt.lifetime) ? pkt.lifetime : 0.18f, 0.04f, 1.5f);
+    pkt.cooldown = std::clamp(std::isfinite(pkt.cooldown) ? pkt.cooldown : 0.25f, 0.0f, 15.0f);
+
+    if (m_NetService && m_NetService->GetMode() == NetworkMode::Server) {
+        if (targetPlayer == 0) {
+            SendToPlayers(&pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+        } else {
+            for (const auto& [peer, entID] : m_PeerToEntity) {
+                if (entID == targetPlayer) {
+                    m_NetService->SendPacket(peer, 0, &pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+                    break;
+                }
+            }
+        }
+    } else if (!m_NetService || m_NetService->GetMode() == NetworkMode::Offline) {
+        if (OnPredictedShotConfigCallback) OnPredictedShotConfigCallback(pkt);
+    }
+}
+
+int NetworkControl::GetPlayerPingMs(EntityID playerEntity) const {
+    if (!m_NetService || m_NetService->GetMode() != NetworkMode::Server || playerEntity == 0) return 0;
+    for (const auto& [peer, entID] : m_PeerToEntity) {
+        if (entID == playerEntity && peer) {
+            return static_cast<int>(peer->roundTripTime);
+        }
+    }
+    return 0;
+}
+
 void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
     if (!m_NetService || !data || size < sizeof(PacketHeader)) return;
     PacketHeader header;
@@ -710,6 +746,16 @@ void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
                         std::clamp(lPkt.g, 0.0f, 1.0f),
                         std::clamp(lPkt.b, 0.0f, 1.0f),
                         std::clamp(lPkt.intensity, 0.0f, 1.0f));
+                }
+            }
+        } else if (header.type == PacketType::PredictedShotConfig && size >= sizeof(PredictedShotConfigPacket)) {
+            PredictedShotConfigPacket sPkt;
+            std::memcpy(&sPkt, data, sizeof(PredictedShotConfigPacket));
+            sPkt.sprite[sizeof(sPkt.sprite) - 1] = '\0';
+            if (std::isfinite(sPkt.speed) && std::isfinite(sPkt.size) &&
+                std::isfinite(sPkt.lifetime) && std::isfinite(sPkt.cooldown)) {
+                if (OnPredictedShotConfigCallback) {
+                    OnPredictedShotConfigCallback(sPkt);
                 }
             }
         } else if (header.type == PacketType::TickSync) {

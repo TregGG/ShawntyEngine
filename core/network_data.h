@@ -26,7 +26,8 @@ enum class PacketType : uint8_t {
     AudioEvent,      // Server -> Client (reliable SFX / music playback event)
     ParticleBurst,   // Server -> Client (reliable 2D particle burst event)
     CameraEffect,    // Server -> Client (reliable camera shake, zoom, focus, bounds)
-    LightingUpdate   // Server -> Client (reliable scene ambient 2D lighting update)
+    LightingUpdate,  // Server -> Client (reliable scene ambient 2D lighting update)
+    PredictedShotConfig // Server -> Client (reliable 0ms cosmetic projectile rule)
 };
 
 #pragma pack(push, 1)
@@ -155,6 +156,19 @@ struct LightingUpdatePacket {
     float g;
     float b;
     float intensity;
+};
+
+struct PredictedShotConfigPacket {
+    static constexpr uint8_t kFlagEnabled = 1;
+    static constexpr uint8_t kFlagIsMouse = 2;
+    PacketHeader header;
+    int32_t inputKey;   // GLFW key or mouse button code (-1 clears all)
+    uint8_t flags;
+    char sprite[64];    // objectId for cosmetic predicted projectile
+    float speed;
+    float size;
+    float lifetime;
+    float cooldown;
 };
 
 #pragma pack(pop)

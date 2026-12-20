@@ -2,6 +2,8 @@
 
 Welcome to the ShawntyEngine developer documentation. The exact same component references, Python API docs, and recipes are also searchable live inside the Web Studio via the **Docs** drawer and `/docs`.
 
+> **Building games with an AI agent?** Point any coding agent to the single-file **[AI Agent Game Authoring Guide](../AGENT_GAME_GUIDE.md)** — it contains the complete `.spack` package format, REST API, component JSON schemas, Python `shawnty` API, and multiplayer rules in one file.
+
 ## Core Engine & Gameplay Systems
 - **[Entities & Components (ECS)](./components.md)** — `GameObject`, `EntityRegistryService`, and all built-in components
 - **[Physics, Effectors, Movers & Tilemaps](./physics.md)** — RigidBody, 32-bit layers, casts, 0 ms predicted Effectors & Path Movers

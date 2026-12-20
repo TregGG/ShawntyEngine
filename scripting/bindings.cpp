@@ -1638,4 +1638,61 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
        py::arg("gravity") = -6.0f, py::arg("size") = 0.22f, py::arg("size_end") = 0.03f,
        py::arg("lifetime") = 0.45f, py::arg("shape") = "circle", py::arg("additive") = true,
        py::arg("player") = py::none());
+
+    // ========================================
+    // Camera Effects (shake, zoom, focus, bounds)
+    // ========================================
+    m.def("camera_shake", [](float intensity, float duration, float frequency, const py::object& player) {
+        if (!s_NetControl) return;
+        CameraEffectPacket pkt{};
+        pkt.action = static_cast<uint8_t>(CameraEffectAction::Shake);
+        pkt.p0 = std::clamp(Finite(intensity), 0.0f, 5.0f);
+        pkt.p1 = std::clamp(Finite(duration), 0.02f, 5.0f);
+        pkt.p2 = std::clamp(Finite(frequency), 4.0f, 80.0f);
+        s_NetControl->SendCameraEffect(pkt, IdOrZero(player));
+    }, py::arg("intensity") = 0.45f, py::arg("duration") = 0.25f,
+       py::arg("frequency") = 28.0f, py::arg("player") = py::none());
+
+    m.def("set_camera_zoom", [](float scale, float smoothness, const py::object& player) {
+        if (!s_NetControl) return;
+        CameraEffectPacket pkt{};
+        pkt.action = static_cast<uint8_t>(CameraEffectAction::SetZoom);
+        pkt.p0 = std::clamp(Finite(scale), 0.2f, 10.0f);
+        pkt.p1 = std::clamp(Finite(smoothness), 0.0f, 40.0f);
+        s_NetControl->SendCameraEffect(pkt, IdOrZero(player));
+    }, py::arg("scale"), py::arg("smoothness") = 6.0f, py::arg("player") = py::none());
+
+    m.def("set_camera_position", [](const glm::vec2& position, float duration, const py::object& player) {
+        if (!s_NetControl) return;
+        const glm::vec2 pos = Finite(position);
+        CameraEffectPacket pkt{};
+        pkt.action = static_cast<uint8_t>(CameraEffectAction::SetPosition);
+        pkt.p0 = pos.x;
+        pkt.p1 = pos.y;
+        pkt.p2 = std::clamp(Finite(duration), 0.0f, 60.0f);
+        s_NetControl->SendCameraEffect(pkt, IdOrZero(player));
+    }, py::arg("position"), py::arg("duration") = 0.0f, py::arg("player") = py::none());
+
+    m.def("set_camera_bounds", [](const glm::vec2& minPos, const glm::vec2& maxPos, bool enabled, const py::object& player) {
+        if (!s_NetControl) return;
+        glm::vec2 mn = Finite(minPos);
+        glm::vec2 mx = Finite(maxPos);
+        if (mn.x > mx.x) std::swap(mn.x, mx.x);
+        if (mn.y > mx.y) std::swap(mn.y, mx.y);
+        CameraEffectPacket pkt{};
+        pkt.action = static_cast<uint8_t>(CameraEffectAction::SetBounds);
+        pkt.flags = enabled ? CameraEffectPacket::kFlagEnabled : 0;
+        pkt.p0 = mn.x;
+        pkt.p1 = mn.y;
+        pkt.p2 = mx.x;
+        pkt.p3 = mx.y;
+        s_NetControl->SendCameraEffect(pkt, IdOrZero(player));
+    }, py::arg("min_pos"), py::arg("max_pos"), py::arg("enabled") = true, py::arg("player") = py::none());
+
+    m.def("reset_camera", [](const py::object& player) {
+        if (!s_NetControl) return;
+        CameraEffectPacket pkt{};
+        pkt.action = static_cast<uint8_t>(CameraEffectAction::Reset);
+        s_NetControl->SendCameraEffect(pkt, IdOrZero(player));
+    }, py::arg("player") = py::none());
 }

@@ -1388,3 +1388,63 @@ class ParticleTester:
     await api('POST', `/projects/${proj.id}/server/stop`, { token: alice });
   }
 });
+
+test('Phase 3 Camera Follow, Bounds & Screen Shake: scene serialization and Python camera API', async () => {
+  const proj = (await api('POST', '/projects', { token: alice, body: { name: 'CameraGame', template: 'platformer' } })).json;
+  const sc = (await api('GET', `/projects/${proj.id}/scenes/main`, { token: alice })).json.scene;
+  assert.equal(sc.camera.followPlayer, true);
+  assert.equal(sc.camera.useBounds, true);
+  assert.deepEqual(sc.camera.followOffset, [0, 0.8]);
+  assert.deepEqual(sc.camera.deadzone, [1.0, 0.6]);
+  assert.equal(sc.camera.lookAhead, 0.18);
+  assert.deepEqual(sc.camera.boundsMin, [-14, -5.5]);
+  assert.deepEqual(sc.camera.boundsMax, [14, 11]);
+
+  if (!canHost) return;
+  const camScript = `import shawnty
+from shawnty import Vec2
+
+class CameraTester:
+    def OnStart(self, entity, input):
+        shawnty.camera_shake(0.5, 0.25, 30.0)
+        shawnty.set_camera_zoom(1.35, smoothness=6.0)
+        shawnty.set_camera_position(Vec2(4.0, 2.0), duration=1.2)
+        shawnty.set_camera_bounds(Vec2(-20.0, -8.0), Vec2(20.0, 14.0), enabled=True)
+        shawnty.reset_camera()
+        print("CAMERA_API ok", flush=True)
+`;
+  await api('POST', `/projects/${proj.id}/scripts`, { token: alice, body: { name: 'camera_test.py', content: camScript } });
+  sc.camera = {
+    ...sc.camera,
+    followOffset: [0.5, 1.0],
+    deadzone: [1.2, 0.8],
+    lookAhead: 0.25,
+    useBounds: true,
+    boundsMin: [-18, -6],
+    boundsMax: [18, 12],
+  };
+  sc.entities.push({
+    editorId: 'ent_camera_test',
+    name: 'CameraTester',
+    category: 'Environment',
+    components: {
+      transform: { position: [0, 0], size: [1, 1], rotation: 0 },
+      script: { path: 'scripts/camera_test.py', class: 'CameraTester' },
+    },
+  });
+  const logs = [];
+  const sock = connect(url, { forceNew: true });
+  sockets.push(sock);
+  try {
+    await new Promise((resolve) => {
+      sock.once('joined', resolve);
+      sock.on('connect', () => sock.emit('join_project', proj.id, alice));
+    });
+    sock.on('console_output', (msg) => logs.push(msg.data || ''));
+    await api('PUT', `/projects/${proj.id}/scenes/main`, { token: alice, body: { scene: sc } });
+    await waitForLog(logs, 'CAMERA_API ok', 8000);
+  } finally {
+    sock.close();
+    await api('POST', `/projects/${proj.id}/server/stop`, { token: alice });
+  }
+});

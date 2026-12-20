@@ -353,3 +353,31 @@ def emit_particles(
     player: Optional[Entity] = None,
 ) -> None: ...
 """Spawn a networked one-shot 2D particle burst at a world position (colors are 0..1 RGB or RGBA tuples)"""
+def camera_shake(
+    intensity: float = 0.45,
+    duration: float = 0.25,
+    frequency: float = 28.0,
+    player: Optional[Entity] = None,
+) -> None: ...
+"""Trigger trauma-damped screen shake on all clients (or one target player)"""
+def set_camera_zoom(
+    scale: float,
+    smoothness: float = 6.0,
+    player: Optional[Entity] = None,
+) -> None: ...
+"""Smoothly animate client camera zoom scale (0.2-10.0; larger zooms out; smoothness=0 snaps)"""
+def set_camera_position(
+    position: Vec2,
+    duration: float = 0.0,
+    player: Optional[Entity] = None,
+) -> None: ...
+"""Pan client camera to a world position (duration > 0 returns to player follow automatically; 0 holds until reset_camera)"""
+def set_camera_bounds(
+    min_pos: Vec2,
+    max_pos: Vec2,
+    enabled: bool = True,
+    player: Optional[Entity] = None,
+) -> None: ...
+"""Update or toggle the client camera world-bounds clamp rectangle at runtime"""
+def reset_camera(player: Optional[Entity] = None) -> None: ...
+"""Clear scripted zoom, focus pan, and shake overrides, restoring scene camera defaults"""

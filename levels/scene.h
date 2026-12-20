@@ -29,6 +29,18 @@ struct DebugLine
     glm::vec3 color;
 };
 
+struct CameraConfig
+{
+    bool followPlayer = false;
+    float smoothness = 8.0f;
+    glm::vec2 followOffset{0.0f, 0.0f};
+    glm::vec2 deadzone{0.0f, 0.0f};
+    float lookAhead = 0.0f;
+    bool useBounds = false;
+    glm::vec2 boundsMin{-30.0f, -15.0f};
+    glm::vec2 boundsMax{30.0f, 20.0f};
+};
+
 class Scene
 {
 public:
@@ -69,11 +81,15 @@ public:
     const glm::vec2& GetSpawnPosition() const { return m_SpawnPosition; }
 
     void SetCameraFollow(bool follow, float smoothness = 8.0f) {
-        m_CameraFollowPlayer = follow;
-        m_CameraSmoothness = smoothness;
+        m_CameraConfig.followPlayer = follow;
+        m_CameraConfig.smoothness = smoothness;
     }
-    bool GetCameraFollow() const { return m_CameraFollowPlayer; }
-    float GetCameraSmoothness() const { return m_CameraSmoothness; }
+    bool GetCameraFollow() const { return m_CameraConfig.followPlayer; }
+    float GetCameraSmoothness() const { return m_CameraConfig.smoothness; }
+
+    void SetCameraConfig(const CameraConfig& cfg) { m_CameraConfig = cfg; }
+    CameraConfig& GetCameraConfig() { return m_CameraConfig; }
+    const CameraConfig& GetCameraConfig() const { return m_CameraConfig; }
 
 protected:
     AssetManager* m_Assets = nullptr;
@@ -85,8 +101,7 @@ protected:
     int m_ViewportHeight = 720;
     std::string m_PlayerPrefabOverride;
     glm::vec2 m_SpawnPosition = {0.0f, 0.0f};
-    bool m_CameraFollowPlayer = false;
-    float m_CameraSmoothness = 8.0f;
+    CameraConfig m_CameraConfig;
 
 };
 

@@ -412,6 +412,29 @@ pt.burst(20)                # Or entity.burst_particles(20)
 
 ---
 
+### Camera Effects (`shawnty.camera_shake`, `set_camera_zoom`, `set_camera_position`, `set_camera_bounds`, `reset_camera`)
+
+Trigger screen shake, smooth zoom transitions, temporary focus pans, and runtime world-bounds clamping from Python scripts. See [`camera.md`](./camera.md) for scene JSON follow/deadzone/look-ahead settings.
+
+```python
+# Screen shake (all players, or pass player=other for one client)
+shawnty.camera_shake(intensity=0.5, duration=0.3, frequency=28.0)
+
+# Smoothly zoom out to 1.5x view scale
+shawnty.set_camera_zoom(1.5, smoothness=5.0)
+
+# Pan to a landmark for 1.5 seconds, then automatically resume player follow
+shawnty.set_camera_position(shawnty.Vec2(16.0, 4.0), duration=1.5)
+
+# Clamp camera inside a boss arena
+shawnty.set_camera_bounds(shawnty.Vec2(4.0, -6.0), shawnty.Vec2(28.0, 12.0), enabled=True)
+
+# Restore scene defaults
+shawnty.reset_camera()
+```
+
+---
+
 ### `shawnty.Input`
 
 Read-only access to keyboard and mouse state. Passed as the `input` argument to script methods.
@@ -646,17 +669,20 @@ class Collectible:
             entity.destroy()
 ```
 
-### Example 3: Camera Follow
+### Example 3: Boss Room Camera Trigger
 
 ```python
 import shawnty
+from shawnty import Vec2
 
-class CameraTarget:
-    """Attach to the entity the camera should follow."""
+class BossRoomTrigger:
+    """Locks the camera into a boss arena with dramatic shake & zoom."""
 
-    def OnUpdate(self, entity, dt, input):
-        # Note: camera control requires C++ access
-        # This script just prints the position for debugging
-        pos = entity.get_transform().get_world_position()
-        # A future version could expose camera control to scripts
+    def OnTriggerEnter(self, entity, other, input):
+        if other.get_category() != "Player":
+            return
+        shawnty.camera_shake(0.55, 0.35, player=other)
+        shawnty.set_camera_zoom(1.45, smoothness=5.0, player=other)
+        shawnty.set_camera_position(Vec2(18.0, 3.0), duration=1.2, player=other)
+        shawnty.set_camera_bounds(Vec2(6.0, -6.0), Vec2(30.0, 12.0), enabled=True, player=other)
 ```

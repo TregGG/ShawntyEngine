@@ -24,7 +24,8 @@ enum class PacketType : uint8_t {
     NetDestroy,      // Server -> Client (reliable)
     HudUpdate,       // Server -> Client (reliable scriptable HUD text)
     AudioEvent,      // Server -> Client (reliable SFX / music playback event)
-    ParticleBurst    // Server -> Client (reliable 2D particle burst event)
+    ParticleBurst,   // Server -> Client (reliable 2D particle burst event)
+    CameraEffect     // Server -> Client (reliable camera shake, zoom, focus, bounds)
 };
 
 #pragma pack(push, 1)
@@ -124,6 +125,25 @@ struct ParticleBurstPacket {
     float lifetime;
     uint8_t r0, g0, b0, a0;
     uint8_t r1, g1, b1, a1;
+};
+
+enum class CameraEffectAction : uint8_t {
+    Shake = 0,
+    SetZoom = 1,
+    SetPosition = 2,
+    SetBounds = 3,
+    Reset = 4,
+};
+
+struct CameraEffectPacket {
+    static constexpr uint8_t kFlagEnabled = 1;
+    PacketHeader header;
+    uint8_t action;
+    uint8_t flags;
+    float p0; // Shake: intensity | SetZoom: scale      | SetPosition: x        | SetBounds: minX
+    float p1; // Shake: duration  | SetZoom: smoothness | SetPosition: y        | SetBounds: minY
+    float p2; // Shake: frequency | SetZoom: unused     | SetPosition: duration | SetBounds: maxX
+    float p3; // Shake: unused    | SetZoom: unused     | SetPosition: unused   | SetBounds: maxY
 };
 
 #pragma pack(pop)

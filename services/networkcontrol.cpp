@@ -406,6 +406,32 @@ void NetworkControl::EmitParticleBurst(const ParticleBurstPacket& rawPkt, Entity
     }
 }
 
+void NetworkControl::SendCameraEffect(const CameraEffectPacket& rawPkt, EntityID targetPlayer) {
+    CameraEffectPacket pkt = rawPkt;
+    pkt.header.type = PacketType::CameraEffect;
+    pkt.header.tick = m_ServerTick;
+    if (pkt.action > static_cast<uint8_t>(CameraEffectAction::Reset)) return;
+    if (!std::isfinite(pkt.p0)) pkt.p0 = 0.0f;
+    if (!std::isfinite(pkt.p1)) pkt.p1 = 0.0f;
+    if (!std::isfinite(pkt.p2)) pkt.p2 = 0.0f;
+    if (!std::isfinite(pkt.p3)) pkt.p3 = 0.0f;
+
+    if (m_NetService && m_NetService->GetMode() == NetworkMode::Server) {
+        if (targetPlayer == 0) {
+            SendToPlayers(&pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+        } else {
+            for (const auto& [peer, entID] : m_PeerToEntity) {
+                if (entID == targetPlayer) {
+                    m_NetService->SendPacket(peer, 0, &pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+                    break;
+                }
+            }
+        }
+    } else if (!m_NetService || m_NetService->GetMode() == NetworkMode::Offline) {
+        if (OnCameraEffectCallback) OnCameraEffectCallback(pkt);
+    }
+}
+
 void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
     if (!m_NetService || !data || size < sizeof(PacketHeader)) return;
     PacketHeader header;
@@ -580,6 +606,16 @@ void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
                 std::isfinite(pPkt.lifetime) && pPkt.shape <= 2) {
                 if (OnParticleBurstCallback) {
                     OnParticleBurstCallback(pPkt);
+                }
+            }
+        } else if (header.type == PacketType::CameraEffect && size >= sizeof(CameraEffectPacket)) {
+            CameraEffectPacket cPkt;
+            std::memcpy(&cPkt, data, sizeof(CameraEffectPacket));
+            if (cPkt.action <= static_cast<uint8_t>(CameraEffectAction::Reset) &&
+                std::isfinite(cPkt.p0) && std::isfinite(cPkt.p1) &&
+                std::isfinite(cPkt.p2) && std::isfinite(cPkt.p3)) {
+                if (OnCameraEffectCallback) {
+                    OnCameraEffectCallback(cPkt);
                 }
             }
         } else if (header.type == PacketType::TickSync) {

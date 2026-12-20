@@ -946,13 +946,13 @@ class Turret:
     id: 'comp-camera-spawn',
     category: 'component',
     title: 'Main Camera & Player Spawn',
-    subtitle: 'Per-scene camera framing, follow smoothness, and multiplayer spawn point',
-    summary: 'Every scene automatically includes a Main Camera (shown as a dashed 16:9 viewport frame) and a blue Player Spawn marker. Select either in the Hierarchy or drag their handles directly in the Viewport.',
-    seeAlso: ['comp-transform', 'guide-platformer'],
+    subtitle: 'Camera follow, deadzone, velocity look-ahead, world bounds, screen shake, and spawn point',
+    summary: 'Every scene automatically includes a Main Camera (dashed blue 16:9 frame), optional amber World Bounds clamp box, and a blue Player Spawn marker. Select Main Camera in the Hierarchy to drag its viewport frame or world-bounds corners directly in the canvas, or trigger camera shake, zoom, focus pans, and bounds changes from Python.',
+    seeAlso: ['api-shawnty', 'comp-transform', 'guide-platformer'],
     properties: [
       {
         name: 'Camera Position',
-        py: 'scene.camera.position (Inspector)',
+        py: 'scene.camera.position / shawnty.set_camera_position(...)',
         type: 'Vec2',
         desc: 'Initial world-space center of the camera when the scene loads.',
         parts: [
@@ -962,15 +962,53 @@ class Turret:
       },
       {
         name: 'Zoom Scale',
-        py: 'scene.camera.scale (Inspector)',
+        py: 'scene.camera.scale / shawnty.set_camera_zoom(...)',
         type: 'float',
-        desc: 'Viewport zoom factor. Scale 1.0 shows 17.8 × 10.0 world units; larger numbers zoom further out to reveal more of the map.',
+        desc: 'Viewport zoom factor (0.2–10). Scale 1.0 shows 17.8 × 10.0 world units; larger numbers zoom further out to reveal more of the map.',
       },
       {
         name: 'Follow Player',
         py: 'scene.camera.followPlayer (Inspector)',
         type: 'bool',
-        desc: 'When enabled, the camera smoothly tracks each connected client’s own player entity.',
+        desc: 'When enabled, the camera smoothly tracks each connected client’s own player entity using exponential damping.',
+      },
+      {
+        name: 'Smoothness',
+        py: 'scene.camera.smoothness (Inspector)',
+        type: 'float',
+        desc: 'Exponential follow stiffness (0 = instant snap, 6–12 = smooth arcade follow). Frame-rate independent across 60Hz and 144Hz monitors.',
+      },
+      {
+        name: 'Follow Offset',
+        py: 'scene.camera.followOffset (Inspector)',
+        type: 'Vec2',
+        desc: 'Constant world-unit offset added to the followed player’s position (e.g. [0, 1.0] to show more sky above the player in platformers).',
+        parts: [
+          { name: 'X', desc: 'Horizontal lead offset from player center' },
+          { name: 'Y', desc: 'Vertical framing offset from player center' },
+        ],
+      },
+      {
+        name: 'Deadzone',
+        py: 'scene.camera.deadzone (Inspector)',
+        type: 'Vec2',
+        desc: 'Half-width and half-height of the inner box around the camera center where the player can move freely before the camera begins scrolling. Visualized as a dashed inner box when Main Camera is selected.',
+        parts: [
+          { name: 'X', desc: 'Horizontal half-deadzone in world units' },
+          { name: 'Y', desc: 'Vertical half-deadzone in world units' },
+        ],
+      },
+      {
+        name: 'Look-Ahead',
+        py: 'scene.camera.lookAhead (Inspector)',
+        type: 'float',
+        desc: 'Velocity-based look-ahead lead in seconds (0–1.5). Smoothly shifts the camera ahead of the player’s movement direction (clamped to 25% of the view).',
+      },
+      {
+        name: 'World Bounds (Clamp to Bounds)',
+        py: 'scene.camera.useBounds / boundsMin / boundsMax',
+        type: 'bool + Vec2 + Vec2',
+        desc: 'Keeps the camera viewport edges inside the amber world-bounds rectangle so players never see past level walls. Use "Fit Bounds to Scene" or drag the amber corner handles in the viewport, or lock into an arena at runtime with shawnty.set_camera_bounds().',
       },
       {
         name: 'Spawn Position',
@@ -987,7 +1025,25 @@ class Turret:
 player.position = Vec2(0.0, 2.0)`,
       },
     ],
-    examples: [],
+    examples: [
+      {
+        title: 'Impact screen shake, dramatic zoom, and boss room bounds',
+        code: `import shawnty
+from shawnty import Vec2
+
+class BossDoor:
+    def OnTriggerEnter(self, entity, other, input):
+        if other.get_category() != "Player":
+            return
+        # Shake screen for the triggering player
+        shawnty.camera_shake(intensity=0.5, duration=0.3, player=other)
+        # Pan toward the boss for 1.5s, then return to player follow
+        shawnty.set_camera_position(Vec2(18.0, 4.0), duration=1.5, player=other)
+        # Zoom out slightly and clamp camera to the boss arena
+        shawnty.set_camera_zoom(1.4, smoothness=5.0, player=other)
+        shawnty.set_camera_bounds(Vec2(6.0, -6.0), Vec2(30.0, 12.0), enabled=True, player=other)`,
+      },
+    ],
   },
 
   // =========================================================================
@@ -1187,6 +1243,37 @@ shawnty.set_hud("score", f"Score: {self.score}", x=24, y=24, color=(1.0, 0.85, 0
         desc: 'Spawn an instant 2D particle burst at any world position on connected clients (no ParticleEmitter component required).',
         example: `# Gold sparkle burst at an entity's position
 shawnty.emit_particles(entity.position, count=18, color=(1.0, 0.9, 0.35), shape="spark")`,
+      },
+      {
+        name: 'camera_shake',
+        sig: 'shawnty.camera_shake(intensity=0.45, duration=0.25, frequency=28.0, player=None) -> None',
+        desc: 'Trigger a smooth trauma-damped screen shake (position jitter + subtle roll) on all clients or a single target player without disturbing aim or camera bounds.',
+        example: `# Punchy explosion shake for everyone, or hit shake for one player
+shawnty.camera_shake(0.55, 0.3)
+shawnty.camera_shake(0.35, 0.2, player=other)`,
+      },
+      {
+        name: 'set_camera_zoom',
+        sig: 'shawnty.set_camera_zoom(scale: float, smoothness=6.0, player=None) -> None',
+        desc: 'Smoothly animate the client camera zoom scale (0.2–10.0; larger zooms out). Pass smoothness=0 for an instant snap.',
+        example: `shawnty.set_camera_zoom(1.5, smoothness=5.0, player=other)`,
+      },
+      {
+        name: 'set_camera_position',
+        sig: 'shawnty.set_camera_position(position: Vec2, duration=0.0, player=None) -> None',
+        desc: 'Smoothly pan the camera to a world coordinate. When duration > 0, holds focus for that many seconds before resuming player follow; when duration == 0, holds until shawnty.reset_camera().',
+        example: `shawnty.set_camera_position(shawnty.Vec2(12.0, 4.0), duration=1.5)`,
+      },
+      {
+        name: 'set_camera_bounds',
+        sig: 'shawnty.set_camera_bounds(min_pos: Vec2, max_pos: Vec2, enabled=True, player=None) -> None',
+        desc: 'Update or toggle the camera world-bounds clamping rectangle at runtime (great for locking into boss rooms or stage zones).',
+        example: `shawnty.set_camera_bounds(shawnty.Vec2(-14, -6), shawnty.Vec2(14, 10), enabled=True)`,
+      },
+      {
+        name: 'reset_camera',
+        sig: 'shawnty.reset_camera(player=None) -> None',
+        desc: 'Clear scripted zoom/focus overrides and active screen shake, restoring the scene’s default camera.',
       },
       {
         name: 'is_server',
@@ -2490,4 +2577,14 @@ export const INSPECTOR_TOOLTIPS = {
   'particles.drag': 'Air resistance slowing particles over time',
   'particles.localOffset': 'Spawn offset relative to entity center',
   'particles.spawnRadius': 'Random circle radius around emitter center where particles appear',
+  'camera.position': 'Initial world-space center of the Main Camera when the scene loads',
+  'camera.scale': 'Viewport zoom factor (1.0 = 17.8 × 10.0 units; larger zooms out) (Python: shawnty.set_camera_zoom)',
+  'camera.followPlayer': 'Smoothly track each connected client’s own player entity',
+  'camera.smoothness': 'Frame-rate-independent follow speed (0 = instant snap, 6–12 = smooth arcade follow)',
+  'camera.followOffset': 'Constant offset added to the followed player position (e.g. [0, 0.8] to show more sky)',
+  'camera.deadzone': 'Half-width and half-height around camera center where the player can move before scrolling starts',
+  'camera.lookAhead': 'Velocity lead in seconds so the camera looks ahead of fast movement (clamped to 25% of view)',
+  'camera.useBounds': 'Clamp camera edges inside the amber world-bounds rectangle (Python: shawnty.set_camera_bounds)',
+  'camera.boundsMin': 'Bottom-left world coordinate of the camera clamp rectangle',
+  'camera.boundsMax': 'Top-right world coordinate of the camera clamp rectangle',
 };

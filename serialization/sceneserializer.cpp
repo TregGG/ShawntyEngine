@@ -516,13 +516,28 @@ SceneSerializer::SceneLoadResult SceneSerializer::LoadScene(
     const auto& sceneData = sceneJson["scene"];
 
     // Camera settings
-    if (sceneData.contains("camera")) {
+    if (sceneData.contains("camera") && sceneData["camera"].is_object()) {
         const auto& cam = sceneData["camera"];
         glm::vec2 camPos = ReadVec2(cam, "position");
         float camScale = cam.value("scale", 1.0f);
         scene->GetCamera().SetCameraPosition(camPos.x, camPos.y);
         scene->GetCamera().SetScale(camScale);
-        scene->SetCameraFollow(cam.value("followPlayer", false), cam.value("smoothness", 8.0f));
+
+        CameraConfig cfg;
+        cfg.followPlayer = cam.value("followPlayer", false);
+        cfg.smoothness = std::clamp(cam.value("smoothness", 8.0f), 0.0f, 60.0f);
+        if (cam.contains("followOffset")) cfg.followOffset = ReadVec2(cam, "followOffset");
+        if (cam.contains("deadzone")) {
+            glm::vec2 dz = ReadVec2(cam, "deadzone");
+            cfg.deadzone = {std::max(0.0f, dz.x), std::max(0.0f, dz.y)};
+        }
+        cfg.lookAhead = std::clamp(cam.value("lookAhead", 0.0f), 0.0f, 2.0f);
+        cfg.useBounds = cam.value("useBounds", false);
+        if (cam.contains("boundsMin")) cfg.boundsMin = ReadVec2(cam, "boundsMin");
+        if (cam.contains("boundsMax")) cfg.boundsMax = ReadVec2(cam, "boundsMax");
+        if (cfg.boundsMin.x > cfg.boundsMax.x) std::swap(cfg.boundsMin.x, cfg.boundsMax.x);
+        if (cfg.boundsMin.y > cfg.boundsMax.y) std::swap(cfg.boundsMin.y, cfg.boundsMax.y);
+        scene->SetCameraConfig(cfg);
     }
 
     // Scene settings (per-scene overrides)
@@ -617,8 +632,17 @@ bool SceneSerializer::SaveScene(const std::string& filepath, const Scene* scene)
     // Camera
     json cam;
     auto camPos = scene->GetCamera().GetCameraPosition();
+    const auto& camCfg = scene->GetCameraConfig();
     cam["position"] = {camPos.x, camPos.y};
     cam["scale"] = scene->GetCamera().GetScale();
+    cam["followPlayer"] = camCfg.followPlayer;
+    cam["smoothness"] = camCfg.smoothness;
+    cam["followOffset"] = {camCfg.followOffset.x, camCfg.followOffset.y};
+    cam["deadzone"] = {camCfg.deadzone.x, camCfg.deadzone.y};
+    cam["lookAhead"] = camCfg.lookAhead;
+    cam["useBounds"] = camCfg.useBounds;
+    cam["boundsMin"] = {camCfg.boundsMin.x, camCfg.boundsMin.y};
+    cam["boundsMax"] = {camCfg.boundsMax.x, camCfg.boundsMax.y};
     sceneData["camera"] = cam;
 
     // Entities

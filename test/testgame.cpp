@@ -252,6 +252,7 @@ void TestGame::DisconnectToLauncher(const std::string& banner)
     m_IntentionalDisconnect = false;
     m_Audio.StopAll();
     m_Particles.Clear();
+    ResetCameraEffects();
     m_Launcher.NotifyDisconnected(banner);
 }
 
@@ -324,6 +325,7 @@ void TestGame::SwitchProject(const std::string& root, const std::string& scenePa
     ProjectPaths::SetRoot(root);
     m_Audio.SetProjectRoot(root);
     m_Particles.Clear();
+    ResetCameraEffects();
     m_AssetManager.Reload(root);
     m_Launcher.SetGameKeybinds(LoadProjectKeybinds(root));
     DataDrivenScene* scene = GetOrCreateScene(scenePath);
@@ -413,6 +415,7 @@ void TestGame::HandleSceneReloaded(const std::string& path, DataDrivenScene* sce
     m_Launcher.SetGameKeybinds(LoadProjectKeybinds(ProjectPaths::Root()));
     m_Audio.StopAll();
     m_Particles.Clear();
+    ResetCameraEffects();
     StartSceneAudioSources(scene);
     if (m_NetControl && m_SceneManager.GetActiveScene() == scene) {
         m_NetControl->OnSceneChanged();
@@ -607,6 +610,9 @@ bool TestGame::OnInit()
                 static_cast<ParticleComponent::Shape>(pkt.shape),
                 (pkt.flags & ParticleBurstPacket::kFlagAdditive) != 0);
         };
+        m_NetControl->OnCameraEffectCallback = [this](const CameraEffectPacket& pkt) {
+            ApplyCameraEffect(pkt);
+        };
         if (std::getenv("ENGINE_BOT") && m_AutoConnect.empty()) {
             ENGINE_LOG("Bot mode: Auto-connecting to local server");
             Join("127.0.0.1:7777");
@@ -775,29 +781,14 @@ void TestGame::OnUpdate(float deltaTime)
 
     m_SceneManager.Update(deltaTime);
 
-    // Step 0ms client-side particles & audio listener
+    // Step camera follow, deadzone, look-ahead, bounds, zoom & screen shake
     if (Scene* activeScene = m_SceneManager.GetActiveScene()) {
+        UpdateCamera(activeScene, deltaTime);
         m_Particles.Update(activeScene, deltaTime);
         const glm::vec2 cam = activeScene->GetCamera().GetCameraPosition();
         m_Audio.Update(cam.x, cam.y);
     } else {
         m_Audio.Update(0.0f, 0.0f);
-    }
-
-    // Smooth camera follow for local player when enabled on the scene
-    if (m_NetService && m_NetService->GetMode() != NetworkMode::Offline && m_NetControl) {
-        Scene* activeScene = m_SceneManager.GetActiveScene();
-        if (activeScene && activeScene->GetCameraFollow()) {
-            EntityID localPlayer = m_NetControl->GetLocalPlayerID();
-            if (localPlayer != 0 && activeScene->registry.HasComponent<TransformComponent>(localPlayer)) {
-                const glm::vec2 target = activeScene->registry.GetComponent<TransformComponent>(localPlayer).position;
-                const glm::vec2 cur = activeScene->GetCamera().GetCameraPosition();
-                const float smooth = activeScene->GetCameraSmoothness();
-                const float alpha = smooth <= 0.0f ? 1.0f : std::min(1.0f, deltaTime * smooth);
-                const glm::vec2 next = cur + (target - cur) * alpha;
-                activeScene->GetCamera().SetCameraPosition(next.x, next.y);
-            }
-        }
     }
 
     // --- Physics configuration from network settings (non-remote local overrides only) ---
@@ -853,11 +844,184 @@ void TestGame::OnRender()
     m_Launcher.Render();
 }
 
+void TestGame::ResetCameraEffects()
+{
+    m_CamState = CameraRuntimeState{};
+    if (Scene* activeScene = m_SceneManager.GetActiveScene()) {
+        activeScene->GetCamera().SetShakeOffset(glm::vec2(0.0f), 0.0f);
+    }
+}
+
+void TestGame::ApplyCameraEffect(const CameraEffectPacket& pkt)
+{
+    Scene* activeScene = m_SceneManager.GetActiveScene();
+    const auto action = static_cast<CameraEffectAction>(pkt.action);
+
+    if (action == CameraEffectAction::Shake) {
+        const float intensity = std::clamp(pkt.p0, 0.0f, 5.0f);
+        const float duration = std::clamp(pkt.p1, 0.02f, 5.0f);
+        const float frequency = std::clamp(pkt.p2, 4.0f, 80.0f);
+        if (intensity <= 0.001f) return;
+        const float curRem = (m_CamState.shakeDuration > 0.0f)
+            ? (m_CamState.shakeIntensity * (m_CamState.shakeTimer / m_CamState.shakeDuration))
+            : 0.0f;
+        if (intensity >= curRem) {
+            m_CamState.shakeIntensity = intensity;
+            m_CamState.shakeDuration = duration;
+            m_CamState.shakeTimer = duration;
+            m_CamState.shakeFrequency = frequency;
+            m_CamState.shakeSeed += 1.6180339f;
+        } else {
+            m_CamState.shakeTimer = std::max(m_CamState.shakeTimer, duration * 0.5f);
+        }
+    } else if (action == CameraEffectAction::SetZoom) {
+        if (activeScene && !m_CamState.defaultZoomCaptured) {
+            m_CamState.defaultZoom = activeScene->GetCamera().GetScale();
+            m_CamState.defaultZoomCaptured = true;
+        }
+        m_CamState.hasZoomOverride = true;
+        m_CamState.targetZoom = std::clamp(pkt.p0, 0.2f, 10.0f);
+        m_CamState.zoomSmoothness = std::clamp(pkt.p1, 0.0f, 40.0f);
+        if (activeScene && m_CamState.zoomSmoothness <= 0.0f) {
+            activeScene->GetCamera().SetScale(m_CamState.targetZoom);
+        }
+    } else if (action == CameraEffectAction::SetPosition) {
+        m_CamState.focusActive = true;
+        m_CamState.focusPos = glm::vec2(pkt.p0, pkt.p1);
+        m_CamState.focusTimer = std::max(0.0f, pkt.p2);
+    } else if (action == CameraEffectAction::SetBounds) {
+        if (!activeScene) return;
+        auto& cfg = activeScene->GetCameraConfig();
+        cfg.useBounds = (pkt.flags & CameraEffectPacket::kFlagEnabled) != 0;
+        float minX = pkt.p0, minY = pkt.p1, maxX = pkt.p2, maxY = pkt.p3;
+        if (minX > maxX) std::swap(minX, maxX);
+        if (minY > maxY) std::swap(minY, maxY);
+        cfg.boundsMin = glm::vec2(minX, minY);
+        cfg.boundsMax = glm::vec2(maxX, maxY);
+    } else if (action == CameraEffectAction::Reset) {
+        const float restoreZoom = m_CamState.defaultZoomCaptured ? m_CamState.defaultZoom : 0.0f;
+        ResetCameraEffects();
+        if (activeScene && restoreZoom > 0.05f) {
+            activeScene->GetCamera().SetScale(restoreZoom);
+        }
+    }
+}
+
+void TestGame::UpdateCamera(Scene* scene, float deltaTime)
+{
+    if (!scene) return;
+    const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
+    Camera& camera = scene->GetCamera();
+    const CameraConfig& cfg = scene->GetCameraConfig();
+
+    if (!m_CamState.defaultZoomCaptured) {
+        m_CamState.defaultZoom = camera.GetScale();
+        m_CamState.defaultZoomCaptured = true;
+    }
+
+    // 1. Smooth zoom override (from shawnty.set_camera_zoom)
+    if (m_CamState.hasZoomOverride) {
+        const float curZoom = camera.GetScale();
+        if (m_CamState.zoomSmoothness <= 0.0f || std::abs(m_CamState.targetZoom - curZoom) < 0.001f) {
+            camera.SetScale(m_CamState.targetZoom);
+        } else {
+            const float zAlpha = 1.0f - std::exp(-m_CamState.zoomSmoothness * dt);
+            camera.SetScale(curZoom + (m_CamState.targetZoom - curZoom) * zAlpha);
+        }
+    }
+
+    // 2. Camera target (scripted focus pan OR player follow with offset, look-ahead & deadzone)
+    glm::vec2 curPos = camera.GetCameraPosition();
+    glm::vec2 nextPos = curPos;
+    bool shouldMove = false;
+
+    if (m_CamState.focusActive) {
+        shouldMove = true;
+        const float smooth = cfg.smoothness > 0.0f ? cfg.smoothness : 8.0f;
+        const float alpha = 1.0f - std::exp(-smooth * dt);
+        nextPos = curPos + (m_CamState.focusPos - curPos) * alpha;
+        if (m_CamState.focusTimer > 0.0f) {
+            m_CamState.focusTimer -= dt;
+            if (m_CamState.focusTimer <= 0.0f) {
+                m_CamState.focusActive = false;
+                m_CamState.focusTimer = 0.0f;
+            }
+        }
+    } else if (cfg.followPlayer && m_NetControl) {
+        EntityID localPlayer = m_NetControl->GetLocalPlayerID();
+        if (localPlayer != 0 && scene->registry.HasComponent<TransformComponent>(localPlayer)) {
+            shouldMove = true;
+            glm::vec2 target = scene->registry.GetComponent<TransformComponent>(localPlayer).position + cfg.followOffset;
+
+            // Optional velocity look-ahead (clamped to 25% of current view size)
+            glm::vec2 desiredLead(0.0f);
+            if (cfg.lookAhead > 0.001f && scene->registry.HasComponent<RigidBodyComponent>(localPlayer)) {
+                const glm::vec2 vel = scene->registry.GetComponent<RigidBodyComponent>(localPlayer).GetVelocity();
+                const glm::vec2 maxLead = camera.GetViewSize() * 0.25f;
+                desiredLead.x = std::clamp(vel.x * cfg.lookAhead, -maxLead.x, maxLead.x);
+                desiredLead.y = std::clamp(vel.y * cfg.lookAhead, -maxLead.y, maxLead.y);
+            }
+            const float leadAlpha = 1.0f - std::exp(-6.0f * dt);
+            m_CamState.lookAheadCurrent += (desiredLead - m_CamState.lookAheadCurrent) * leadAlpha;
+            target += m_CamState.lookAheadCurrent;
+
+            // Optional deadzone box around camera center
+            glm::vec2 goal = curPos;
+            const float dx = target.x - curPos.x;
+            const float dy = target.y - curPos.y;
+            if (std::abs(dx) > cfg.deadzone.x) {
+                goal.x = target.x - (dx > 0.0f ? cfg.deadzone.x : -cfg.deadzone.x);
+            }
+            if (std::abs(dy) > cfg.deadzone.y) {
+                goal.y = target.y - (dy > 0.0f ? cfg.deadzone.y : -cfg.deadzone.y);
+            }
+
+            const float alpha = (cfg.smoothness <= 0.0f) ? 1.0f : (1.0f - std::exp(-cfg.smoothness * dt));
+            nextPos = curPos + (goal - curPos) * alpha;
+        }
+    }
+
+    // 3. World bounds clamping (applied cleanly whether following or stationary)
+    if (cfg.useBounds) {
+        const glm::vec2 halfView = camera.GetViewSize() * 0.5f;
+        const float minX = cfg.boundsMin.x + halfView.x;
+        const float maxX = cfg.boundsMax.x - halfView.x;
+        const float minY = cfg.boundsMin.y + halfView.y;
+        const float maxY = cfg.boundsMax.y - halfView.y;
+        const glm::vec2 clamped(
+            (minX <= maxX) ? std::clamp(nextPos.x, minX, maxX) : (cfg.boundsMin.x + cfg.boundsMax.x) * 0.5f,
+            (minY <= maxY) ? std::clamp(nextPos.y, minY, maxY) : (cfg.boundsMin.y + cfg.boundsMax.y) * 0.5f
+        );
+        if (clamped != curPos || shouldMove) {
+            camera.SetCameraPosition(clamped.x, clamped.y);
+        }
+    } else if (shouldMove) {
+        camera.SetCameraPosition(nextPos.x, nextPos.y);
+    }
+
+    // 4. Damped multi-octave screen shake (render-only offset & subtle roll)
+    if (m_CamState.shakeTimer > 0.0f && m_CamState.shakeDuration > 0.0f) {
+        m_CamState.shakeTimer = std::max(0.0f, m_CamState.shakeTimer - dt);
+        m_CamState.shakeElapsed += dt;
+        const float norm = m_CamState.shakeTimer / m_CamState.shakeDuration;
+        const float decay = norm * norm;
+        const float t = m_CamState.shakeElapsed * m_CamState.shakeFrequency;
+        const float seed = m_CamState.shakeSeed;
+        const float ox = (std::sin(t * 1.13f + seed * 3.1f) * 0.65f + std::cos(t * 2.41f + seed * 1.7f) * 0.35f) * m_CamState.shakeIntensity * decay;
+        const float oy = (std::cos(t * 1.37f + seed * 2.3f) * 0.65f + std::sin(t * 2.83f + seed * 4.1f) * 0.35f) * m_CamState.shakeIntensity * decay;
+        const float roll = std::sin(t * 1.79f + seed * 5.3f) * std::min(0.035f, m_CamState.shakeIntensity * 0.025f) * decay;
+        camera.SetShakeOffset(glm::vec2(ox, oy), roll);
+    } else {
+        camera.SetShakeOffset(glm::vec2(0.0f), 0.0f);
+    }
+}
+
 // ============================================================
 // OnShutdown
 // ============================================================
 void TestGame::OnShutdown()
 {
+    ResetCameraEffects();
     m_Particles.Clear();
     m_Audio.Shutdown();
     m_Launcher.Shutdown();

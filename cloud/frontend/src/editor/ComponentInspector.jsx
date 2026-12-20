@@ -1208,6 +1208,42 @@ export default function ComponentInspector({
     const scale = cam.scale > 0 ? cam.scale : 1;
     const viewH = 10 * scale;
     const viewW = viewH * (16 / 9);
+    const boundsMin = Array.isArray(cam.boundsMin) ? cam.boundsMin : [-30, -15];
+    const boundsMax = Array.isArray(cam.boundsMax) ? cam.boundsMax : [30, 20];
+
+    const fitBoundsToScene = () => {
+      const ents = sceneData.entities || [];
+      if (ents.length === 0) {
+        onUpdateSceneMeta({
+          camera: {
+            ...cam,
+            useBounds: true,
+            boundsMin: [Math.round((cam.position?.[0] || 0) - viewW), Math.round((cam.position?.[1] || 0) - viewH)],
+            boundsMax: [Math.round((cam.position?.[0] || 0) + viewW), Math.round((cam.position?.[1] || 0) + viewH)],
+          },
+        });
+        return;
+      }
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const e of ents) {
+        const pos = e.components?.transform?.position || [0, 0];
+        const sz = e.components?.transform?.size || [1, 1];
+        minX = Math.min(minX, pos[0] - sz[0] * 0.5);
+        maxX = Math.max(maxX, pos[0] + sz[0] * 0.5);
+        minY = Math.min(minY, pos[1] - sz[1] * 0.5);
+        maxY = Math.max(maxY, pos[1] + sz[1] * 0.5);
+      }
+      const pad = 2;
+      onUpdateSceneMeta({
+        camera: {
+          ...cam,
+          useBounds: true,
+          boundsMin: [Math.round((minX - pad) * 10) / 10, Math.round((minY - pad) * 10) / 10],
+          boundsMax: [Math.round((maxX + pad) * 10) / 10, Math.round((maxY + pad) * 10) / 10],
+        },
+      });
+    };
+
     return (
       <aside className="ed-panel ed-inspector" aria-label="Main Camera Inspector">
         <div className="ed-panel-header">
@@ -1218,6 +1254,7 @@ export default function ComponentInspector({
             <Vec2Field
               label="Position"
               value={cam.position || [0, 0]}
+              tooltip={INSPECTOR_TOOLTIPS['camera.position']}
               onChange={(position) => onUpdateSceneMeta({ camera: { ...cam, position } }, 'cam_pos')}
             />
             <NumField
@@ -1226,26 +1263,91 @@ export default function ComponentInspector({
               step={0.1}
               min={0.2}
               max={10}
+              tooltip={INSPECTOR_TOOLTIPS['camera.scale']}
               onChange={(nextScale) => onUpdateSceneMeta({ camera: { ...cam, scale: Math.max(0.2, nextScale) } }, 'cam_scale')}
             />
             <CheckField
               label="Follow Player"
               checked={!!cam.followPlayer}
+              tooltip={INSPECTOR_TOOLTIPS['camera.followPlayer']}
               onChange={(followPlayer) => onUpdateSceneMeta({ camera: { ...cam, followPlayer } })}
             />
             {cam.followPlayer && (
-              <NumField
-                label="Smoothness"
-                value={cam.smoothness ?? 8}
-                step={1}
-                min={0}
-                max={30}
-                onChange={(smoothness) => onUpdateSceneMeta({ camera: { ...cam, smoothness: Math.max(0, smoothness) } }, 'cam_smooth')}
-              />
+              <>
+                <NumField
+                  label="Smoothness"
+                  value={cam.smoothness ?? 8}
+                  step={1}
+                  min={0}
+                  max={30}
+                  tooltip={INSPECTOR_TOOLTIPS['camera.smoothness']}
+                  onChange={(smoothness) => onUpdateSceneMeta({ camera: { ...cam, smoothness: Math.max(0, smoothness) } }, 'cam_smooth')}
+                />
+                <Vec2Field
+                  label="Follow Offset"
+                  value={cam.followOffset || [0, 0]}
+                  tooltip={INSPECTOR_TOOLTIPS['camera.followOffset']}
+                  onChange={(followOffset) => onUpdateSceneMeta({ camera: { ...cam, followOffset } }, 'cam_offset')}
+                />
+                <Vec2Field
+                  label="Deadzone"
+                  value={cam.deadzone || [0, 0]}
+                  tooltip={INSPECTOR_TOOLTIPS['camera.deadzone']}
+                  onChange={([dx, dy]) => onUpdateSceneMeta({
+                    camera: { ...cam, deadzone: [Math.max(0, dx), Math.max(0, dy)] },
+                  }, 'cam_deadzone')}
+                />
+                <NumField
+                  label="Look-Ahead"
+                  value={cam.lookAhead ?? 0}
+                  step={0.05}
+                  min={0}
+                  max={1.5}
+                  tooltip={INSPECTOR_TOOLTIPS['camera.lookAhead']}
+                  onChange={(lookAhead) => onUpdateSceneMeta({
+                    camera: { ...cam, lookAhead: Math.max(0, Math.min(1.5, lookAhead)) },
+                  }, 'cam_lookahead')}
+                />
+              </>
             )}
             <p className="ed-help-text">
-              View area: {viewW.toFixed(1)} x {viewH.toFixed(1)} world units (16:9). Drag the camera box or its corners in the viewport to adjust visually.
+              View area: {viewW.toFixed(1)} × {viewH.toFixed(1)} units (16:9).
             </p>
+          </Section>
+
+          <Section title="World Bounds" icon={Crop} defaultOpen={!!cam.useBounds} onHelp={onOpenDocs ? () => onOpenDocs('comp-camera-spawn') : undefined}>
+            <CheckField
+              label="Clamp to Bounds"
+              checked={!!cam.useBounds}
+              tooltip={INSPECTOR_TOOLTIPS['camera.useBounds']}
+              onChange={(useBounds) => onUpdateSceneMeta({
+                camera: { ...cam, useBounds, boundsMin, boundsMax },
+              })}
+            />
+            {cam.useBounds && (
+              <>
+                <Vec2Field
+                  label="Min Corner"
+                  value={boundsMin}
+                  tooltip={INSPECTOR_TOOLTIPS['camera.boundsMin']}
+                  onChange={(nextMin) => onUpdateSceneMeta({ camera: { ...cam, boundsMin: nextMin } }, 'cam_bmin')}
+                />
+                <Vec2Field
+                  label="Max Corner"
+                  value={boundsMax}
+                  tooltip={INSPECTOR_TOOLTIPS['camera.boundsMax']}
+                  onChange={(nextMax) => onUpdateSceneMeta({ camera: { ...cam, boundsMax: nextMax } }, 'cam_bmax')}
+                />
+                <button
+                  type="button"
+                  className="ed-btn ed-btn-secondary ed-btn-xs"
+                  style={{ width: '100%', justifyContent: 'center' }}
+                  onClick={fitBoundsToScene}
+                >
+                  Fit Bounds to Scene
+                </button>
+              </>
+            )}
           </Section>
 
           <Section title="Scene Player Override" icon={Gamepad2} defaultOpen={false}>

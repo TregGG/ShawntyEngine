@@ -133,7 +133,18 @@ function platformerScene() {
   });
 
   return JSON.stringify({
-    camera: { position: [0, 1], scale: 1.15, followPlayer: true, smoothness: 8 },
+    camera: {
+      position: [0, 1],
+      scale: 1.15,
+      followPlayer: true,
+      smoothness: 8,
+      followOffset: [0, 0.8],
+      deadzone: [1.0, 0.6],
+      lookAhead: 0.18,
+      useBounds: true,
+      boundsMin: [-14, -5.5],
+      boundsMax: [14, 11],
+    },
     settings: { playerPrefab: 'player', spawnPosition: [-4.5, -1.2] },
     entities: [
       // Index 0 & 1 intentionally stay Floor (top y=-2.5) + Moving Platform (compat with server & API tests)
@@ -230,7 +241,18 @@ function carScene() {
   });
 
   return JSON.stringify({
-    camera: { position: [0, -4.5], scale: 1.45, followPlayer: true, smoothness: 10 },
+    camera: {
+      position: [0, -4.5],
+      scale: 1.45,
+      followPlayer: true,
+      smoothness: 10,
+      followOffset: [0, 0],
+      deadzone: [0.5, 0.5],
+      lookAhead: 0.25,
+      useBounds: true,
+      boundsMin: [-15.5, -10.5],
+      boundsMax: [15.5, 10.5],
+    },
     settings: { playerPrefab: 'player', spawnPosition: [0, -5.2] },
     entities: [
       makeBackdrop('track_asphalt', 'Track Surface', [0, 0], [28, 18], 'asphalt_tile'),
@@ -301,7 +323,18 @@ function topdownScene() {
   });
 
   return JSON.stringify({
-    camera: { position: [0, 0], scale: 1.25, followPlayer: true, smoothness: 10 },
+    camera: {
+      position: [0, 0],
+      scale: 1.25,
+      followPlayer: true,
+      smoothness: 10,
+      followOffset: [0, 0],
+      deadzone: [0.4, 0.4],
+      lookAhead: 0.12,
+      useBounds: true,
+      boundsMin: [-12.5, -9.5],
+      boundsMax: [12.5, 9.5],
+    },
     settings: { playerPrefab: 'player', spawnPosition: [0, -4.5] },
     entities: [
       makeBackdrop('arena_deck', 'Arena Deck', [0, 0], [22, 16], 'arena_floor'),
@@ -379,7 +412,18 @@ function spaceScene() {
   });
 
   return JSON.stringify({
-    camera: { position: [0, 0], scale: 1.4, followPlayer: true, smoothness: 8 },
+    camera: {
+      position: [0, 0],
+      scale: 1.4,
+      followPlayer: true,
+      smoothness: 8,
+      followOffset: [0, 0],
+      deadzone: [0.6, 0.6],
+      lookAhead: 0.22,
+      useBounds: true,
+      boundsMin: [-15, -11],
+      boundsMax: [15, 11],
+    },
     settings: { playerPrefab: 'player', spawnPosition: [0, -4.0] },
     entities: [
       makeBackdrop('cosmos', 'Starfield', [0, 0], [28, 20], 'space_backdrop'),
@@ -580,6 +624,7 @@ class Hazard:
         if rb:
             rb.velocity = shawnty.Vec2(0.0, 0.0)
         shawnty.play_sound("hit", volume=0.8, player=other)
+        shawnty.camera_shake(0.42, 0.22, player=other)
         shawnty.set_hud("alert", "Ouch! Respawned at start", x=24, y=56, color=(1.0, 0.42, 0.4), player=other)
         shawnty.after(1.6, lambda: shawnty.clear_hud("alert", player=other))
 `;
@@ -606,6 +651,7 @@ class GoalFlag:
         if p and hasattr(p, "add_score"):
             p.add_score(other, self.bonus)
         shawnty.play_sound("win", volume=0.85, player=other)
+        shawnty.camera_shake(0.32, 0.28, player=other)
         entity.burst_particles(32)
         shawnty.set_hud("alert", f"Summit Reached! +{self.bonus}", x=24, y=56, color=(0.45, 0.95, 0.72), player=other)
         shawnty.after(2.5, lambda: shawnty.clear_hud("alert", player=other))
@@ -623,6 +669,7 @@ class NitroBoost:
     def OnUpdate(self, entity, dt, input):
         if input.is_key_pressed(shawnty.KEY_SPACE):
             shawnty.play_sound("boost", volume=0.7, player=entity)
+            shawnty.camera_shake(0.24, 0.18, player=entity)
             shawnty.emit_particles(entity.position, count=14, color=(0.35, 0.85, 1.0, 1.0), color_end=(0.2, 0.35, 1.0, 0.0), speed=3.2, spread=120.0, gravity=0.0, shape="circle")
         ctrl = entity.get_controller()
         boosting = input.is_key_down(shawnty.KEY_SPACE)
@@ -751,8 +798,10 @@ class TargetDrone:
         other.destroy()
         self.current_hp -= 1
         shawnty.play_sound("hit", volume=0.75, entity=entity)
+        shawnty.camera_shake(0.2, 0.14)
         shawnty.emit_particles(entity.position, count=12, color=(0.48, 0.85, 1.0, 1.0), color_end=(1.0, 0.35, 0.25, 0.0), speed=4.2, spread=360.0, gravity=0.0, shape="spark")
         if self.current_hp <= 0:
+            shawnty.camera_shake(0.55, 0.3)
             shawnty.emit_particles(entity.position, count=28, color=(1.0, 0.75, 0.25, 1.0), color_end=(1.0, 0.2, 0.1, 0.0), speed=6.0, spread=360.0, gravity=0.0, size=0.3, lifetime=0.6, shape="circle")
             self.dead = True
             entity.position = shawnty.Vec2(self.center.x, 9999.0)

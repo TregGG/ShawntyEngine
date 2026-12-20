@@ -22,6 +22,12 @@ public:
     void SetScale(float scale);
     float GetScale() const ;
 
+    // Render-only screen shake offset & roll (does not alter logical GetCameraPosition())
+    void SetShakeOffset(const glm::vec2& offset, float rotationRad = 0.0f);
+    const glm::vec2& GetShakeOffset() const { return m_ShakeOffset; }
+    float GetShakeRotation() const { return m_ShakeRotation; }
+    glm::vec2 GetRenderPosition() const { return m_Position + m_ShakeOffset; }
+
     // Frustum retrieval
 private:
     void RecalculateMatrix();
@@ -29,6 +35,8 @@ private:
 private:
     float m_Scale = 1.0f;
     glm::vec2 m_Position{0.0f, 0.0f};
+    glm::vec2 m_ShakeOffset{0.0f, 0.0f};
+    float m_ShakeRotation = 0.0f;
 
     glm::vec2 m_ViewSize{17.78f, 10.0f};
 

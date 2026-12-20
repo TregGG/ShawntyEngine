@@ -68,6 +68,32 @@ private:
     void SetStatus(const std::string& text);
     void SwitchProject(const std::string& root, const std::string& scenePath);
     void StartSceneAudioSources(Scene* scene);
+    void ResetCameraEffects();
+    void ApplyCameraEffect(const CameraEffectPacket& pkt);
+    void UpdateCamera(Scene* scene, float deltaTime);
+
+    // Client-side camera follow, bounds, zoom & screen-shake state
+    struct CameraRuntimeState {
+        float shakeIntensity = 0.0f;
+        float shakeDuration = 0.0f;
+        float shakeTimer = 0.0f;
+        float shakeFrequency = 28.0f;
+        float shakeElapsed = 0.0f;
+        float shakeSeed = 1.0f;
+
+        bool hasZoomOverride = false;
+        float targetZoom = 1.0f;
+        float zoomSmoothness = 6.0f;
+        float defaultZoom = 1.0f;
+        bool defaultZoomCaptured = false;
+
+        bool focusActive = false;
+        glm::vec2 focusPos{0.0f, 0.0f};
+        float focusTimer = 0.0f; // > 0 = temporary pan; <= 0 = hold until Reset
+
+        glm::vec2 lookAheadCurrent{0.0f, 0.0f};
+    };
+    CameraRuntimeState m_CamState;
 
     // Audio playback & 0ms client-side particle simulation
     AudioService m_Audio;

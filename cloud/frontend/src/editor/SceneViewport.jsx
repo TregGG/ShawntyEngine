@@ -307,6 +307,23 @@ export default function SceneViewport({
     };
   }, [sceneCamera, worldToScreen]);
 
+  const cameraBoundsRectToScreen = useCallback((w, h) => {
+    if (!sceneCamera?.useBounds) return null;
+    const rawMin = Array.isArray(sceneCamera.boundsMin) ? sceneCamera.boundsMin : [-30, -15];
+    const rawMax = Array.isArray(sceneCamera.boundsMax) ? sceneCamera.boundsMax : [30, 20];
+    const minX = Math.min(rawMin[0], rawMax[0]);
+    const maxX = Math.max(rawMin[0], rawMax[0]);
+    const minY = Math.min(rawMin[1], rawMax[1]);
+    const maxY = Math.max(rawMin[1], rawMax[1]);
+    const tl = worldToScreen(minX, maxY, w, h);
+    const br = worldToScreen(maxX, minY, w, h);
+    return {
+      x: tl.x, y: tl.y, w: br.x - tl.x, h: br.y - tl.y,
+      boundsMin: [minX, minY],
+      boundsMax: [maxX, maxY],
+    };
+  }, [sceneCamera, worldToScreen]);
+
   // Selection centroid in screen space (for Move X/Y axis arrows)
   const getSelectionCentroid = useCallback((selIndices, w, h) => {
     const pts = selIndices
@@ -471,7 +488,43 @@ export default function SceneViewport({
     // Game Camera bounds preview
     if (!uiMode && !editingPrefab && gizmos.camera) {
       const cr = cameraRectToScreen(w, h);
+      const cbr = cameraBoundsRectToScreen(w, h);
       const isCamSelected = selected?.type === 'camera';
+
+      // World Bounds clamp rectangle (amber dashed box + draggable handles when camera is selected)
+      if (cbr) {
+        ctx.save();
+        ctx.strokeStyle = isCamSelected ? '#FFB454' : 'rgba(255, 180, 84, 0.45)';
+        ctx.lineWidth = isCamSelected ? 2 : 1.25;
+        ctx.setLineDash([8, 6]);
+        ctx.strokeRect(cbr.x, cbr.y, cbr.w, cbr.h);
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = isCamSelected ? 'rgba(66, 40, 12, 0.92)' : 'rgba(33, 31, 32, 0.85)';
+        ctx.strokeStyle = isCamSelected ? '#FFB454' : 'rgba(255, 180, 84, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(cbr.x, cbr.y - 20, 108, 18, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isCamSelected ? '#FFE2B8' : 'rgba(255, 210, 150, 0.85)';
+        ctx.font = '600 10px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Camera Bounds', cbr.x + 7, cbr.y - 11);
+
+        if (isCamSelected) {
+          for (const handle of getRotatedCorners(cbr, 0)) {
+            ctx.fillStyle = '#2B1F12';
+            ctx.strokeStyle = '#FFB454';
+            ctx.lineWidth = 2;
+            ctx.fillRect(handle.x - HANDLE_RADIUS, handle.y - HANDLE_RADIUS, HANDLE_RADIUS * 2, HANDLE_RADIUS * 2);
+            ctx.strokeRect(handle.x - HANDLE_RADIUS, handle.y - HANDLE_RADIUS, HANDLE_RADIUS * 2, HANDLE_RADIUS * 2);
+          }
+        }
+        ctx.restore();
+      }
 
       ctx.save();
       ctx.strokeStyle = isCamSelected ? '#7BD0FF' : 'rgba(143, 111, 109, 0.55)';
@@ -479,6 +532,23 @@ export default function SceneViewport({
       ctx.setLineDash(isCamSelected ? [] : [6, 5]);
       ctx.strokeRect(cr.x, cr.y, cr.w, cr.h);
       ctx.setLineDash([]);
+
+      // Inner follow deadzone box when Main Camera is selected
+      if (isCamSelected && sceneCamera?.followPlayer && Array.isArray(sceneCamera.deadzone)) {
+        const dzX = Math.max(0, Number(sceneCamera.deadzone[0]) || 0);
+        const dzY = Math.max(0, Number(sceneCamera.deadzone[1]) || 0);
+        if (dzX > 0.01 || dzY > 0.01) {
+          const dzW = dzX * 2 * camera.zoom;
+          const dzH = dzY * 2 * camera.zoom;
+          const dcx = cr.x + cr.w / 2;
+          const dcy = cr.y + cr.h / 2;
+          ctx.strokeStyle = 'rgba(123, 208, 255, 0.65)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.strokeRect(dcx - dzW / 2, dcy - dzH / 2, dzW, dzH);
+          ctx.setLineDash([]);
+        }
+      }
 
       ctx.fillStyle = isCamSelected ? '#004C69' : 'rgba(33, 31, 32, 0.94)';
       ctx.strokeStyle = isCamSelected ? '#7BD0FF' : 'rgba(143, 111, 109, 0.55)';
@@ -1302,7 +1372,7 @@ export default function SceneViewport({
     tool, brushAsset, editCollider, gridStep, gizmos, liveWatch, liveSnapshot,
     animTime, editingPrefab, rotatingDeg,
     marquee, guides, cursorWorld, worldToScreen, screenToWorld, entityRectToScreen,
-    colliderRectToScreen, cameraRectToScreen, uiRectToScreen, getSelectionCentroid,
+    colliderRectToScreen, cameraRectToScreen, cameraBoundsRectToScreen, uiRectToScreen, getSelectionCentroid,
     snap, spriteCache, collabPeers, collabCursors, entityLocks, selfSocketId, currentScene,
   ]);
 
@@ -1478,8 +1548,22 @@ export default function SceneViewport({
       }
     }
 
-    // 3. Selected camera resize handles
+    // 3. Selected camera resize handles & world-bounds corner handles
     if (!readOnly && !editingPrefab && gizmos.camera && selected?.type === 'camera') {
+      const cbr = cameraBoundsRectToScreen(w, h);
+      if (cbr) {
+        const bHandle = hitTestHandles(sx, sy, getRotatedCorners(cbr, 0));
+        if (bHandle) {
+          interactionRef.current = {
+            kind: 'resize-camera-bounds',
+            handle: bHandle,
+            origMin: [...cbr.boundsMin],
+            origMax: [...cbr.boundsMax],
+            undoCaptured: false,
+          };
+          return;
+        }
+      }
       const cr = cameraRectToScreen(w, h);
       const handle = hitTestHandles(sx, sy, getRotatedCorners(cr, 0));
       if (handle) {
@@ -1757,6 +1841,24 @@ export default function SceneViewport({
       const derivedH = Math.max(halfH * 2, (halfW * 2) / (16 / 9));
       const nextScale = Math.max(0.2, Math.min(10, Math.round((derivedH / 10) * 10) / 10));
       onSceneCameraTransform?.({ scale: nextScale });
+      return;
+    }
+
+    if (act.kind === 'resize-camera-bounds') {
+      ensureUndoCaptured(act);
+      let [minX, minY] = act.origMin;
+      let [maxX, maxY] = act.origMax;
+      const wx = snap(world.x);
+      const wy = snap(world.y);
+      if (act.handle.includes('w')) minX = Math.min(maxX - 2, wx);
+      if (act.handle.includes('e')) maxX = Math.max(minX + 2, wx);
+      if (act.handle.includes('s')) minY = Math.min(maxY - 2, wy);
+      if (act.handle.includes('n')) maxY = Math.max(minY + 2, wy);
+      onSceneCameraTransform?.({
+        useBounds: true,
+        boundsMin: [Math.round(minX * 10) / 10, Math.round(minY * 10) / 10],
+        boundsMax: [Math.round(maxX * 10) / 10, Math.round(maxY * 10) / 10],
+      });
       return;
     }
 

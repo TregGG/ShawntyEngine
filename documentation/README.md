@@ -18,5 +18,6 @@ Welcome to the ShawntyEngine developer documentation. The exact same component r
 - **[Python Scripting Guide](./scripting_guide.md)** — Lifecycle hooks, Inspector exports, triggers, timers, HUD, audio, particles, camera, lighting, and tilemaps
 - **[VS Code / Pylance Type Stubs (`shawnty.pyi`)](./shawnty.pyi)** — Complete Python autocomplete & type annotations for `import shawnty`
 - **[ShawntyEngine Cloud Studio (Web Editor)](./editor.md)** — Studio architecture, local setup, starter templates, collaboration, and `.spack` packages
+- **[ShawntyEngine MCP Server (AI Agent Plugin)](./mcp.md)** — Connect Claude Code, Cursor, Antigravity, or VS Code via Personal API Keys and 18 live game-authoring tools
 - **[Pixel Sprite Studio (Pixel Art Mini-Editor)](./pixel_editor.md)** — In-browser pixel art drawing tools, symmetry, onion skinning, palettes, multi-frame timeline, and PNG/TGA sync pipeline
 - **[Scenes](./scene.md)** | **[Asset Manager](./assetmanager.md)** | **[Registry](./registry.md)** | **[Logging](./logging.md)** | **[Multiplayer](./multiplayer/)**

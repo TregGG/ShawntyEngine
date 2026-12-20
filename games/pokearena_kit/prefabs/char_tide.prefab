@@ -1,0 +1,163 @@
+{
+  "version": 1,
+  "prefab": {
+    "name": "Tidefin",
+    "category": "Environment",
+    "components": {
+      "transform": {
+        "position": [
+          0,
+          0
+        ],
+        "size": [
+          1.1,
+          1.1
+        ],
+        "rotation": 0
+      },
+      "sprite": {
+        "objectId": "char_tide",
+        "frameIndex": 0,
+        "layer": "Player"
+      },
+      "animator": {
+        "objectId": "char_tide",
+        "defaultClip": "base",
+        "loop": true,
+        "speed": 1.0
+      },
+      "scripts": [
+        {
+          "path": "scripts/fighter.py",
+          "class": "Fighter",
+          "properties": {
+            "fighter_name": "Tidefin",
+            "element": "Water",
+            "base_sprite": "char_tide",
+            "max_hp": 150.0,
+            "move_speed": 7.2,
+            "dash_speed": 17.5,
+            "dash_cooldown": 1.4,
+            "evo_enabled": true,
+            "evo_name": "Riptide",
+            "evo_sprite": "char_tide",
+            "evo_xp_needed": 80.0,
+            "evo_hp_bonus": 55.0,
+            "evo_dmg_mult": 1.22,
+            "evo_speed_mult": 1.1,
+            "evo_size_scale": 1.22,
+            "mega_enabled": true,
+            "mega_name": "MEGA ABYSS",
+            "mega_sprite": "char_tide",
+            "mega_charge_needed": 100.0,
+            "mega_duration": 12.0,
+            "mega_dmg_mult": 1.5,
+            "mega_speed_mult": 1.22,
+            "mega_size_scale": 1.38,
+            "mega_color": "#42c8ff"
+          }
+        },
+        {
+          "path": "scripts/ability_slot.py",
+          "class": "AbilitySlot",
+          "properties": {
+            "slot": 1,
+            "ability_name": "Water Pulse",
+            "element": "Water",
+            "kind": "projectile",
+            "damage": 13.0,
+            "cooldown": 0.34,
+            "speed": 16.5,
+            "lifetime": 1.4,
+            "size": 0.65,
+            "knockback": 4.5,
+            "heal_on_cast": 0.0,
+            "projectile_count": 1,
+            "spread_deg": 0.0,
+            "xp_gain": 12.0,
+            "mega_gain": 9.0,
+            "prefab": "proj_water",
+            "color": "#4cc4ff",
+            "sound": "shot",
+            "can_clash": false
+          }
+        },
+        {
+          "path": "scripts/ability_slot.py",
+          "class": "AbilitySlot",
+          "properties": {
+            "slot": 2,
+            "ability_name": "Hydro Beam",
+            "element": "Water",
+            "kind": "beam",
+            "damage": 30.0,
+            "cooldown": 3.0,
+            "speed": 15.5,
+            "lifetime": 1.7,
+            "size": 0.95,
+            "knockback": 9.5,
+            "heal_on_cast": 0.0,
+            "projectile_count": 1,
+            "spread_deg": 0.0,
+            "xp_gain": 22.0,
+            "mega_gain": 16.0,
+            "prefab": "beam_water",
+            "color": "#2898ff",
+            "sound": "beam",
+            "can_clash": true
+          }
+        },
+        {
+          "path": "scripts/ability_slot.py",
+          "class": "AbilitySlot",
+          "properties": {
+            "slot": 3,
+            "ability_name": "Aqua Shield",
+            "element": "Water",
+            "kind": "shield",
+            "damage": 0.0,
+            "cooldown": 6.0,
+            "speed": 12.0,
+            "lifetime": 2.4,
+            "size": 1.0,
+            "knockback": 0.0,
+            "heal_on_cast": 20.0,
+            "projectile_count": 1,
+            "spread_deg": 0.0,
+            "xp_gain": 10.0,
+            "mega_gain": 12.0,
+            "prefab": "proj_water",
+            "color": "#6ce8ff",
+            "sound": "pickup",
+            "can_clash": false
+          }
+        },
+        {
+          "path": "scripts/ability_slot.py",
+          "class": "AbilitySlot",
+          "properties": {
+            "slot": 4,
+            "ability_name": "Tidal Crash",
+            "element": "Water",
+            "kind": "dash_strike",
+            "damage": 26.0,
+            "cooldown": 4.5,
+            "speed": 22.0,
+            "lifetime": 1.0,
+            "size": 0.95,
+            "knockback": 12.0,
+            "heal_on_cast": 0.0,
+            "projectile_count": 1,
+            "spread_deg": 0.0,
+            "xp_gain": 22.0,
+            "mega_gain": 18.0,
+            "prefab": "beam_water",
+            "color": "#3aaeff",
+            "sound": "dash",
+            "can_clash": false
+          }
+        }
+      ]
+    }
+  }
+}

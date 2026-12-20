@@ -2643,6 +2643,35 @@ class SlimeAnim:
       },
     ],
   },
+  {
+    id: 'guide-mcp',
+    category: 'guide',
+    title: 'Recipe: Connect AI Agents via MCP (Claude Code, Cursor, Antigravity)',
+    subtitle: 'Let external AI coding agents build, paint, script & live-debug multiplayer games',
+    summary: 'Open AI Agents (MCP) from the Dashboard header or Settings -> AI Agents (MCP), create a revocable Personal API Key (shw_...), and paste the Streamable HTTP config into your agent client. Connected agents automatically receive the full engine guide (shawnty://guide) and 18 tools — including create_pixel_sprite, create_sfx, syntax-checked save_script, upsert_entity, control_server, and get_server_logs.',
+    seeAlso: ['guide-pixel-art', 'guide-tilemap', 'guide-juice'],
+    examples: [
+      {
+        title: 'Streamable HTTP MCP Config (Cursor / Antigravity / VS Code)',
+        code: `{
+  "mcpServers": {
+    "shawnty": {
+      "url": "https://shawntyengine.centralindia.cloudapp.azure.com/mcp",
+      "headers": {
+        "Authorization": "Bearer shw_YOUR_API_KEY_HERE"
+      }
+    }
+  }
+}`,
+      },
+      {
+        title: 'Claude Code CLI one-liner',
+        code: `claude mcp add --transport http shawnty \\
+  "https://shawntyengine.centralindia.cloudapp.azure.com/mcp" \\
+  --header "Authorization: Bearer shw_YOUR_API_KEY_HERE"`,
+      },
+    ],
+  },
 ];
 
 export const DOCS_BY_ID = Object.fromEntries(DOCS_ENTRIES.map((e) => [e.id, e]));

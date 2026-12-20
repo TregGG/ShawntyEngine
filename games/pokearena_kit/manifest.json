@@ -1,0 +1,5 @@
+{
+  "id": "pokearena_kit",
+  "name": "PokeArena Modular Kit",
+  "initialScene": "scenes/main.scene"
+}

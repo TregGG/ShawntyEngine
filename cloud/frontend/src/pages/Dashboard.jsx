@@ -28,9 +28,11 @@ import {
   Image as ImageIcon,
   FileArchive,
   Volume2,
+  Bot,
 } from 'lucide-react';
 import BrandMark from '../components/BrandMark';
 import ShareModal from '../editor/ShareModal';
+import McpModal from '../editor/McpModal';
 import { editorApi } from '../editor/editorApi';
 
 const GITHUB_URL = 'https://github.com/TregGG/ShawntyEngine';
@@ -116,6 +118,7 @@ const Dashboard = () => {
   const [fetchError, setFetchError] = useState(null);
   const [copiedId, setCopiedId] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [mcpOpen, setMcpOpen] = useState(false);
 
   // Tabs & search
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'live' | 'templates'
@@ -480,6 +483,11 @@ const Dashboard = () => {
               <span>Download Client</span>
             </a>
 
+            <button type="button" className="tf-btn-secondary" onClick={() => setMcpOpen(true)} title="Connect Claude Code, Cursor, VS Code, or Antigravity via MCP">
+              <Bot size={15} strokeWidth={1.6} aria-hidden="true" />
+              <span>AI Agents (MCP)</span>
+            </button>
+
             <button type="button" className="tf-btn-secondary" onClick={openImportModal} title="Create a new project from a shared .spack package">
               <Upload size={15} strokeWidth={1.6} aria-hidden="true" />
               <span>Import .spack</span>
@@ -636,7 +644,12 @@ const Dashboard = () => {
                   </button>
                 ) : (
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    <button type="button" className="tf-btn-secondary" onClick={openImportModal} title="Create a new project from a shared .spack package">
+                    <button type="button" className="tf-btn-secondary" onClick={() => setMcpOpen(true)} title="Connect Claude Code, Cursor, VS Code, or Antigravity via MCP">
+              <Bot size={15} strokeWidth={1.6} aria-hidden="true" />
+              <span>AI Agents (MCP)</span>
+            </button>
+
+            <button type="button" className="tf-btn-secondary" onClick={openImportModal} title="Create a new project from a shared .spack package">
                       <Upload size={15} strokeWidth={1.6} aria-hidden="true" />
                       <span>Import .spack</span>
                     </button>
@@ -1182,6 +1195,8 @@ const Dashboard = () => {
           </div>
         </div>
       )}
+
+      <McpModal open={mcpOpen} onClose={() => setMcpOpen(false)} />
     </div>
   );
 };

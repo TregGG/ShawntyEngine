@@ -1697,3 +1697,141 @@ class PixelCheck:
     await api('POST', `/projects/${proj.id}/server/stop`, { token: alice });
   }
 });
+
+test('MCP Server & Personal API Keys: key lifecycle, Streamable HTTP JSON-RPC, pixel sprite/SFX/script tools, live logs & revocation', async () => {
+  const mcpCall = async (body, key = null) => {
+    const headers = { 'Content-Type': 'application/json' };
+    if (key) headers.Authorization = `Bearer ${key}`;
+    const res = await fetch(`${url}/mcp`, { method: 'POST', headers, body: JSON.stringify(body) });
+    const text = await res.text();
+    let json = null;
+    try { json = text ? JSON.parse(text) : null; } catch { /* ignore */ }
+    return { status: res.status, json };
+  };
+
+  // 1. Unauthenticated /mcp rejected cleanly with JSON-RPC error
+  const noAuth = await mcpCall({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+  assert.equal(noAuth.status, 401);
+  assert.equal(noAuth.json.error.code, -32001);
+
+  // 2. Create personal API key via session JWT
+  const createdKey = await api('POST', '/keys', { token: alice, body: { name: 'CI Agent' } });
+  assert.equal(createdKey.status, 201);
+  assert.match(createdKey.json.key, /^shw_[0-9a-f]{48}$/);
+  const apiKey = createdKey.json.key;
+
+  // Listing keys never returns plaintext secret
+  const listed = await api('GET', '/keys', { token: alice });
+  assert.equal(listed.status, 200);
+  const mine = listed.json.find((k) => k.id === createdKey.json.id);
+  assert.ok(mine && mine.name === 'CI Agent' && !mine.key && mine.keyPrefix === apiKey.slice(0, 12));
+
+  // API keys cannot mint/manage other API keys
+  const nestedMint = await api('POST', '/keys', { token: apiKey, body: { name: 'Escalated' } });
+  assert.equal(nestedMint.status, 403);
+
+  // 3. MCP initialize, resources, prompts, tools/list
+  const init = await mcpCall({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }, apiKey);
+  assert.equal(init.status, 200);
+  assert.equal(init.json.result.serverInfo.name, 'shawnty-engine');
+
+  const notif = await mcpCall({ jsonrpc: '2.0', method: 'notifications/initialized' }, apiKey);
+  assert.equal(notif.status, 202);
+
+  const guideRes = await mcpCall({ jsonrpc: '2.0', id: 2, method: 'resources/read', params: { uri: 'shawnty://guide' } }, apiKey);
+  assert.equal(guideRes.status, 200);
+  assert.match(guideRes.json.result.contents[0].text, /ShawntyEngine/);
+
+  const toolsList = await mcpCall({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, apiKey);
+  assert.equal(toolsList.status, 200);
+  assert.ok(toolsList.json.result.tools.length >= 18);
+
+  const callTool = async (id, name, args) => {
+    const r = await mcpCall({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }, apiKey);
+    assert.equal(r.status, 200);
+    return r.json.result;
+  };
+
+  // 4. Create project, pixel sprite, SFX, script (reject bad syntax, accept valid), upsert entity
+  const projRes = await callTool(4, 'create_project', { name: 'MCP Created Game', template: 'blank' });
+  assert.equal(projRes.isError, false);
+  const projId = JSON.parse(projRes.content[0].text).id;
+
+  const spRes = await callTool(5, 'create_pixel_sprite', {
+    projectId: projId,
+    name: 'mcp_bot',
+    frames: [
+      ['..RR..', '.RRRR.', 'RRRRRR', '.R..R.'],
+      ['..BB..', '.BBBB.', 'BBBBBB', '.B..B.'],
+    ],
+    palette: { R: '#FF5451', B: '#3FA9F5' },
+    scale: 2,
+    fps: 6,
+  });
+  assert.equal(spRes.isError, false);
+  const spData = JSON.parse(spRes.content[0].text);
+  assert.deepEqual([spData.frameWidth, spData.frameHeight, spData.frameCount], [12, 8, 2]);
+  const tgaBuf = fs.readFileSync(path.join(dataDir, 'uploads', projId, 'textures', 'mcp_bot.tga'));
+  assert.equal(tgaBuf[2], 2);
+  assert.equal(tgaBuf[16], 32);
+
+  const sfxRes = await callTool(6, 'create_sfx', { projectId: projId, name: 'pickup_mcp', preset: 'coin' });
+  assert.equal(sfxRes.isError, false);
+
+  const badPy = await callTool(7, 'save_script', { projectId: projId, name: 'broken.py', content: 'def oops(:\n  pass\n' });
+  assert.equal(badPy.isError, true);
+  assert.match(badPy.content[0].text, /syntax/i);
+
+  const goodPy = await callTool(8, 'save_script', {
+    projectId: projId,
+    name: 'mcp_boot.py',
+    content: 'import shawnty\nclass McpBoot:\n    def OnStart(self, entity, input):\n        print("MCP_GAME_OK", flush=True)\n',
+  });
+  assert.equal(goodPy.isError, false);
+
+  const entRes = await callTool(9, 'upsert_entity', {
+    projectId: projId,
+    sceneName: 'main',
+    entity: {
+      editorId: 'ent_mcp_bot',
+      name: 'McpBot',
+      category: 'Environment',
+      components: {
+        transform: { position: [0, 2], size: [1, 1], rotation: 0 },
+        sprite: { objectId: 'mcp_bot', frameIndex: 0, layer: 'Objects' },
+        animator: { objectId: 'mcp_bot', clip: 'idle', speed: 1.0, loop: true },
+        script: { path: 'scripts/mcp_boot.py', class: 'McpBoot' },
+      },
+    },
+  });
+  assert.equal(entRes.isError, false);
+
+  // 5. Boot real game server and verify get_server_logs captures Python stdout!
+  if (canHost) {
+    try {
+      const startRes = await callTool(10, 'control_server', { projectId: projId, action: 'start' });
+      assert.equal(startRes.isError, false);
+      assert.equal(JSON.parse(startRes.content[0].text).running, true);
+
+      let foundBootLog = false;
+      for (let i = 0; i < 40; i++) {
+        const logRes = await callTool(11 + i, 'get_server_logs', { projectId: projId, limit: 50 });
+        const parsed = JSON.parse(logRes.content[0].text);
+        if (parsed.logs.some((l) => l.message.includes('MCP_GAME_OK'))) {
+          foundBootLog = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      assert.ok(foundBootLog, 'MCP get_server_logs should capture MCP_GAME_OK from real C++ game server');
+    } finally {
+      await callTool(99, 'control_server', { projectId: projId, action: 'stop' });
+    }
+  }
+
+  // 6. Revoke API key -> immediately rejected on /mcp
+  const revoked = await api('DELETE', `/keys/${createdKey.json.id}`, { token: alice });
+  assert.equal(revoked.status, 200);
+  const afterRevoke = await mcpCall({ jsonrpc: '2.0', id: 100, method: 'ping' }, apiKey);
+  assert.equal(afterRevoke.status, 403);
+});

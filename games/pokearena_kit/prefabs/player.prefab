@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "prefab": {
+    "name": "Player",
+    "category": "Player",
+    "components": {
+      "transform": {
+        "position": [
+          0,
+          0
+        ],
+        "size": [
+          1.1,
+          1.1
+        ],
+        "rotation": 0
+      },
+      "sprite": {
+        "objectId": "char_ember",
+        "frameIndex": 0,
+        "layer": "Player"
+      },
+      "animator": {
+        "objectId": "char_ember",
+        "defaultClip": "base",
+        "loop": true,
+        "speed": 1.0
+      },
+      "collider": {
+        "autoBounds": true,
+        "isTrigger": false,
+        "layer": 2,
+        "layerMask": 4294967295
+      },
+      "rigidbody": {
+        "bodyType": "Dynamic",
+        "drag": 4.5,
+        "useGravity": false,
+        "gravityScale": 0
+      },
+      "controller": {
+        "type": "topdown",
+        "speed": 7.6
+      },
+      "script": {
+        "path": "scripts/fighter.py",
+        "class": "Fighter",
+        "properties": {}
+      }
+    }
+  }
+}

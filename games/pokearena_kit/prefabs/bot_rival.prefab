@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "prefab": {
+    "name": "CPU Rival",
+    "category": "Enemy",
+    "components": {
+      "transform": {
+        "position": [
+          0,
+          0
+        ],
+        "size": [
+          1.1,
+          1.1
+        ],
+        "rotation": 0
+      },
+      "sprite": {
+        "objectId": "char_tide",
+        "frameIndex": 0,
+        "layer": "Player"
+      },
+      "animator": {
+        "objectId": "char_tide",
+        "defaultClip": "base",
+        "loop": true,
+        "speed": 1.0
+      },
+      "collider": {
+        "autoBounds": true,
+        "isTrigger": false,
+        "layer": 3,
+        "layerMask": 4294967295
+      },
+      "rigidbody": {
+        "bodyType": "Dynamic",
+        "drag": 4.0,
+        "useGravity": false,
+        "gravityScale": 0
+      },
+      "scripts": [
+        {
+          "path": "scripts/fighter.py",
+          "class": "Fighter",
+          "properties": {
+            "base_sprite": "char_tide"
+          }
+        },
+        {
+          "path": "scripts/bot_ai.py",
+          "class": "BotFighter",
+          "properties": {}
+        }
+      ]
+    }
+  }
+}

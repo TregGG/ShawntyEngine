@@ -20,7 +20,14 @@ ShawntyEngine is a **server-authoritative 2D multiplayer game engine** (C++ / Op
 
 Choose the delivery workflow that matches your environment:
 
-### Workflow A (Recommended for External Agents): Build a `.spack` Package
+### Workflow 0 (Fastest & Direct): ShawntyEngine MCP Server (`POST /mcp`)
+If you are connected to the **ShawntyEngine MCP Server** (`https://shawntyengine.centralindia.cloudapp.azure.com/mcp` or `http://localhost:3001/mcp` using a `shw_...` Personal API Key):
+1. Call `create_project` (or `list_projects` + `get_workspace`).
+2. Paint sprites directly with `create_pixel_sprite` (ASCII pixel frames + hex palette → auto-generates `.png`, 32-bit `.tga`, `.ssheet`, `.anim`, `.objasset`) and generate sound effects with `create_sfx`.
+3. Author prefabs (`save_prefab`), scenes (`save_scene` / `upsert_entity`), and AST-verified Python scripts (`save_script`).
+4. Call `control_server` (`action: "start"`) and inspect `get_server_logs` to verify zero Python tracebacks, then hand the user the live `joinAddress`!
+
+### Workflow A (Offline / External Agents): Build a `.spack` Package
 A `.spack` file is a **standard ZIP archive** that the user imports in one click via **Cloud Studio Dashboard → Import Package → New Project** (or into an existing project via **Settings → Packages → Import**).
 
 #### Required `.spack` ZIP Directory Layout

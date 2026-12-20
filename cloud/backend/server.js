@@ -35,8 +35,10 @@ app.get('/api/health', (req, res) => {
   }
 });
 app.use('/api/auth', require('./routes/auth'));
+app.use('/api/keys', require('./routes/keys'));
 app.use('/api/projects', require('./routes/projects'));
 app.use('/api/projects', require('./routes/assets'));
+app.use('/mcp', require('./routes/mcp'));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
 // Serve the built frontend when present, with SPA fallback

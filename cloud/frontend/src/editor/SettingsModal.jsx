@@ -16,9 +16,11 @@ import {
   Copy,
   Terminal,
   Download,
+  Bot,
 } from 'lucide-react';
 import { SharePanel } from './ShareModal';
 import { PackagePanel } from './PackageModal';
+import { McpPanel } from './McpModal';
 
 const BUILTIN_CATEGORIES = ['Environment', 'Ground', 'Player', 'Enemy', 'Projectile'];
 const DEFAULT_PHYSICS_LAYERS = ['Default', 'Ground', 'Player', 'Enemy', 'Projectile', 'Trigger', 'FX', 'Water'];
@@ -100,6 +102,7 @@ export default function SettingsModal({
     { id: 'keybinds', label: 'Keybinds', icon: Keyboard, count: keybinds.length || null },
     { id: 'share', label: 'Share & Join', icon: UserPlus },
     ...(!isViewer ? [{ id: 'packages', label: 'Packages (.spack)', icon: Package }] : []),
+    { id: 'mcp', label: 'AI Agents (MCP)', icon: Bot },
   ];
 
   const isFormTab = activeTab === 'general' || activeTab === 'physics' || activeTab === 'keybinds';
@@ -557,6 +560,17 @@ export default function SettingsModal({
                   <SharePanel projectId={projectId} active={open && activeTab === 'share'} />
                 </div>
 
+                <div className="ed-settings-footer">
+                  <button type="button" className="ed-btn ed-btn-ghost ed-btn-sm" onClick={onClose}>
+                    Close
+                  </button>
+                </div>
+              </div>
+            ) : activeTab === 'mcp' ? (
+              <div className="ed-settings-form">
+                <div className="ed-settings-body">
+                  <McpPanel active={open && activeTab === 'mcp'} />
+                </div>
                 <div className="ed-settings-footer">
                   <button type="button" className="ed-btn ed-btn-ghost ed-btn-sm" onClick={onClose}>
                     Close

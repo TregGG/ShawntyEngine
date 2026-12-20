@@ -1,0 +1,163 @@
+{
+  "version": 1,
+  "prefab": {
+    "name": "Bloomling",
+    "category": "Environment",
+    "components": {
+      "transform": {
+        "position": [
+          0,
+          0
+        ],
+        "size": [
+          1.1,
+          1.1
+        ],
+        "rotation": 0
+      },
+      "sprite": {
+        "objectId": "char_bloom",
+        "frameIndex": 0,
+        "layer": "Player"
+      },
+      "animator": {
+        "objectId": "char_bloom",
+        "defaultClip": "base",
+        "loop": true,
+        "speed": 1.0
+      },
+      "scripts": [
+        {
+          "path": "scripts/fighter.py",
+          "class": "Fighter",
+          "properties": {
+            "fighter_name": "Bloomling",
+            "element": "Grass",
+            "base_sprite": "char_bloom",
+            "max_hp": 155.0,
+            "move_speed": 7.0,
+            "dash_speed": 17.0,
+            "dash_cooldown": 1.5,
+            "evo_enabled": true,
+            "evo_name": "Thornback",
+            "evo_sprite": "char_bloom",
+            "evo_xp_needed": 80.0,
+            "evo_hp_bonus": 60.0,
+            "evo_dmg_mult": 1.2,
+            "evo_speed_mult": 1.1,
+            "evo_size_scale": 1.24,
+            "mega_enabled": true,
+            "mega_name": "MEGA FLORA",
+            "mega_sprite": "char_bloom",
+            "mega_charge_needed": 100.0,
+            "mega_duration": 13.0,
+            "mega_dmg_mult": 1.48,
+            "mega_speed_mult": 1.2,
+            "mega_size_scale": 1.4,
+            "mega_color": "#5eff92"
+          }
+        },
+        {
+          "path": "scripts/ability_slot.py",
+          "class": "AbilitySlot",
+          "properties": {
+            "slot": 1,
+            "ability_name": "Leaf Dart",
+            "element": "Grass",
+            "kind": "projectile",
+            "damage": 12.0,
+            "cooldown": 0.3,
+            "speed": 18.0,
+            "lifetime": 1.2,
+            "size": 0.62,
+            "knockback": 3.2,
+            "heal_on_cast": 0.0,
+            "projectile_count": 1,
+            "spread_deg": 0.0,
+            "xp_gain": 12.0,
+            "mega_gain": 9.0,
+            "prefab": "proj_leaf",
+            "color": "#5ce26a",
+            "sound": "shot",
+            "can_clash": false
+          }
+        },
+        {
+          "path": "scripts/ability_slot.py",
+          "class": "AbilitySlot",
+          "properties": {
+            "slot": 2,
+            "ability_name": "Solar Beam",
+            "element": "Grass",
+            "kind": "beam",
+            "damage": 32.0,
+            "cooldown": 3.2,
+            "speed": 16.0,
+            "lifetime": 1.7,
+            "size": 0.95,
+            "knockback": 9.0,
+            "heal_on_cast": 0.0,
+            "projectile_count": 1,
+            "spread_deg": 0.0,
+            "xp_gain": 22.0,
+            "mega_gain": 18.0,
+            "prefab": "beam_leaf",
+            "color": "#8cff54",
+            "sound": "beam",
+            "can_clash": true
+          }
+        },
+        {
+          "path": "scripts/ability_slot.py",
+          "class": "AbilitySlot",
+          "properties": {
+            "slot": 3,
+            "ability_name": "Spore Ring",
+            "element": "Grass",
+            "kind": "aoe_burst",
+            "damage": 22.0,
+            "cooldown": 4.8,
+            "speed": 12.0,
+            "lifetime": 0.5,
+            "size": 2.6,
+            "knockback": 8.5,
+            "heal_on_cast": 15.0,
+            "projectile_count": 1,
+            "spread_deg": 0.0,
+            "xp_gain": 16.0,
+            "mega_gain": 14.0,
+            "prefab": "proj_leaf",
+            "color": "#ff80b0",
+            "sound": "pickup",
+            "can_clash": false
+          }
+        },
+        {
+          "path": "scripts/ability_slot.py",
+          "class": "AbilitySlot",
+          "properties": {
+            "slot": 4,
+            "ability_name": "Razor Barrage",
+            "element": "Grass",
+            "kind": "volley",
+            "damage": 10.0,
+            "cooldown": 5.5,
+            "speed": 16.5,
+            "lifetime": 1.1,
+            "size": 0.6,
+            "knockback": 3.8,
+            "heal_on_cast": 0.0,
+            "projectile_count": 7,
+            "spread_deg": 68.0,
+            "xp_gain": 18.0,
+            "mega_gain": 15.0,
+            "prefab": "proj_leaf",
+            "color": "#4ee066",
+            "sound": "beam",
+            "can_clash": false
+          }
+        }
+      ]
+    }
+  }
+}

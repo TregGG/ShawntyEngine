@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "prefab": {
+    "name": "Hydro Beam",
+    "category": "Projectile",
+    "components": {
+      "transform": {
+        "position": [
+          0,
+          0
+        ],
+        "size": [
+          1.35,
+          0.78
+        ],
+        "rotation": 0
+      },
+      "sprite": {
+        "objectId": "beam_water",
+        "frameIndex": 0,
+        "layer": "Foreground"
+      },
+      "animator": {
+        "objectId": "beam_water",
+        "defaultClip": "idle",
+        "loop": true,
+        "speed": 1.0
+      },
+      "collider": {
+        "autoBounds": true,
+        "isTrigger": true,
+        "layer": 4,
+        "layerMask": 4294967295
+      },
+      "rigidbody": {
+        "bodyType": "Kinematic",
+        "useGravity": false,
+        "gravityScale": 0
+      },
+      "light2d": {
+        "enabled": true,
+        "color": [
+          0.28,
+          0.76,
+          1.0
+        ],
+        "intensity": 1.25,
+        "radius": 3.2,
+        "falloff": 1.6,
+        "innerAngleDeg": 360,
+        "outerAngleDeg": 360,
+        "flicker": 0.08,
+        "glow": 0.3
+      },
+      "script": {
+        "path": "scripts/projectile_fx.py",
+        "class": "ProjectileHit",
+        "properties": {}
+      }
+    }
+  }
+}

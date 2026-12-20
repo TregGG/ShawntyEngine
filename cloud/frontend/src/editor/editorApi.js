@@ -282,6 +282,18 @@ export const editorApi = {
     return URL.createObjectURL(blob);
   },
 
+  // Personal API Keys for MCP / AI Agents
+  listApiKeys: () => request('/api/keys'),
+  createApiKey: (name) =>
+    request('/api/keys', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  revokeApiKey: (id) =>
+    request(`/api/keys/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
   // Audio (.wav, .mp3, .flac)
   uploadAudio: (projectId, file) => {
     const fd = new FormData();

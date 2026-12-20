@@ -84,9 +84,21 @@ db.exec(`
     FOREIGN KEY(project_id) REFERENCES projects(id)
   );
 
+  CREATE TABLE IF NOT EXISTS api_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    key_prefix TEXT NOT NULL,
+    key_hash TEXT UNIQUE NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    last_used_at DATETIME,
+    FOREIGN KEY(user_id) REFERENCES users(id)
+  );
+
   CREATE INDEX IF NOT EXISTS idx_projects_server_token ON projects(server_token);
   CREATE INDEX IF NOT EXISTS idx_collab_user ON project_collaborators(user_id, status);
   CREATE INDEX IF NOT EXISTS idx_collab_project ON project_collaborators(project_id, status);
+  CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id);
 `);
 
 if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'token_version')) {

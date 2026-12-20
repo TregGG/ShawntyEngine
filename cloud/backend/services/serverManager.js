@@ -14,6 +14,33 @@ const MAX_LINES_PER_SECOND = 20;
 
 // projectId -> { child, slot, port, reloadPort }
 const active = new Map();
+// projectId -> recent console log entries (preserved briefly across crashes/restarts for AI/editor inspection)
+const MAX_LOG_BUFFER = 200;
+const logBuffers = new Map();
+
+function recordLog(projectId, entry) {
+  let buf = logBuffers.get(projectId);
+  if (!buf) {
+    buf = [];
+    logBuffers.set(projectId, buf);
+  }
+  buf.push({
+    level: entry.level || 'log',
+    message: String(entry.message || ''),
+    timestamp: new Date().toISOString(),
+  });
+  if (buf.length > MAX_LOG_BUFFER) buf.splice(0, buf.length - MAX_LOG_BUFFER);
+}
+
+function getRecentLogs(projectId, limit = 80) {
+  const buf = logBuffers.get(projectId) || [];
+  const n = Math.max(1, Math.min(MAX_LOG_BUFFER, Number(limit) || 80));
+  return buf.slice(-n);
+}
+
+function clearRecentLogs(projectId) {
+  logBuffers.delete(projectId);
+}
 let available = null;
 const useSystemd = config.gameLauncher === 'systemd';
 const HELPER = ['-n', '/usr/local/sbin/shawnty-game'];
@@ -201,11 +228,15 @@ function watchOutput(projectId, stream, defaultLevel) {
         }
         if (!allow('event', MAX_LINES_PER_SECOND)) continue;
         const { level, message } = parsed || {};
-        events.emit('log', projectId, { level: ['info', 'error'].includes(level) ? level : 'log', message: String(message || '') });
+        const logEntry = { level: ['info', 'error'].includes(level) ? level : 'log', message: String(message || '') };
+        recordLog(projectId, logEntry);
+        events.emit('log', projectId, logEntry);
         continue;
       }
       if (!allow('print', MAX_LINES_PER_SECOND)) continue;
-      events.emit('log', projectId, { level: defaultLevel, message: line });
+      const logEntry = { level: defaultLevel, message: line };
+      recordLog(projectId, logEntry);
+      events.emit('log', projectId, logEntry);
     }
   });
 }
@@ -310,6 +341,8 @@ module.exports = {
   getStatus,
   getClients,
   getLastSnapshot,
+  getRecentLogs,
+  clearRecentLogs,
   getJoinAddress,
   sendControlCommand,
   syncServerJsonOnly,

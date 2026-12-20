@@ -1,0 +1,163 @@
+{
+  "version": 1,
+  "prefab": {
+    "name": "Sparkpup",
+    "category": "Environment",
+    "components": {
+      "transform": {
+        "position": [
+          0,
+          0
+        ],
+        "size": [
+          1.1,
+          1.1
+        ],
+        "rotation": 0
+      },
+      "sprite": {
+        "objectId": "char_spark",
+        "frameIndex": 0,
+        "layer": "Player"
+      },
+      "animator": {
+        "objectId": "char_spark",
+        "defaultClip": "base",
+        "loop": true,
+        "speed": 1.0
+      },
+      "scripts": [
+        {
+          "path": "scripts/fighter.py",
+          "class": "Fighter",
+          "properties": {
+            "fighter_name": "Sparkpup",
+            "element": "Electric",
+            "base_sprite": "char_spark",
+            "max_hp": 120.0,
+            "move_speed": 8.4,
+            "dash_speed": 21.0,
+            "dash_cooldown": 1.1,
+            "evo_enabled": true,
+            "evo_name": "Voltwolf",
+            "evo_sprite": "char_spark",
+            "evo_xp_needed": 75.0,
+            "evo_hp_bonus": 38.0,
+            "evo_dmg_mult": 1.28,
+            "evo_speed_mult": 1.16,
+            "evo_size_scale": 1.22,
+            "mega_enabled": true,
+            "mega_name": "MEGA STORM",
+            "mega_sprite": "char_spark",
+            "mega_charge_needed": 100.0,
+            "mega_duration": 11.0,
+            "mega_dmg_mult": 1.6,
+            "mega_speed_mult": 1.3,
+            "mega_size_scale": 1.36,
+            "mega_color": "#ffea42"
+          }
+        },
+        {
+          "path": "scripts/ability_slot.py",
+          "class": "AbilitySlot",
+          "properties": {
+            "slot": 1,
+            "ability_name": "Spark Zap",
+            "element": "Electric",
+            "kind": "projectile",
+            "damage": 13.0,
+            "cooldown": 0.28,
+            "speed": 21.0,
+            "lifetime": 1.1,
+            "size": 0.56,
+            "knockback": 3.5,
+            "heal_on_cast": 0.0,
+            "projectile_count": 1,
+            "spread_deg": 0.0,
+            "xp_gain": 12.0,
+            "mega_gain": 10.0,
+            "prefab": "proj_spark",
+            "color": "#ffea42",
+            "sound": "shot",
+            "can_clash": false
+          }
+        },
+        {
+          "path": "scripts/ability_slot.py",
+          "class": "AbilitySlot",
+          "properties": {
+            "slot": 2,
+            "ability_name": "Thunder Beam",
+            "element": "Electric",
+            "kind": "beam",
+            "damage": 29.0,
+            "cooldown": 2.8,
+            "speed": 17.5,
+            "lifetime": 1.6,
+            "size": 0.9,
+            "knockback": 8.5,
+            "heal_on_cast": 0.0,
+            "projectile_count": 1,
+            "spread_deg": 0.0,
+            "xp_gain": 20.0,
+            "mega_gain": 16.0,
+            "prefab": "beam_spark",
+            "color": "#fff06a",
+            "sound": "beam",
+            "can_clash": true
+          }
+        },
+        {
+          "path": "scripts/ability_slot.py",
+          "class": "AbilitySlot",
+          "properties": {
+            "slot": 3,
+            "ability_name": "Volt Dash",
+            "element": "Electric",
+            "kind": "dash_strike",
+            "damage": 24.0,
+            "cooldown": 3.5,
+            "speed": 25.0,
+            "lifetime": 0.85,
+            "size": 0.85,
+            "knockback": 10.0,
+            "heal_on_cast": 0.0,
+            "projectile_count": 1,
+            "spread_deg": 0.0,
+            "xp_gain": 18.0,
+            "mega_gain": 15.0,
+            "prefab": "proj_spark",
+            "color": "#ffd838",
+            "sound": "dash",
+            "can_clash": false
+          }
+        },
+        {
+          "path": "scripts/ability_slot.py",
+          "class": "AbilitySlot",
+          "properties": {
+            "slot": 4,
+            "ability_name": "Storm Nova",
+            "element": "Electric",
+            "kind": "aoe_burst",
+            "damage": 34.0,
+            "cooldown": 6.0,
+            "speed": 12.0,
+            "lifetime": 0.5,
+            "size": 3.0,
+            "knockback": 13.0,
+            "heal_on_cast": 0.0,
+            "projectile_count": 1,
+            "spread_deg": 0.0,
+            "xp_gain": 24.0,
+            "mega_gain": 20.0,
+            "prefab": "proj_spark",
+            "color": "#9ce6ff",
+            "sound": "clash",
+            "can_clash": false
+          }
+        }
+      ]
+    }
+  }
+}

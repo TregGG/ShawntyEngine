@@ -1550,6 +1550,7 @@ export default function Editor() {
       { id: 'act:pixel', group: 'Action', label: 'Draw New Pixel Sprite (Pixel Studio)', detail: 'Create or animate pixel art sprites', run: () => setPixelModal({}) },
       { id: 'act:settings', group: 'Action', label: 'Open Project Settings & Physics Layers', run: () => openSettings('general') },
       { id: 'act:share', group: 'Action', label: 'Share Project, Join Link & Collaborators', run: () => openSettings('share') },
+      { id: 'act:mcp', group: 'Action', label: 'Connect AI Agent (MCP & API Keys)', detail: 'Generate shw_ keys for Cursor, Claude Code, Antigravity', run: () => openSettings('mcp') },
       { id: 'act:pkg_export', group: 'Action', label: 'Export Shareable .spack Package...', run: () => openSettings('packages', 'export') },
       { id: 'act:pkg_import', group: 'Action', label: 'Import .spack Package into Project...', run: () => openSettings('packages', 'import') },
       { id: 'act:player', group: 'Action', label: 'Edit Player Prefab', run: openPlayerPrefab },

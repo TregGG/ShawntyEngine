@@ -476,7 +476,7 @@ def set_ambient_light(
 def get_ping(player: Entity) -> int: ...
 """Measured ENet round-trip time in milliseconds for a player (0 if offline)"""
 def lag_compensate(projectile: Entity, owner: Entity, max_ms: float = 120.0) -> float: ...
-"""Advance a newly spawned projectile along its velocity by half the owner's RTT (wall-clamped) and return seconds compensated"""
+"""Advance a newly spawned projectile along its velocity by half the owner's RTT (wall-clamped, max 150ms, ignores unsettled 500ms default RTT) and return seconds compensated"""
 def set_predicted_shot(
     player: Entity,
     key: int,
@@ -488,4 +488,4 @@ def set_predicted_shot(
     is_mouse: bool = True,
     enabled: bool = True,
 ) -> None: ...
-"""Configure a 0ms client-side cosmetic predicted projectile on the player's own client (key=-1 clears all rules)"""
+"""Configure a 0ms client-side cosmetic predicted projectile on the player's own client, seamlessly handed off on NetSpawn (key=-1 clears all rules)"""

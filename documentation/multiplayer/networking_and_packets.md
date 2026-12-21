@@ -21,12 +21,29 @@ All packets share a standard header, which determines their type and when they w
 
 ```cpp
 enum class PacketType : uint8_t {
-    Connect = 0,
-    ClientInput = 1,
-    ServerUpdate = 2,
-    StateSync = 3,
-    TickSync = 4,
-    ServerCommand = 5
+    Connect,
+    ClientInput,        // Client -> Server (Raw inputs + snapshot acks)
+    ServerUpdate,       // unused, replaced by NetSnapshot
+    StateSync,          // unused, replaced by NetSnapshot
+    ActionRequest,      // Client -> Server (Shoot, Interact)
+    ActionConfirm,      // Server -> Client (Action validated)
+    AdminCommand,       // Client -> Server (e.g., Kick, Stop)
+    ServerCommand,      // Server -> Client (e.g., Switch Scene)
+    TickSync,           // Server -> Client (Reliable tick synchronization)
+    JoinRequest,        // Client -> Server (content sync)
+    ContentManifest,    // Server -> Client (content sync)
+    ContentRequest,     // Client -> Server (content sync)
+    ContentChunk,       // Server -> Client (content sync)
+    ContentReady,       // Client -> Server (content sync)
+    NetSnapshot,        // Server -> Client (unreliable delta snapshot)
+    NetSpawn,           // Server -> Client (reliable entity spawn)
+    NetDestroy,         // Server -> Client (reliable entity removal)
+    HudUpdate,          // Server -> Client (reliable scriptable HUD text)
+    AudioEvent,         // Server -> Client (reliable SFX / music playback event)
+    ParticleBurst,      // Server -> Client (reliable 2D particle burst event)
+    CameraEffect,       // Server -> Client (reliable camera shake, zoom, focus, bounds)
+    LightingUpdate,     // Server -> Client (reliable scene ambient 2D lighting update)
+    PredictedShotConfig // Server -> Client (reliable 0ms cosmetic projectile rule)
 };
 
 struct PacketHeader {
@@ -36,67 +53,77 @@ struct PacketHeader {
 ```
 
 ### A. Connection Packet (`PacketType::Connect`)
-Sent by the server to a client once a handshake is established. It designates the server-assigned Entity ID of the client's player character.
+Sent by the server to a client once a handshake is established or after a scene change. It assigns the network ID of the client's player character, expected scene entity count, replication epoch, and scene name.
 
 ```cpp
 struct ConnectPacket {
     PacketHeader header;
-    uint32_t clientEntityID; // Authoritative Entity ID for the client's local player
+    uint32_t clientEntityID;   // network ID of the client's own player
+    uint32_t sceneEntityCount; // must match the client's scene
+    uint16_t epoch;
+    char sceneName[64];
 };
 ```
 
 ### B. Client Input Packet (`PacketType::ClientInput`)
-Sent by clients to the server at 60Hz. It carries the client's local tick and a bitmask of pressed keys.
+Sent continuously by clients at 60 Hz. It carries the last 4 input bitmasks (newest first) to absorb packet loss, world-space aim coordinates, and acknowledgements for incoming `NetSnapshot` packets.
 
 ```cpp
 struct ClientInputPacket {
-    PacketHeader header;
-    uint16_t inputMask;     // Bitmask encoding keys (e.g., bit 0: Space, bit 1: W, bit 2: A, bit 3: D)
-    float mouseDeltaX;      // Retained for camera/aiming extensions
-    float mouseDeltaY;
+    static constexpr int kInputs = 4;
+    PacketHeader header;          // tick of inputMasks[0]
+    uint32_t inputMasks[kInputs]; // newest first; repeats cover lost packets
+    float aimX, aimY;             // mouse position in the world
+    uint16_t epoch;
+    uint16_t ackSeq;
+    uint64_t ackBits;
 };
 ```
 
-### C. Server Update Packet (`PacketType::ServerUpdate`)
-Sent by the server to all clients every frame (except on `StateSync` ticks). It contains velocity updates for all active players to assist client-side dead reckoning.
+### C. Replication Packets (`NetSpawn`, `NetDestroy`, `NetSnapshot`)
+Implemented in `services/replication.h` / `services/replication.cpp`. These replace the legacy `ServerUpdate` and `StateSync` packets (kept only as unused enum placeholders).
 
-```cpp
-struct EntityVelocityData {
-    uint32_t entityID;
-    float vx, vy;
-};
+* **`NetSpawn` (reliable, flushed at 60 Hz):** Sent every tick for any newly created networked entity (`kPlayer` or `kGeneric`), including initial motion, look flags, collider/controller/effector/mover settings, and category (`EntityCategory`).
+* **`NetDestroy` (reliable, flushed at 60 Hz):** Sent every tick for any destroyed networked entity so projectiles and pickups disappear immediately instead of waiting for a motion snapshot.
+* **`NetSnapshot` (unreliable, 30 Hz for entities / 20 Hz for own-player state):** Sends delta-compressed motion/look updates containing only changes a client has not yet acknowledged (`kSendInterval = 2` ticks, `kOwnInterval = 3` ticks plus immediate sends on urgent impulses). Packets are capped at `1150` bytes (`kMaxPacket`) to stay below MTU and prevent ENet from promoting them to reliable.
 
-// Layout: [PacketHeader] + [uint32_t count] + [EntityVelocityData * count]
-```
-
-### D. State Sync Packet (`PacketType::StateSync`)
-Sent by the server to all clients every 15 ticks. It carries authoritative position coordinates. Clients use this packet to snap desyncs and smooth visual drift.
-
-```cpp
-struct EntityPositionData {
-    uint32_t entityID;
-    float x, y;
-};
-
-// Layout: [PacketHeader] + [uint32_t count] + [EntityPositionData * count]
-```
-
-### E. Tick Sync Packet (`PacketType::TickSync`)
-Sent by the server to all clients every 60 ticks. It aligns the client and server clocks if they drift too far apart.
-
-```cpp
-// Layout: [PacketHeader]
-```
-
-### F. Server Command Packet (`PacketType::ServerCommand`)
+### D. Server Command Packet (`PacketType::ServerCommand`)
 Sent reliably by the server to direct clients to perform game-wide events, such as loading a new scene.
 
 ```cpp
 struct ServerCommandPacket {
     PacketHeader header;
-    char command[64]; // Example: "load_scene level2"
+    char command[128]; // e.g. "load_scene levels/level1"
 };
 ```
+
+### E. Gameplay Event Packets (Reliable, Server -> Client)
+Defined in `core/network_data.h`:
+* **`HudUpdate` (`HudUpdatePacket`)**: Scriptable HUD overlay text (`id[32]`, `text[160]`, position, scale, RGB; empty text clears the element).
+* **`AudioEvent` (`AudioEventPacket`)**: SFX, music, and stop-music playback events (`kFlagLoop`, `kFlagSpatial`).
+* **`ParticleBurst` (`ParticleBurstPacket`)**: One-shot 2D GPU particle bursts (`kFlagAdditive`, shape, velocity, colors, lifetime).
+* **`CameraEffect` (`CameraEffectPacket`)**: Camera shake, zoom, focus pan, world bounds, and reset overrides.
+* **`LightingUpdate` (`LightingUpdatePacket`)**: Ambient 2D lighting toggle, tint, and intensity.
+
+### F. Predicted Shot Config Packet (`PacketType::PredictedShotConfig`)
+Sent reliably by the server (via `shawnty.set_predicted_shot(...)`) to configure 0 ms client-side cosmetic predicted projectiles on the owning player's client.
+
+```cpp
+struct PredictedShotConfigPacket {
+    static constexpr uint8_t kFlagEnabled = 1;
+    static constexpr uint8_t kFlagIsMouse = 2;
+    PacketHeader header;
+    int32_t inputKey;   // GLFW key or mouse button code (-1 clears all)
+    uint8_t flags;
+    char sprite[64];    // objectId for cosmetic predicted projectile
+    float speed;
+    float size;
+    float lifetime;
+    float cooldown;
+};
+```
+
+See [architecture_physics_scenes.md](./architecture_physics_scenes.md#6-low-latency-projectiles--predicted-shot-handoff) for how the client spawns, matches, and hands off these cosmetic visuals on `NetSpawn`.
 
 ---
 

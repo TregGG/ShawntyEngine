@@ -850,6 +850,9 @@ void NetworkControl::OnNetSpawn(const NetSpawn& spawn, uint32_t tick) {
         registry.GetComponent<TransformComponent>(remote.entity).position = spawn.state.motion.Position();
     OnNetLook(spawn.netId, look);
     OnNetMotion(spawn.netId, spawn.state.motion, tick);
+    if (spawn.category == static_cast<uint8_t>(EntityCategory::Projectile) && OnProjectileSpawnCallback) {
+        OnProjectileSpawnCallback(remote.entity, look.sprite, spawn.state.motion.Position(), spawn.state.motion.Velocity());
+    }
 }
 
 bool NetworkControl::OwnIsPredicted() const {

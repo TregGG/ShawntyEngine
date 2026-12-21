@@ -76,6 +76,7 @@ public:
     std::function<void(const CameraEffectPacket& pkt)> OnCameraEffectCallback;
     std::function<void(bool enabled, float r, float g, float b, float intensity)> OnLightingUpdateCallback;
     std::function<void(const PredictedShotConfigPacket& pkt)> OnPredictedShotConfigCallback;
+    std::function<void(EntityID entity, const std::string& sprite, const glm::vec2& position, const glm::vec2& velocity)> OnProjectileSpawnCallback;
     void SetHud(const std::string& id, const std::string& text, float x, float y, float scale, float r, float g, float b, EntityID targetPlayer = 0);
     void ClearHud(const std::string& id, EntityID targetPlayer = 0);
     void PlayAudioEvent(AudioEventAction action, const std::string& clip, float volume, float pitch, float x, float y, bool loop, bool spatial, float maxDistance, EntityID targetPlayer = 0);

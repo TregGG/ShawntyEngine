@@ -672,6 +672,36 @@ bool TestGame::OnInit()
             rule.cooldown = pkt.cooldown;
             m_PredictedShotRules.push_back(std::move(rule));
         };
+        m_NetControl->OnProjectileSpawnCallback = [this](EntityID realEntity, const std::string& sprite, const glm::vec2& serverPos, const glm::vec2& serverVel) {
+            Scene* activeScene = m_SceneManager.GetActiveScene();
+            if (!activeScene || m_PredictedVisuals.empty()) return;
+            const float srvSpd = glm::length(serverVel);
+            const glm::vec2 srvDir = srvSpd > 0.1f ? (serverVel / srvSpd) : glm::vec2(0.0f);
+            for (size_t i = 0; i < m_PredictedVisuals.size(); ++i) {
+                const auto& pv = m_PredictedVisuals[i];
+                if (pv.scene != activeScene || !activeScene->registry.IsAlive(pv.entity)) continue;
+                if (!activeScene->registry.HasComponent<SpriteComponent2D>(pv.entity) ||
+                    !activeScene->registry.HasComponent<TransformComponent>(pv.entity)) continue;
+                if (activeScene->registry.GetComponent<SpriteComponent2D>(pv.entity).objectId != sprite) continue;
+
+                const glm::vec2 pvPos = activeScene->registry.GetComponent<TransformComponent>(pv.entity).position;
+                const float pvSpd = glm::length(pv.vel);
+                const glm::vec2 pvDir = pvSpd > 0.1f ? (pv.vel / pvSpd) : glm::vec2(0.0f);
+                if (srvSpd > 0.1f && pvSpd > 0.1f && glm::dot(srvDir, pvDir) < 0.7f) continue;
+                if (glm::distance(pvPos, serverPos) > 4.0f) continue;
+
+                // Seamless handoff: place the real replicated projectile right where the cosmetic
+                // bullet is, remove the cosmetic duplicate, and let OnNetMotion ease any tiny delta.
+                if (activeScene->registry.HasComponent<TransformComponent>(realEntity)) {
+                    auto& rtr = activeScene->registry.GetComponent<TransformComponent>(realEntity);
+                    rtr.position = pvPos;
+                    rtr.localPosition = pvPos;
+                }
+                activeScene->registry.Destroy(pv.entity);
+                m_PredictedVisuals.erase(m_PredictedVisuals.begin() + static_cast<ptrdiff_t>(i));
+                return;
+            }
+        };
         if (std::getenv("ENGINE_BOT") && m_AutoConnect.empty()) {
             ENGINE_LOG("Bot mode: Auto-connecting to local server");
             Join("127.0.0.1:7777");
@@ -974,7 +1004,8 @@ void TestGame::UpdatePredictedShots(Scene* activeScene, float deltaTime)
         pv.entity = ent;
         pv.scene = activeScene;
         pv.vel = dir * rule.speed;
-        pv.remaining = std::clamp(rttSec, 0.04f, std::min(rule.lifetime, 0.14f));
+        // Safety fallback timeout in case server rejects/drops the shot; normally replaced immediately on NetSpawn
+        pv.remaining = std::max(0.25f, std::min(0.45f, rttSec * 2.0f + 0.12f));
         m_PredictedVisuals.push_back(pv);
     }
 }

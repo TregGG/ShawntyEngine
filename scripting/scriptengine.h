@@ -43,6 +43,7 @@ public:
     void CallOnTriggerExit(EntityID self, EntityID other);
     void CallContact(const char* event, EntityID self, EntityID other);
     void CallPlayerEvent(const char* event, EntityID player);
+    void CallUIAction(EntityID player, const std::string& target);
     void RunTimers(float deltaTime);
 
     // Query

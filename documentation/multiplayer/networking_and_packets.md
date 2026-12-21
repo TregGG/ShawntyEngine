@@ -43,7 +43,9 @@ enum class PacketType : uint8_t {
     ParticleBurst,      // Server -> Client (reliable 2D particle burst event)
     CameraEffect,       // Server -> Client (reliable camera shake, zoom, focus, bounds)
     LightingUpdate,     // Server -> Client (reliable scene ambient 2D lighting update)
-    PredictedShotConfig // Server -> Client (reliable 0ms cosmetic projectile rule)
+    PredictedShotConfig,// Server -> Client (reliable 0ms cosmetic projectile rule)
+    UIAction,           // Client -> Server (reliable UIButton Script action trigger)
+    UIUpdate            // Server -> Client (reliable UI-mode element active/text update)
 };
 
 struct PacketHeader {
@@ -124,6 +126,11 @@ struct PredictedShotConfigPacket {
 ```
 
 See [architecture_physics_scenes.md](./architecture_physics_scenes.md#6-low-latency-projectiles--predicted-shot-handoff) for how the client spawns, matches, and hands off these cosmetic visuals on `NetSpawn`.
+
+### G. UI-Mode Scripting Packets (`UIAction`, `UIUpdate`)
+Allows Web Editor `UI` mode elements (`scene.ui`: `Panel`, `Button`, `Text`, `Input`) to talk to server-side Python scripts over multiplayer:
+* **`UIAction` (Client -> Server, reliable):** Sent when a player clicks a `UIButton` with `action: "Script"`. Carries `target[64]` and dispatches `OnUIAction(self, player, target)` on active scripts.
+* **`UIUpdate` (Server -> Client, reliable):** Sent by `shawnty.set_ui_active(target, active, player=None)` or `shawnty.set_ui_text(target, text, player=None)` to toggle visibility or update text on any UI-mode element matched by `editorId` or `name`.
 
 ---
 

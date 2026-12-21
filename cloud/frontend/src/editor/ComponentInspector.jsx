@@ -114,7 +114,7 @@ const PARTICLE_PRESETS = [
   },
 ];
 const UI_TYPES = ['Panel', 'Text', 'Button', 'Input'];
-const UI_ACTIONS = ['', 'Join', 'Host', 'Quit', 'ToggleActive'];
+const UI_ACTIONS = ['', 'Join', 'Host', 'Quit', 'ToggleActive', 'Script'];
 const H_ALIGNS = ['Left', 'Center', 'Right'];
 const V_ALIGNS = ['Top', 'Middle', 'Bottom'];
 

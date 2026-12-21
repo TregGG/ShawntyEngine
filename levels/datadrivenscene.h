@@ -42,6 +42,7 @@ public:
 
     // Told to scripts on the next update
     void NotifyPlayer(EntityID player, bool joined);
+    void NotifyUIAction(EntityID player, const std::string& target);
 
     // Access physics system for external configuration
     PhysicsSystem& GetPhysics() { return m_Physics; }
@@ -86,6 +87,7 @@ private:
     void DispatchContacts();
     void RunScripts(float deltatime);
     std::vector<std::pair<EntityID, bool>> m_PlayerEvents;
+    std::vector<std::pair<EntityID, std::string>> m_UIActionEvents;
     uint64_t m_SeenCreated = 0;
     double m_Time = 0.0;
     float m_TimeAccumulator = 0.0f;

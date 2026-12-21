@@ -1863,6 +1863,16 @@ PYBIND11_EMBEDDED_MODULE(shawnty, m) {
        py::arg("speed") = 14.0f, py::arg("size") = 0.6f, py::arg("lifetime") = 0.18f,
        py::arg("cooldown") = 0.25f, py::arg("is_mouse") = true, py::arg("enabled") = true);
 
+    m.def("set_ui_active", [](const std::string& target, bool active, const py::object& player) {
+        if (!s_NetControl) return;
+        s_NetControl->SendUIUpdate(UIUpdateAction::SetActive, target, active, "", IdOrZero(player));
+    }, py::arg("target"), py::arg("active"), py::arg("player") = py::none());
+
+    m.def("set_ui_text", [](const std::string& target, const std::string& text, const py::object& player) {
+        if (!s_NetControl) return;
+        s_NetControl->SendUIUpdate(UIUpdateAction::SetText, target, true, text, IdOrZero(player));
+    }, py::arg("target"), py::arg("text"), py::arg("player") = py::none());
+
     // ========================================
     // Parallax & 2D Lighting (Light2D + Ambient)
     // ========================================

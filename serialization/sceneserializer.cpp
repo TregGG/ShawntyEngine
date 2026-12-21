@@ -536,6 +536,12 @@ std::unique_ptr<UIObject> LoadUIElement(const json& uiJson, Scene* scene, FontEn
             uiJson["backgroundColor"][2].get<float>(),
             uiJson["backgroundColor"][3].get<float>()
         );
+        if (auto* btn = dynamic_cast<UIButton*>(el.get())) {
+            const glm::vec4 c = el->BackgroundColor;
+            btn->NormalColor = c;
+            btn->HoverColor = glm::vec4(std::min(1.0f, c.r + 0.12f), std::min(1.0f, c.g + 0.12f), std::min(1.0f, c.b + 0.12f), c.a);
+            btn->PressedColor = glm::vec4(std::max(0.0f, c.r - 0.12f), std::max(0.0f, c.g - 0.12f), std::max(0.0f, c.b - 0.12f), c.a);
+        }
     }
 
     if (uiJson.contains("children") && uiJson["children"].is_array()) {

@@ -438,6 +438,20 @@ void ScriptEngine::CallPlayerEvent(const char* event, EntityID player)
     }
 }
 
+void ScriptEngine::CallUIAction(EntityID player, const std::string& target)
+{
+    if (!m_Initialized || !m_Registry) return;
+    for (const EntityID id : ScriptedEntities(*m_Impl)) {
+        const auto it = m_Impl->scripts.find(id);
+        if (it == m_Impl->scripts.end() || !m_Registry->IsAlive(id)) continue;
+        const std::vector<ScriptInstance> list = it->second;
+        for (const ScriptInstance& script : list) {
+            if (!script.started || !m_Registry->IsAlive(id)) continue;
+            Invoke(*m_Impl, script, "OnUIAction", EntityHandle{m_Registry, id}, EntityHandle{m_Registry, player}, target);
+        }
+    }
+}
+
 void ScriptEngine::RunTimers(float deltaTime)
 {
     if (!m_Initialized || m_Impl->timers.empty()) return;

@@ -538,6 +538,55 @@ void NetworkControl::SendPredictedShotConfig(const PredictedShotConfigPacket& ra
     }
 }
 
+void NetworkControl::SendUIUpdate(UIUpdateAction action, const std::string& target, bool active, const std::string& text, EntityID targetPlayer) {
+    if (target.empty()) return;
+    const std::string safeTarget = target.substr(0, sizeof(UIUpdatePacket::target) - 1);
+    const std::string safeText = text.substr(0, sizeof(UIUpdatePacket::text) - 1);
+
+    if (m_NetService && m_NetService->GetMode() == NetworkMode::Server) {
+        UIUpdatePacket pkt;
+        std::memset(&pkt, 0, sizeof(pkt));
+        pkt.header.type = PacketType::UIUpdate;
+        pkt.header.tick = m_ServerTick;
+        pkt.action = static_cast<uint8_t>(action);
+        pkt.flags = active ? UIUpdatePacket::kFlagActive : 0;
+        std::strncpy(pkt.target, safeTarget.c_str(), sizeof(pkt.target) - 1);
+        std::strncpy(pkt.text, safeText.c_str(), sizeof(pkt.text) - 1);
+
+        if (targetPlayer == 0) {
+            SendToPlayers(&pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+        } else {
+            for (const auto& [peer, entID] : m_PeerToEntity) {
+                if (entID == targetPlayer) {
+                    m_NetService->SendPacket(peer, 0, &pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+                    break;
+                }
+            }
+        }
+    } else if (!m_NetService || m_NetService->GetMode() == NetworkMode::Offline) {
+        if (OnUIUpdateCallback) OnUIUpdateCallback(action, safeTarget, active, safeText);
+    }
+}
+
+void NetworkControl::SendUIAction(const std::string& target) {
+    if (target.empty()) return;
+    const std::string safeTarget = target.substr(0, sizeof(UIActionPacket::target) - 1);
+    if (m_NetService && m_NetService->GetMode() == NetworkMode::Client) {
+        UIActionPacket pkt;
+        std::memset(&pkt, 0, sizeof(pkt));
+        pkt.header.type = PacketType::UIAction;
+        pkt.header.tick = GetClientTick();
+        std::strncpy(pkt.target, safeTarget.c_str(), sizeof(pkt.target) - 1);
+        if (ENetPeer* srv = m_NetService->GetServerPeer()) {
+            m_NetService->SendPacket(srv, 0, &pkt, sizeof(pkt), ENET_PACKET_FLAG_RELIABLE);
+        }
+    } else if (!m_NetService || m_NetService->GetMode() == NetworkMode::Offline) {
+        if (auto* scene = dynamic_cast<DataDrivenScene*>(m_Scene)) {
+            scene->NotifyUIAction(m_MyLocalPlayerID, safeTarget);
+        }
+    }
+}
+
 int NetworkControl::GetPlayerPingMs(EntityID playerEntity) const {
     if (!m_NetService || m_NetService->GetMode() != NetworkMode::Server || playerEntity == 0) return 0;
     for (const auto& [peer, entID] : m_PeerToEntity) {
@@ -642,6 +691,16 @@ void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
                 if (tick <= m_ServerTick || tick > m_ServerTick + 240) continue;
                 const uint32_t mask = inputPacket.inputMasks[i];
                 buffered.emplace(tick, mask); // the first copy to arrive counts
+            }
+        } else if (header.type == PacketType::UIAction && size >= sizeof(UIActionPacket)) {
+            const auto it = m_PeerToEntity.find(peer);
+            if (it != m_PeerToEntity.end()) {
+                UIActionPacket uiPkt;
+                std::memcpy(&uiPkt, data, sizeof(UIActionPacket));
+                uiPkt.target[sizeof(uiPkt.target) - 1] = '\0';
+                if (auto* scene = dynamic_cast<DataDrivenScene*>(m_Scene)) {
+                    scene->NotifyUIAction(it->second, uiPkt.target);
+                }
             }
         }
     } else if (m_NetService->GetMode() == NetworkMode::Client) {
@@ -757,6 +816,18 @@ void NetworkControl::OnPacketReceived(ENetPeer* peer, void* data, size_t size) {
                 if (OnPredictedShotConfigCallback) {
                     OnPredictedShotConfigCallback(sPkt);
                 }
+            }
+        } else if (header.type == PacketType::UIUpdate && size >= sizeof(UIUpdatePacket)) {
+            UIUpdatePacket uPkt;
+            std::memcpy(&uPkt, data, sizeof(UIUpdatePacket));
+            uPkt.target[sizeof(uPkt.target) - 1] = '\0';
+            uPkt.text[sizeof(uPkt.text) - 1] = '\0';
+            if (uPkt.action <= static_cast<uint8_t>(UIUpdateAction::SetText) && OnUIUpdateCallback) {
+                OnUIUpdateCallback(
+                    static_cast<UIUpdateAction>(uPkt.action),
+                    uPkt.target,
+                    (uPkt.flags & UIUpdatePacket::kFlagActive) != 0,
+                    uPkt.text);
             }
         } else if (header.type == PacketType::TickSync) {
             SyncClock(header.tick);

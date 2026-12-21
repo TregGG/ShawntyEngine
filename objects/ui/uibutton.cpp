@@ -33,6 +33,7 @@ void UIButton::OnEvent(Event& e)
     glm::vec2 absPos = Position;
     UIObject* currParent = m_Parent;
     while (currParent) {
+        if (!currParent->Active) return;
         absPos += currParent->Position;
         currParent = currParent->GetParent();
     }

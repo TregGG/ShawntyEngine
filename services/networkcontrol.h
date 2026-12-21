@@ -76,6 +76,7 @@ public:
     std::function<void(const CameraEffectPacket& pkt)> OnCameraEffectCallback;
     std::function<void(bool enabled, float r, float g, float b, float intensity)> OnLightingUpdateCallback;
     std::function<void(const PredictedShotConfigPacket& pkt)> OnPredictedShotConfigCallback;
+    std::function<void(UIUpdateAction action, const std::string& target, bool active, const std::string& text)> OnUIUpdateCallback;
     std::function<void(EntityID entity, const std::string& sprite, const glm::vec2& position, const glm::vec2& velocity)> OnProjectileSpawnCallback;
     void SetHud(const std::string& id, const std::string& text, float x, float y, float scale, float r, float g, float b, EntityID targetPlayer = 0);
     void ClearHud(const std::string& id, EntityID targetPlayer = 0);
@@ -84,6 +85,8 @@ public:
     void SendCameraEffect(const CameraEffectPacket& pkt, EntityID targetPlayer = 0);
     void SendLightingUpdate(bool enabled, float r, float g, float b, float intensity, EntityID targetPlayer = 0);
     void SendPredictedShotConfig(const PredictedShotConfigPacket& pkt, EntityID targetPlayer = 0);
+    void SendUIUpdate(UIUpdateAction action, const std::string& target, bool active, const std::string& text, EntityID targetPlayer = 0);
+    void SendUIAction(const std::string& target);
     int GetPlayerPingMs(EntityID playerEntity) const;
     std::vector<EntityID> GetActivePlayerEntities() const;
     EntityID GetEntityForPeer(ENetPeer* peer) const {

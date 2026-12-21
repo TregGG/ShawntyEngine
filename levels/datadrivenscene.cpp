@@ -214,6 +214,8 @@ void DataDrivenScene::RunScripts(float deltatime)
     }
     for (const auto& [player, joined] : std::exchange(m_PlayerEvents, {}))
         m_ScriptEngine.CallPlayerEvent(joined ? "OnPlayerJoined" : "OnPlayerLeft", player);
+    for (const auto& [player, target] : std::exchange(m_UIActionEvents, {}))
+        m_ScriptEngine.CallUIAction(player, target);
     m_ScriptEngine.UpdateAll(deltatime);
     m_ScriptEngine.RunTimers(deltatime);
     EndScriptInputFrame();
@@ -223,6 +225,11 @@ void DataDrivenScene::RunScripts(float deltatime)
 void DataDrivenScene::NotifyPlayer(EntityID player, bool joined)
 {
     if (m_ScriptsEnabled) m_PlayerEvents.push_back({player, joined});
+}
+
+void DataDrivenScene::NotifyUIAction(EntityID player, const std::string& target)
+{
+    if (m_ScriptsEnabled && !target.empty()) m_UIActionEvents.push_back({player, target});
 }
 
 void DataDrivenScene::Reload()

@@ -412,6 +412,10 @@ DataDrivenScene* TestGame::GetOrCreateScene(const std::string& rawPath) {
                     ENGINE_LOG("ToggleActive failed: Could not find UI element with Editor ID %s", target.c_str());
                 }
             }
+        } else if (action == "Script") {
+            if (m_NetControl && !target.empty()) {
+                m_NetControl->SendUIAction(target);
+            }
         }
     });
 
@@ -671,6 +675,28 @@ bool TestGame::OnInit()
             rule.lifetime = pkt.lifetime;
             rule.cooldown = pkt.cooldown;
             m_PredictedShotRules.push_back(std::move(rule));
+        };
+        m_NetControl->OnUIUpdateCallback = [this](UIUpdateAction action, const std::string& target, bool active, const std::string& text) {
+            Scene* scene = m_SceneManager.GetActiveScene();
+            if (!scene) return;
+            UIObject* el = scene->registry.FindUIElementRecursive(target);
+            if (!el) return;
+            if (action == UIUpdateAction::SetActive) {
+                el->Active = active;
+            } else if (action == UIUpdateAction::SetText) {
+                if (auto* t = dynamic_cast<UIText*>(el)) {
+                    t->Text = text;
+                } else if (auto* inp = dynamic_cast<UIInputField*>(el)) {
+                    if (inp->GetTextElement()) inp->GetTextElement()->Text = text;
+                } else {
+                    for (const auto& child : el->GetChildren()) {
+                        if (auto* ct = dynamic_cast<UIText*>(child.get())) {
+                            ct->Text = text;
+                            break;
+                        }
+                    }
+                }
+            }
         };
         m_NetControl->OnProjectileSpawnCallback = [this](EntityID realEntity, const std::string& sprite, const glm::vec2& serverPos, const glm::vec2& serverVel) {
             Scene* activeScene = m_SceneManager.GetActiveScene();

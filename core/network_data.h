@@ -27,7 +27,9 @@ enum class PacketType : uint8_t {
     ParticleBurst,   // Server -> Client (reliable 2D particle burst event)
     CameraEffect,    // Server -> Client (reliable camera shake, zoom, focus, bounds)
     LightingUpdate,  // Server -> Client (reliable scene ambient 2D lighting update)
-    PredictedShotConfig // Server -> Client (reliable 0ms cosmetic projectile rule)
+    PredictedShotConfig, // Server -> Client (reliable 0ms cosmetic projectile rule)
+    UIAction,        // Client -> Server (reliable UIButton Script action trigger)
+    UIUpdate         // Server -> Client (reliable UI-mode element active/text update)
 };
 
 #pragma pack(push, 1)
@@ -169,6 +171,25 @@ struct PredictedShotConfigPacket {
     float size;
     float lifetime;
     float cooldown;
+};
+
+struct UIActionPacket {
+    PacketHeader header;
+    char target[64];    // Button ActionTarget string passed to OnUIAction(self, player, target)
+};
+
+enum class UIUpdateAction : uint8_t {
+    SetActive = 0,
+    SetText = 1,
+};
+
+struct UIUpdatePacket {
+    static constexpr uint8_t kFlagActive = 1;
+    PacketHeader header;
+    uint8_t action;
+    uint8_t flags;
+    char target[64];    // editorId or name of the UI-mode element
+    char text[160];     // text value for SetText
 };
 
 #pragma pack(pop)
